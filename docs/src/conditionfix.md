@@ -510,8 +510,11 @@ body only reads, as in `kw[:y]`, is a covariate and cannot be bound.
 @assert logjoint(condition(splat_model(); kw=(; y=2.0)), (;)) ≈ logpdf(Normal(), 2.0)
 ```
 
-A closure's tilde variable cannot shadow a model argument: if `x` is an argument,
-change `(x -> x ~ Normal())` to `(z -> z ~ Normal())`.
+A tilde variable cannot shadow a model argument, whether a closure parameter, a
+`let`, `local` or loop variable, or a comprehension variable: if `x` is an argument,
+change `(x -> x ~ Normal())` to `(z -> z ~ Normal())`. This also rejects a tilde in
+the header that binds `x`, as in `let x = (x ~ Normal())`, although that tilde reads
+the argument.
 
 ### Direct construction and context access
 

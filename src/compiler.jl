@@ -315,16 +315,49 @@ function generate_mainbody(
 end
 
 function _record_assigned_argument!(found, lhs)
-    if lhs isa Symbol
-        lhs in found.arguments && lhs ∉ found.shadowed && push!(found.assigned, lhs)
-    elseif lhs isa Expr
-        if lhs.head in (:tuple, :parameters)
-            foreach(arg -> _record_assigned_argument!(found, arg), lhs.args)
-        elseif lhs.head in (:(::), :(...))
-            _record_assigned_argument!(found, first(lhs.args))
-        end
+    for name in _bound_names(lhs)
+        name in found.arguments && name ∉ found.shadowed && push!(found.assigned, name)
     end
     return nothing
+end
+
+# Names that `expr` binds afresh for its body, or via `local` for the enclosing scope; a
+# tilde on one would address the argument but read another variable.
+function _scope_names(expr::Expr)
+    if expr.head === :-> || MacroTools.isdef(expr)
+        definition = MacroTools.splitdef(expr)
+        return mapreduce(
+            arg -> _bound_names(first(MacroTools.splitarg(arg))),
+            vcat,
+            vcat(get(definition, :args, []), get(definition, :kwargs, []));
+            init=Symbol[],
+        )
+    elseif expr.head in (:let, :for)
+        return _bound_names(expr.args[1])
+    elseif expr.head === :generator
+        return mapreduce(_bound_names, vcat, expr.args[2:end])
+    elseif expr.head === :block
+        return _local_names(expr)
+    end
+    return Symbol[]
+end
+# A `local` binds in the innermost enclosing scope. Macro calls are assumed to open none, so
+# a `local` inside `Threads.@spawn` over-rejects.
+_local_names(x) = Symbol[]
+function _local_names(x::Expr)
+    x.head === :local && return _bound_names(x)
+    x.head in (:let, :for, :while, :try, :->, :generator, :quote) && return Symbol[]
+    MacroTools.isdef(x) && return Symbol[]
+    return mapreduce(_local_names, vcat, x.args; init=Symbol[])
+end
+_bound_names(x) = Symbol[]
+_bound_names(x::Symbol) = [x]
+function _bound_names(x::Expr)
+    x.head in (:block, :tuple, :parameters, :local) &&
+        return mapreduce(_bound_names, vcat, x.args; init=Symbol[])
+    x.head in (:(=), :(::), :(...)) && return _bound_names(first(x.args))
+    x.head === :filter && return mapreduce(_bound_names, vcat, x.args[2:end])
+    return Symbol[]
 end
 
 generate_mainbody!(mod, found, x, warn, warn_threads) = x
@@ -350,16 +383,9 @@ function generate_mainbody!(mod, found, expr::Expr, warn, warn_threads)
     Meta.isexpr(expr, :escape) &&
         return generate_mainbody!(mod, found, expr.args[1], warn, warn_threads)
 
-    if expr.head === :-> || MacroTools.isdef(expr)
-        definition = MacroTools.splitdef(expr)
-        names = [
-            first(MacroTools.splitarg(arg)) for
-            arg in vcat(get(definition, :args, []), get(definition, :kwargs, []))
-        ]
-        found = merge(
-            found, (; shadowed=union(found.shadowed, intersect(names, found.arguments)))
-        )
-    end
+    shadowed = intersect(_scope_names(expr), found.arguments)
+    isempty(shadowed) ||
+        (found = merge(found, (; shadowed=union(found.shadowed, shadowed))))
 
     if expr.head === :(=)
         _record_assigned_argument!(found, first(expr.args))
@@ -422,7 +448,7 @@ function generate_mainbody!(mod, found, expr::Expr, warn, warn_threads)
             call && auto_prefix !== true && push!(found.unprefixed_roots, root)
             root in found.shadowed && throw(
                 ArgumentError(
-                    "LHS root `$root` shadows model argument `$root`; rename the inner function parameter.",
+                    "LHS root `$root` shadows model argument `$root`; rename the inner variable.",
                 ),
             )
             push!(found.lhs_names, root)

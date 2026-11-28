@@ -639,6 +639,52 @@ end
         end
     end
 
+    @testset "tilde variables cannot shadow arguments" begin
+        for body in (
+            :(
+                let x = missing
+                    x ~ Normal()
+                end
+            ),
+            :(
+                for (i, x) in pairs([missing])
+                    x ~ Normal()
+                end
+            ),
+            :([x ~ Normal() for x in (missing,) if true]),
+            :(
+                for i in 1:1
+                    if true
+                        local x = missing
+                    end
+                    x ~ Normal()
+                end
+            ),
+            :(
+                for i in 1:1
+                    @inbounds (local x = missing)
+                    x ~ Normal()
+                end
+            ),
+            :(
+                foreach(pairs([missing])) do (i, x)
+                    x ~ Normal()
+                end
+            ),
+        )
+            @test_throws "shadows model argument `x`" @eval @model f(x) = $body
+        end
+        @test_throws "shadows model argument `x`" @eval @model f(; x) =
+            let x = missing
+                x ~ Normal()
+            end
+        @model unshadowed(x) =
+            let y = 1.0
+                x ~ Normal()
+            end
+        @test unshadowed(2.0)() == 2.0
+    end
+
     @testset "dispatching with model" begin
         f(x) = false
 

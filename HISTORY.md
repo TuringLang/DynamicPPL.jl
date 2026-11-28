@@ -102,7 +102,7 @@ A multivariate tilde over an argument array or tuple, or a slice of one, that co
 
 Keyword splats in `model.defaults` are nested under their generated name: for `@model f(; kw...)`, `model.defaults.z` → `model.defaults.var"#splat#kw".z` ([#1551](https://github.com/TuringLang/DynamicPPL.jl/pull/1551)).
 
-A closure parameter on a tilde LHS cannot shadow a model argument: if `x` is an argument, `(x -> x ~ Normal())` → `(z -> z ~ Normal())` ([#1551](https://github.com/TuringLang/DynamicPPL.jl/pull/1551)).
+A tilde LHS cannot name a variable that shadows a model argument, such as a closure parameter, a `let`, `local` or loop variable, or a comprehension variable; the macro throws an `ArgumentError`, whereas previously the tilde observed the inner variable or drew it if `missing`. If `x` is an argument, `(x -> x ~ Normal())` → `(z -> z ~ Normal())` and `let x = missing; x ~ Normal(); end` → `let z = missing; z ~ Normal(); end` ([#1551](https://github.com/TuringLang/DynamicPPL.jl/pull/1551)).
 
 Internal binding interfaces changed: `getmissings`, `isassumption` and `isfixed` are removed; inspect observations with `conditioned(model)` and fixed values with `fixed(model)`. `PrefixContext` has an additional template field and type parameter ([#1551](https://github.com/TuringLang/DynamicPPL.jl/pull/1551)).
 
