@@ -864,6 +864,8 @@ end
     @test condition(binding_scalar(); x=1.0) != fix(binding_scalar(); x=1.0)
     @test decondition(binding_scalar()) != unfix(binding_scalar())
     @test binding_array(ones(2)) == binding_array(ones(2))
+    # Only the explicitly conditioned model can be a submodel.
+    @test binding_scalar(2.0) != condition(binding_scalar(2.0); x=2.0)
 end
 
 @model prepared_fields(x) = (x.a ~ Normal(); x.b ~ Normal(); x)

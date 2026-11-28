@@ -769,7 +769,8 @@ function _equality_key(x::_InnerNode)
     )
     return isempty(entries) ? nothing : entries
 end
-_equality_key(x::BoundValue) = (_effective_role(x), x.value)
+# Argument observations differ from conditions: a submodel rejects them.
+_equality_key(x::BoundValue{R}) where {R} = (R, x.value)
 _equality_key(::NoBinding) = nothing
 function _equality_key(table::BindingTable)
     result = Dict()
