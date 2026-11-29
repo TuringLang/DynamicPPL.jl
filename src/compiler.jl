@@ -387,8 +387,11 @@ function generate_mainbody!(mod, found, expr::Expr, warn, warn_threads)
     isempty(shadowed) ||
         (found = merge(found, (; shadowed=union(found.shadowed, shadowed))))
 
-    if expr.head === :(=)
+    # `for outer x` and `catch x` assign to an enclosing local `x` rather than binding anew.
+    if expr.head in (:(=), :outer)
         _record_assigned_argument!(found, first(expr.args))
+    elseif expr.head === :try
+        _record_assigned_argument!(found, expr.args[2])
     end
 
     # If it's a macro, we expand it

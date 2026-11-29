@@ -1134,6 +1134,23 @@ end
         )
         @test result.z[2] == 5.0 && result.y[2] == 6.0
         @test_throws "template" fix(storage_body(fill(missing, 2)), @varname(a.y[2]) => 5.0)
+        # `for outer` and `catch` replace the argument, so it supplies no site storage.
+        @model function storage_outer(child)
+            for outer child in (storage_child(fill(missing, 2)),)
+            end
+            return a ~ to_submodel(child)
+        end
+        @model function storage_catch(child)
+            try
+                throw(storage_child(fill(missing, 2)))
+            catch child
+            end
+            return a ~ to_submodel(child)
+        end
+        for parent in (storage_outer, storage_catch)
+            model = parent(storage_child(fill(missing, 2)))
+            @test_throws "template" fix(model, @varname(a.y[2]) => 5.0)
+        end
         # A parent binding must not replace a child's argument observation.
         for bind in (condition, fix),
             model in (storage_parent(storage_child(zeros(2))), storage_body(zeros(2)))
