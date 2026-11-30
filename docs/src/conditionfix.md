@@ -180,6 +180,9 @@ independent storage. Sharing hidden inside other unclaimed objects is not
 detected. Convert unsupported storage explicitly when losing axes or metadata
 is acceptable.
 
+Bound values are used in place, not copied: the model body must not mutate a
+value supplied through `condition` or `fix`, or later evaluations see the change.
+
 Structs opt into field-addressed storage with
 `DynamicPPL._element_optic(::MyStruct) = AbstractPPL.Property`. This is an
 internal extension point. Fields are read through `propertynames` and

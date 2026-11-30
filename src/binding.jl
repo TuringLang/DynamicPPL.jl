@@ -2,6 +2,7 @@ abstract type BindingRole end
 struct ConditionRole <: BindingRole end
 struct ArgumentRole <: BindingRole end
 struct FixRole <: BindingRole end
+# Held by reference, not copied: the model body must not mutate a bound value.
 struct BoundValue{R<:BindingRole,T}
     value::T
     function BoundValue{R}(value::T) where {R,T}
