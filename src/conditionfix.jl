@@ -69,7 +69,11 @@ function _local_bound_data(model, vn, local_value)
     end
     return _bound_data_at(model, vn)
 end
-function _argument_role(model, vn, argument, local_value=NoTemplate())
+function _argument_role(
+    model, vn, argument, local_value=NoTemplate(), ::Val{reassigned}=Val(true)
+) where {reassigned}
+    reassigned &&
+        _check_local_shape(model, vn, _observed_argument(local_value), ConditionRole)
     binding = _binding_at(model, argument)
     (
         binding isa Union{BoundValue{ConditionRole},BoundValue{ArgumentRole}} ||
@@ -166,6 +170,9 @@ function _check_node_shape(binding, value, optic, vn; submodel=false)
         return nothing
     head = AbstractPPL.ohead(optic)
     head isa AbstractPPL.Index && (head = AbstractPPL.concretize_top_level(head, value))
+    # Name the address here; the node lookup reports a tuple slice against a placeholder.
+    binding isa VarNamedTuples.PartialTuple &&
+        VarNamedTuples._tuple_index(head, binding.data, vn)
     child = _binding_node_at(binding, head)
     child === nothing && return nothing
     if head isa AbstractPPL.Index &&

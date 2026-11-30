@@ -582,6 +582,17 @@ end
 end
 
 @testset "local shape diagnostics" begin
+    # An observed argument resized by the body must not take its roles from the old shape.
+    @model resized(x) = (x = x[1:2]; x[end] ~ Normal(); x)
+    @model compound(x) = (x *= [1.0 0.0 0.0; 0.0 1.0 0.0]; x[end] ~ Normal(); x)
+    @model interpolated(x) = ($(x = x[1:2]); x[end] ~ Normal(); x)
+    for model in (
+        resized([1.0, 2.0, missing]), compound([1.0 2.0]), interpolated([1.0, 2.0, missing])
+    )
+        binding_error("`x[DynamicIndex(end)]`:", "local storage shape changed") do
+            model(Xoshiro(1))
+        end
+    end
     @model local_fields() = (x = (a=zeros(2),); x.a[1] ~ Normal(); x)
     for (bind, _, _) in BINDING_ROLES
         binding_error(

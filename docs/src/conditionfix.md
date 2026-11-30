@@ -396,10 +396,14 @@ it runs, so data-dependent indices work; storage mismatches throw there.
 inside the parent's body, so its removals are retained until it is reached;
 see [Removing bindings](@ref).
 
-**Does an argument observation see body transformations?** Yes: its `~` uses
-the argument's current value after reassignment, with no Jacobian, whereas an
-explicit `condition` replaces the value before the body runs; see
-[Arguments and containers](@ref).
+**Does an argument observation see body transformations?** Yes, if the
+reassignment keeps the argument's shape: its `~` uses the current value, with no
+Jacobian, whereas an explicit `condition` replaces the value before the body runs;
+see [Arguments and containers](@ref). A reassignment, including compound forms
+such as `x *= A` and destructuring, that changes its axes or removes one of its
+fields throws, as for conditioned locals. In-place changes such as `resize!`,
+`push!` or `deleteat!` are not checked: the body must not change an observed
+argument's size in place.
 
 **Can a record be bound field by field?** Yes, with its shape supplied by a
 record template, argument storage, or a prior whole binding. Binding every field

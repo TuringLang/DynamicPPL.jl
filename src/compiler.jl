@@ -311,9 +311,24 @@ function generate_mainbody(
     map!(submodel_arguments, submodel_arguments) do (lhs, source)
         (lhs, source in assigned ? nothing : source)
     end
-    return body
+    # Only reassigned arguments get the shape check; in-place size changes such as
+    # `resize!(x, 2)` are not detected.
+    return MacroTools.postwalk(body) do x
+        Meta.isexpr(x, :call) && x.args[1] === _argument_role || return x
+        return Expr(:call, x.args..., Val(AbstractPPL.getsym(x.args[4]) in assigned))
+    end
 end
 
+# Covers `=`, compound forms such as `*=` and `.=`, and `:=`. `for outer x` and `catch x`
+# assign to an enclosing local `x` rather than binding anew.
+function _record_reassignment!(found, expr::Expr)
+    if expr.head === :outer || Base.operator_precedence(expr.head) == Base.prec_assignment
+        _record_assigned_argument!(found, first(expr.args))
+    elseif expr.head === :try
+        _record_assigned_argument!(found, expr.args[2])
+    end
+    return nothing
+end
 function _record_assigned_argument!(found, lhs)
     for name in _bound_names(lhs)
         name in found.arguments && name ∉ found.shadowed && push!(found.assigned, name)
@@ -370,8 +385,11 @@ function generate_mainbody!(mod, found, sym::Symbol, warn, warn_threads)
     return sym
 end
 function generate_mainbody!(mod, found, expr::Expr, warn, warn_threads)
-    # Do not touch interpolated expressions
-    expr.head === :$ && return expr.args[1]
+    # Do not touch interpolated expressions, but record the arguments they reassign.
+    if expr.head === :$
+        MacroTools.postwalk(x -> (x isa Expr && _record_reassignment!(found, x); x), expr)
+        return expr.args[1]
+    end
 
     # Flag to determine whether we've issued a warning for threadsafe macros Note that this
     # detection is not fully correct. We can only detect the presence of a macro that has
@@ -387,12 +405,7 @@ function generate_mainbody!(mod, found, expr::Expr, warn, warn_threads)
     isempty(shadowed) ||
         (found = merge(found, (; shadowed=union(found.shadowed, shadowed))))
 
-    # `for outer x` and `catch x` assign to an enclosing local `x` rather than binding anew.
-    if expr.head in (:(=), :outer)
-        _record_assigned_argument!(found, first(expr.args))
-    elseif expr.head === :try
-        _record_assigned_argument!(found, expr.args[2])
-    end
+    _record_reassignment!(found, expr)
 
     # If it's a macro, we expand it
     if Meta.isexpr(expr, :macrocall)
@@ -469,7 +482,6 @@ function generate_mainbody!(mod, found, expr::Expr, warn, warn_threads)
     args_assign = getargs_coloneq(expr)
     if args_assign !== nothing
         L, R = args_assign
-        _record_assigned_argument!(found, L)
         return Base.remove_linenums!(
             generate_assign(
                 generate_mainbody!(mod, found, L, warn, warn_threads),
