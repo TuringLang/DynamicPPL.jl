@@ -182,6 +182,8 @@ is acceptable.
 
 Bound values are used in place, not copied: the model body must not mutate a
 value supplied through `condition` or `fix`, or later evaluations see the change.
+DynamicPPL itself never changes them: a field that a latent tilde adds under
+`fix` goes into a copy.
 
 Structs opt into field-addressed storage with
 `DynamicPPL._element_optic(::MyStruct) = AbstractPPL.Property`. This is an

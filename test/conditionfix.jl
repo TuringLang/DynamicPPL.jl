@@ -178,6 +178,10 @@ end
 @model binding_scalar(x=missing) = (x ~ Normal(); x)
 @model binding_mv(x=missing) = (x ~ MvNormal(zeros(2), I); x)
 @model binding_fields(x) = (x.a[1] ~ Normal(); x.a[2] ~ Normal(); x.b ~ Normal(); x)
+struct RecordStorage
+    a::Vector{NamedTuple}
+end
+DynamicPPL._element_optic(::RecordStorage) = AbstractPPL.Property
 const BINDING_ROLES = ((condition, decondition, conditioned), (fix, unfix, fixed))
 
 function binding_error(f, address, rule)
@@ -1095,6 +1099,12 @@ end
         model = decondition(nested_fields_argument((c=(a=1.0, b=2.0),)))
         result = fix(model; x=(c=(b=4.0,),))(Xoshiro(1))
         @test hasproperty(result.c, :a) && result.c.b == 4.0
+        # The created field must not reach a record inside the caller's fixed array.
+        @model record_field(x) = (x.a[1].v ~ Normal(); x)
+        for data in ((a=NamedTuple[(z=1,)],), RecordStorage(NamedTuple[(z=1,)]))
+            @test hasproperty(only(fix(record_field(missing); x=data)(Xoshiro(1)).a), :v)
+            @test !hasproperty(only(data.a), :v)
+        end
     end
     @testset "retained nested child storage" begin
         @model storage_child(y) = (y[1] ~ Normal(); y[2] ~ Normal(); y)

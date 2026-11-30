@@ -567,6 +567,10 @@ function _set_optic!!(
 ) where {S}
     child = _set_optic!!(getproperty(object, S), value, optic.child, vn; create)
     getproperty(object, S) === child && return object
+    # A created field may lie in the caller's fixed value, so rebuild instead of mutating.
+    if create && ismutable(object)
+        return Accessors.set(object, Accessors.PropertyLens{S}(), child)
+    end
     if ismutabletype(typeof(object)) &&
         hasfield(typeof(object), S) &&
         isconst(typeof(object), S)
@@ -584,6 +588,8 @@ function _set_optic!!(object, value, optic::AbstractPPL.Index, vn; create=false)
     if !(optic.child isa AbstractPPL.Iden)
         value = _set_optic!!(getindex(object, ix...; kw...), value, optic.child, vn; create)
     end
+    # A created field may lie in the caller's fixed value, so write into a copy.
+    create && object isa AbstractArray && (object = copy(object))
     if !isempty(kw)
         setindex!(object, value, ix...; kw...)
         return object
