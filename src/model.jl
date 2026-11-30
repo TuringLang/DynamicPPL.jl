@@ -691,8 +691,8 @@ function evaluate_nowarn!!(model::Model, varinfo::AbstractVarInfo)
         else
             VarNamedTuple(), UnlinkAll()
         end
-        ctx = InitContext(InitFromParams(values, nothing), strategy)
-        model = setleafcontext(model, ctx)
+        # Function barrier: with a union `strategy`, inlining the body here boxes `model`.
+        return _evaluate_from_values!!(model, varinfo, values, strategy)
     end
     return if requires_threadsafe(model)
         # Use of float_type_with_fallback(eltype(x)) is necessary to deal with cases where x is
@@ -715,6 +715,11 @@ function evaluate_nowarn!!(model::Model, varinfo::AbstractVarInfo)
     else
         _evaluate!!(model, resetaccs!!(varinfo))
     end
+end
+
+function _evaluate_from_values!!(model, varinfo, values, strategy)
+    ctx = InitContext(InitFromParams(values, nothing), strategy)
+    return evaluate_nowarn!!(setleafcontext(model, ctx), varinfo)
 end
 
 """
