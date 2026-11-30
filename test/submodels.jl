@@ -226,7 +226,8 @@ end
         @model same_root() = x ~ to_submodel(leaf(), false)
         @model other_root() = a ~ to_submodel(leaf(), false)
         @test condition(same_root(); x=1.0)() == 1.0
-        @test (@model argl(a) = a ~ to_submodel(leaf(), false))(1.0)() isa Float64
+        @model argl(a) = a ~ to_submodel(leaf(), false)
+        @test_throws "submodel LHS cannot be an argument" argl(1.0)()
         @test_throws ArgumentError rand(Xoshiro(1), condition(other_root(); a=1.0))
         @model covariate_parent(x) = a ~ to_submodel(leaf(), false)
         @model splat_parent(; x...) = a ~ to_submodel(leaf(), false)

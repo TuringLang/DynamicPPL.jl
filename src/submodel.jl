@@ -444,10 +444,10 @@ function tilde_assume!!(
     vi::AbstractVarInfo,
 ) where {M<:Model,AutoPrefix}
     child = submodel.model
+    AbstractPPL.getsym(vn) in
+    (_argument_names(parent.args)..., _argument_names(parent.defaults)...) &&
+        _throw_binding_error(vn, "submodel LHS cannot be an argument")
     if AutoPrefix
-        AbstractPPL.getsym(vn) in
-        (_argument_names(parent.args)..., _argument_names(parent.defaults)...) &&
-            _throw_binding_error(vn, "submodel LHS cannot be an argument")
         vn = _concretize_prefix(vn, template; prefix=Val(true))
         _check_local_shape(parent, vn, template, ConditionRole; submodel=true)
         _check_local_shape(parent, vn, template, FixRole; submodel=true)
