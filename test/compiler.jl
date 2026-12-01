@@ -461,6 +461,11 @@ end
         m = demo(0.0)
         @test m() isa Float64
     end
+    @testset "source location" begin
+        line = @__LINE__() + 1
+        @model location(x) = (x ~ Normal(); x)
+        @test all(m -> (String(m.file), m.line) == (@__FILE__, line), methods(location))
+    end
     @testset "type annotations" begin
         @model function demo_without(x)
             return x ~ Normal()

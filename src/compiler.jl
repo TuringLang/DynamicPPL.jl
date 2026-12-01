@@ -1080,6 +1080,7 @@ function build_output(
         # Redispatch prepared arguments to resolve body type parameters. Static
         # applicability lets Mooncake eliminate the identity check during child evaluation.
         evaluatordef[:body] = MacroTools.@q begin
+            $(linenumbernode)
             $replaced = false
             $(prepare_args...)
             if !$(Base.applicable)($(definition[:name]), $(callargs...)) && $replaced
