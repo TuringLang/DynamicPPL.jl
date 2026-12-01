@@ -845,7 +845,15 @@ function _unbind_recursive(model, names, ::Type{R}) where {R}
             return (markers..., (; name, role=R(), applies=true))
         end
     end
-    return _reconstruct_model(result; deferred_removals=markers)
+    return _reconstruct_model(result; deferred_removals=_group_removals(markers))
+end
+# Condition markers first, so the model type does not depend on the order of `decondition`
+# and `unfix` calls.
+function _group_removals(markers)
+    return (
+        filter(m -> m.role isa ConditionRole, markers)...,
+        filter(m -> m.role isa FixRole, markers)...,
+    )
 end
 
 function _prepare_argument(binding, value, vn, owned, storage=value)

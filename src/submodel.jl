@@ -498,7 +498,9 @@ function tilde_assume!!(
         )
     end
     child = _reconstruct_model(
-        child; bindings=table, deferred_removals=(child.deferred_removals..., removals...)
+        child;
+        bindings=table,
+        deferred_removals=_group_removals((child.deferred_removals..., removals...)),
     )
     child = if AutoPrefix
         vn, template = _apply_model_prefix(vn, template, parent)

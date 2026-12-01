@@ -944,6 +944,9 @@ end
         @test typeof(remove(bind(binding_scalar(); x=1.0), :x, @varname(x))) ===
             typeof(once)
     end
+    m = binding_scalar()
+    @test typeof(unfix(decondition(m, :x), :x)) === typeof(decondition(unfix(m, :x), :x))
+    @test typeof(unfix(decondition(m))) === typeof(decondition(unfix(m)))
 end
 
 @testset "whole removal releases typed templates" begin
