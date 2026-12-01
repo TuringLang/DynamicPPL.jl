@@ -26,7 +26,7 @@ struct ModelBindingMetadata{Arguments,LHS,Types,Addresses,Children,Unprefixed} e
 _submodel_arguments(::Tuple) = ()
 _submodel_arguments(::ModelBindingMetadata{A,L,T,N,C}) where {A,L,T,N,C} = C
 _lhs_arguments(::ModelBindingMetadata{A}) where {A} = A
-_lhs_arguments(names::Union{Tuple,Vector{Symbol}}) = Tuple(names)
+_lhs_arguments(names::Tuple) = names
 function _lhs_names(::ModelBindingMetadata{A,L,T,N,C,U}) where {A,L,T,N,C,U}
     return isempty(U) ? L : nothing
 end
@@ -205,7 +205,6 @@ end
     end
     return :(($(found...),))
 end
-_placeholder_addresses(vn::VarName, ::Union{Missing,Nothing}) = ()
 _placeholder_addresses(::VarName, value) = ()
 function _placeholder_addresses(vn::VarName, value::Union{AbstractArray,Tuple})
     Missing <: eltype(value) || return ()

@@ -212,13 +212,9 @@ function _binding_node_at(x::VarNamedTuple, optic::AbstractPPL.Property{S}) wher
     return haskey(x.data, S) ? _binding_node_at(x.data[S], optic.child) : nothing
 end
 _binding_node_at(x, ::AbstractPPL.Iden) = x
-const _PositionalIndices = Tuple{
-    Vararg{
-        Union{Integer,Colon,CartesianIndex,AbstractArray{<:Union{Integer,CartesianIndex}}}
-    },
-}
 function _positional_index(optic::AbstractPPL.Index)
-    return isempty(optic.kw) && optic.ix isa _PositionalIndices
+    I = Union{Integer,Colon,CartesianIndex,AbstractArray{<:Union{Integer,CartesianIndex}}}
+    return isempty(optic.kw) && optic.ix isa Tuple{Vararg{I}}
 end
 function _has_binding_position(x, optic)
     if !_positional_index(optic)
@@ -570,11 +566,6 @@ function _check_partial_storage(value, optic, vn)
     _check_partial_storage(_binding_node_at(value, head), optic.child, vn)
     return nothing
 end
-_position_type(storage, optic) = eltype(storage)
-# Tuple positions keep their own types.
-function _position_type(storage::Tuple, optic)
-    return fieldtype(typeof(storage), only(VarNamedTuples._tuple_index(optic, storage).ix))
-end
 function _convert_partial(value, storage, optic, vn)
     optic isa AbstractPPL.Iden && return _convert_to_storage(value, storage, vn)
     head = AbstractPPL.ohead(optic)
@@ -583,7 +574,11 @@ function _convert_partial(value, storage, optic, vn)
     if _element_optic(storage) === AbstractPPL.Index && optic.child isa AbstractPPL.Iden
         # Nothing converts into `Array{Missing}`, whose copy `_argument_buffer` widens, or
         # into a tuple slot of unknown type (`NoTemplate`).
-        T = _position_type(storage, head)
+        T = if storage isa Tuple
+            fieldtype(typeof(storage), only(VarNamedTuples._tuple_index(head, storage).ix))
+        else
+            eltype(storage)
+        end
         converted = if storage isa Array{Missing} || T === NoTemplate
             value
         else

@@ -203,7 +203,6 @@ function _apply_removals(table, ::Type{R}, markers, arguments) where {R}
     end
     return table
 end
-_apply_removals(table, ::Type, ::Tuple{}, arguments) = table
 _as_namespace(x::VarNamedTuple, address) = x
 _as_namespace(::Union{Nothing,NoBinding}, address) = VarNamedTuple()
 function _as_namespace(x::BoundValue{R,<:NamedTuple}, address) where {R}
