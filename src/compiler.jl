@@ -211,7 +211,7 @@ function model(mod, linenumbernode, expr, warn)
     modeldef = build_model_definition(expr)
 
     # Generate main body
-    lhs_names = Symbol[]
+    lhs_roots = Symbol[]
     lhs_addresses = Tuple{VarName,Bool}[]
     submodel_arguments = Tuple{Union{VarName,Nothing},Union{Symbol,Nothing}}[]
     unprefixed_roots = Symbol[]
@@ -223,7 +223,7 @@ function model(mod, linenumbernode, expr, warn)
         modeldef[:body],
         warn,
         true;
-        lhs_names,
+        lhs_roots,
         arguments,
         lhs_addresses,
         submodel_arguments,
@@ -233,7 +233,7 @@ function model(mod, linenumbernode, expr, warn)
     return build_output(
         modeldef,
         linenumbernode,
-        lhs_names,
+        lhs_roots,
         Tuple(lhs_addresses),
         Tuple(submodel_arguments),
         Tuple(unique(unprefixed_roots)),
@@ -285,7 +285,7 @@ function generate_mainbody(
     expr,
     warn,
     warn_threads;
-    lhs_names=Symbol[],
+    lhs_roots=Symbol[],
     arguments=Symbol[],
     lhs_addresses=Tuple{VarName,Bool}[],
     submodel_arguments=Tuple{Union{VarName,Nothing},Union{Symbol,Nothing}}[],
@@ -297,7 +297,7 @@ function generate_mainbody(
         (;
             internal=Symbol[],
             assigned,
-            lhs_names,
+            lhs_roots,
             arguments,
             lhs_addresses,
             submodel_arguments,
@@ -467,7 +467,7 @@ function generate_mainbody!(mod, found, expr::Expr, warn, warn_threads)
                     "LHS root `$root` shadows model argument `$root`; rename the inner variable.",
                 ),
             )
-            push!(found.lhs_names, root)
+            push!(found.lhs_roots, root)
         end
         return Base.remove_linenums!(
             generate_tilde(
@@ -962,7 +962,7 @@ end
 Builds the output expression.
 """
 function build_output(
-    modeldef, linenumbernode, lhs_names, lhs_addresses, submodel_arguments, unprefixed_roots
+    modeldef, linenumbernode, lhs_roots, lhs_addresses, submodel_arguments, unprefixed_roots
 )
     args = transform_args(modeldef[:args])
     kwargs = transform_args(modeldef[:kwargs])
@@ -1015,7 +1015,7 @@ function build_output(
         (name, _, is_splat, _) in kwargs_split if is_splat
     ]
     args_on_lhs = unique([
-        name for (name, _, _, _) in vcat(args_split, kwargs_split) if name in lhs_names
+        name for (name, _, _, _) in vcat(args_split, kwargs_split) if name in lhs_roots
     ])
     type_names = Tuple(
         is_splat ? Symbol("#splat#", n) : n for
@@ -1129,7 +1129,7 @@ function build_output(
             $(DynamicPPL.DefaultContext)();
             args_on_lhs=$(TildeVars){
                 $(QuoteNode(Tuple(args_on_lhs))),
-                $(QuoteNode(Tuple(unique(lhs_names)))),
+                $(QuoteNode(Tuple(unique(lhs_roots)))),
                 $argument_types,
                 $(QuoteNode(Tuple(unique(lhs_addresses)))),
                 $(QuoteNode(Tuple(unique(submodel_arguments)))),
