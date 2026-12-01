@@ -430,8 +430,6 @@ function _with_parent_prefix(child, prefix::PrefixTemplate)
     return _with_prefix(child, prefix.prefix, prefix.template)
 end
 
-# Argument observations are not bindings of the tilde's left-hand side.
-_has_explicit_binding(x) = _has_role(Union{ConditionRole,FixRole}, x)
 function tilde_assume!!(
     parent::Model,
     context::AbstractContext,
@@ -464,8 +462,9 @@ function tilde_assume!!(
         else
             (AbstractPPL.getsym(local_prefix),)
         end
+        # Argument observations are not bindings of the tilde's left-hand side.
         root === nothing ||
-            !_has_explicit_binding(root.value) ||
+            !_has_role(Union{ConditionRole,FixRole}, root.value) ||
             roots === nothing ||
             AbstractPPL.getsym(vn) in roots ||
             _throw_binding_error(
