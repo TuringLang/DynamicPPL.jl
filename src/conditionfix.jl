@@ -638,7 +638,16 @@ _can_bind_whole(model, ::Type, ::Nothing) = false
     )
 end
 function _can_bind_whole(model, ::Type{R}, vn, old, value) where {R}
-    _is_replaceable(old, value) && !_is_splat_root(model, vn) || return false
+    # Whole replacement must not consult retained state.
+    replaceable =
+        old === nothing ||
+        old isa BindingRoot{NoBinding,<:Any,Tuple{}} &&
+        !(old.storage isa Union{VarNamedTuple,BoundValue}) ||
+        value isa Number &&
+        old isa BindingRoot{
+            <:BoundValue{<:Any,<:Number},<:Union{Number,Missing,Nothing,NoTemplate},Tuple{}
+        }
+    replaceable && !_is_splat_root(model, vn) || return false
     value isa _InnerNode && return false
     value isa NamedTuple && _is_namespace(model, vn) && return false
     _check_binding_address(model, vn)
@@ -647,20 +656,6 @@ function _can_bind_whole(model, ::Type{R}, vn, old, value) where {R}
     old === nothing || _check_role_overlap(old.value, BoundValue{R}(value), vn)
     return true
 end
-# Roots whose whole replacement does not consult retained state.
-_is_replaceable(::Nothing, value) = true
-function _is_replaceable(::BindingRoot{NoBinding,S,Tuple{}}, value) where {S}
-    return !(S <: Union{VarNamedTuple,BoundValue})
-end
-function _is_replaceable(
-    ::BindingRoot{
-        <:BoundValue{<:Any,<:Number},<:Union{Number,Missing,Nothing,NoTemplate},Tuple{}
-    },
-    ::Number,
-)
-    return true
-end
-_is_replaceable(root, value) = false
 @generated _is_splat_root(::Model{F,A,D}, ::VarName{s}) where {F,A,D,s} =
     Symbol("#splat#", s) in D
 function _bind_general(model, ::Type{R}, inputs, kwargs) where {R}
