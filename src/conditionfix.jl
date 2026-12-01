@@ -115,14 +115,12 @@ function _stored_role(binding, vn, model)
     end
     return _binding_role(node, address, storage)
 end
-function _check_local_shape(
-    model::Model, vn::VarName, local_value, role::Type; submodel=false
-)
+function _check_local_shape(model, vn, local_value, role; submodel=false)
     local_value isa NoTemplate && return nothing
     root = _root(model.bindings, vn)
     root === nothing && return nothing
     address = maybe_prefix(vn, _model_prefix(model))
-    _check_local_shape(root.value, local_value, AbstractPPL.getoptic(vn), address; submodel)
+    _check_node_shape(root.value, local_value, AbstractPPL.getoptic(vn), address; submodel)
     for constraint in root.constraints
         (; owner, template) = constraint
         constraint.role === role || continue
@@ -152,9 +150,7 @@ function _throw_local_shape_error(vn, bound, local_value)
         positional ? "; bound axes $(axes(bound)), local axes $(axes(local_value))" : ""
     return _throw_binding_error(vn, "local storage shape changed" * detail)
 end
-function _check_local_shape(
-    binding, value, optic::AbstractPPL.AbstractOptic, vn::VarName; submodel=false
-)
+function _check_node_shape(binding, value, optic, vn; submodel=false)
     binding isa Union{Nothing,NoBinding} && return nothing
     submodel && optic isa AbstractPPL.Iden && return nothing
     # Every bound node on the path must fit, whatever its role: a fixed `x = (1.0, 2.0)`
@@ -183,7 +179,7 @@ function _check_local_shape(
     local_child = _binding_node_at(value, head)
     local_child === nothing &&
         _throw_binding_error(vn, "local storage omits a bound address")
-    return _check_local_shape(child, local_child, optic.child, vn; submodel)
+    return _check_node_shape(child, local_child, optic.child, vn; submodel)
 end
 function _check_address_kind(value, optic, prefix)
     optic isa AbstractPPL.Iden && return nothing
