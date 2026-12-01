@@ -114,7 +114,6 @@ _positional_indices(x::AbstractArray) = CartesianIndices(x)
 _positional_indices(x::Tuple) = keys(x)
 _isassigned(x, indices...) = isassigned(x, indices...)
 _isassigned(x::Tuple, i) = i in keys(x)
-_selection_positions(x) = _positional_indices(x)
 
 const _PositionalNode = Union{VarNamedTuples.PartialArray,VarNamedTuples.PartialTuple}
 const _InnerNode = Union{VarNamedTuple,_PositionalNode}
@@ -397,7 +396,7 @@ end
 function _selection_indices(storage, optic, vn)
     try
         optic = AbstractPPL.concretize_top_level(optic, storage)
-        selected = getindex(_selection_positions(storage), optic.ix...; optic.kw...)
+        selected = getindex(_positional_indices(storage), optic.ix...; optic.kw...)
         child = optic.child
         while selected isa AbstractArray && child isa AbstractPPL.Index
             head = AbstractPPL.concretize_top_level(child, selected)

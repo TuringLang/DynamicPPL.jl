@@ -11,7 +11,7 @@ using DynamicPPL.VarNamedTuples:
 using ComponentArrays: ComponentArrays, ComponentVector
 using AbstractPPL
 
-function DynamicPPL._selection_positions(x::ComponentArrays.ComponentArray)
+function DynamicPPL._positional_indices(x::ComponentArrays.ComponentArray)
     return ComponentArrays.ComponentArray(
         CartesianIndices(ComponentArrays.getdata(x)), ComponentArrays.getaxes(x)
     )
