@@ -856,7 +856,7 @@ function _group_removals(markers)
     )
 end
 
-function _prepare_argument(binding, value, vn, owned, storage=value)
+function prepare_model_argument(binding, value, vn, owned, storage=value)
     binding isa BoundValue{ArgumentRole} && return value
     binding isa BoundValue && return binding.value
     if !owned && _is_fully_bound(binding, storage)
@@ -894,7 +894,7 @@ end
                 else
                     value.$name
                 end
-            _prepare_argument(
+            prepare_model_argument(
                 _binding_node_at(binding, optic),
                 value.$name,
                 AbstractPPL.append_optic(vn, optic),
@@ -959,7 +959,7 @@ function _fill_latent_storage(binding, value, vn, storage, owned)
                 child isa BoundValue{ArgumentRole} ? value[i] : child.value
             else
                 _isassigned(value, i) || continue
-                _prepare_argument(
+                prepare_model_argument(
                     child, value[i], AbstractPPL.append_optic(vn, optic), owned
                 )
             end
@@ -979,20 +979,20 @@ function prepare_model_argument(model::Model, vn::VarName, value)
     # Distinct positional storage is owned: convert_model_argument deep-copies it.
     owned = haskey(model.args, name) && value !== model.args[name]
     root = _binding_root(model, vn)
-    root === nothing && return _prepare_argument(nothing, value, vn, owned)
-    return _prepare_argument(
+    root === nothing && return prepare_model_argument(nothing, value, vn, owned)
+    return prepare_model_argument(
         root.value, value, maybe_prefix(vn, _model_prefix(model)), owned, root.storage
     )
 end
 @generated function _check_argument_bindings(model::Model{F,A,D}) where {F,A,D}
     calls = map(union(A, D)) do n
-        :(_check_argument_binding(
+        :(_check_argument_bindings(
             model, Val($(QuoteNode(n))), Val($(QuoteNode(unsplat_symbol(n))))
         ))
     end
     return Expr(:block, calls..., :(nothing))
 end
-@inline function _check_argument_binding(
+@inline function _check_argument_bindings(
     model, ::Val{stored}, ::Val{name}
 ) where {stored,name}
     arguments = merge(model.args, model.defaults)
