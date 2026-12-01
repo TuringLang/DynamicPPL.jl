@@ -125,17 +125,17 @@ function _check_local_shape(model, vn, local_value, role; submodel=false)
     address = maybe_prefix(vn, _model_prefix(model))
     _check_node_shape(root.value, local_value, AbstractPPL.getoptic(vn), address; submodel)
     for constraint in root.constraints
-        (; owner, storage) = constraint
+        (; owner, template) = constraint
         constraint.role === role || continue
-        _skip_bound_shape_check(storage) && continue
+        _skip_bound_shape_check(template) && continue
         subsumes(owner, vn) || continue
         # A submodel site's own binding is the child's namespace, not a local shape.
         submodel && owner == vn && continue
         value = _binding_node_at(local_value, AbstractPPL.getoptic(owner))
         value === nothing &&
             _throw_binding_error(address, "local storage omits bound fields")
-        _matches_local_shape(storage, value) ||
-            _throw_local_shape_error(address, storage, value)
+        _matches_local_shape(template, value) ||
+            _throw_local_shape_error(address, template, value)
     end
     return nothing
 end
@@ -373,8 +373,7 @@ function _template_owner(storage, optic::AbstractPPL.Property{S}, vn) where {S}
 end
 function _apply_constraints(value, optic, address, R, constraints; error_address=address)
     for constraint in constraints
-        (; owner, role) = constraint
-        template = constraint.storage
+        (; owner, role, template) = constraint
         typed = constraint.mode === Val(:type)
         if owner != address && subsumes(address, owner)
             selected = _binding_node_at(
@@ -451,7 +450,7 @@ Base.@nospecializeinfer function _resolve_root(
                 c.owner == owner &&
                     c.role === R &&
                     c.mode === Val(:type) &&
-                    typeof(c.storage) !== typeof(template),
+                    typeof(c.template) !== typeof(template),
             constraints,
         ) && _throw_binding_error(vn, "template disagrees with retained type")
         held = _binding_node_at(old.value, AbstractPPL.getoptic(owner))

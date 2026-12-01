@@ -236,14 +236,14 @@ function _inherited_constraints(parent, prefix, ::Val{name}) where {name}
     root = _binding_root(parent, address)
     root === nothing && return ()
     return mapreduce((a, b) -> (a..., b...), root.constraints; init=()) do constraint
-        (; owner, storage) = constraint
+        (; owner, template) = constraint
         R = constraint.role
         mode = constraint.mode
         if subsumes(owner, address)
             relative = AbstractPPL._unprefix_optic(
                 AbstractPPL.getoptic(address), AbstractPPL.getoptic(owner)
             )
-            selected = _binding_node_at(storage, relative)
+            selected = _binding_node_at(template, relative)
             # A number has no shape, and keeping its constraint makes the result type unstable.
             return if selected === nothing || mode === Val(:shape) && selected isa Number
                 ()
@@ -255,7 +255,7 @@ function _inherited_constraints(parent, prefix, ::Val{name}) where {name}
                 BindingConstraint(
                     prefix === nothing ? owner : AbstractPPL.unprefix(owner, prefix),
                     R,
-                    storage,
+                    template,
                     mode,
                 ),
             )
@@ -309,17 +309,16 @@ function _merge_child_root(old, incoming, parent, prefix, ::Val{name}, child) wh
     inherited = _inherited_constraints(parent, prefix, Val(name))
     for c in inherited, old_c in previous_constraints
         c.owner == old_c.owner || continue
-        _same_shape(c.storage, old_c.storage) ||
+        _same_shape(c.template, old_c.template) ||
             _throw_binding_error(address, "inherited template conflicts with storage shape")
         c.role === old_c.role &&
             c.mode === old_c.mode === Val(:type) &&
-            typeof(c.storage) !== typeof(old_c.storage) &&
+            typeof(c.template) !== typeof(old_c.template) &&
             _throw_binding_error(address, "inherited template conflicts with storage type")
     end
     constraints = (previous_constraints..., inherited...)
     for constraint in constraints
-        owner = constraint.owner
-        template = constraint.storage
+        (; owner, template) = constraint
         typed = constraint.mode === Val(:type)
         if owner == vn && (
             storage isa Union{NoTemplate,Missing,Nothing} ||

@@ -15,7 +15,7 @@ struct NoBinding end
 struct BindingConstraint{V,R,S,M<:Union{Val{:type},Val{:shape}}}
     owner::V
     role::Type{R}
-    storage::S
+    template::S
     mode::M
 end
 struct BindingRoot{V,S,C}
@@ -689,15 +689,15 @@ end
 
 function _collapse_fields(node, constraints)
     for constraint in reverse(constraints)
-        (; owner, storage) = constraint
+        (; owner, template) = constraint
         R = constraint.role
         constraint.mode === Val(:shape) || continue
-        _element_optic(storage) === AbstractPPL.Property || continue
+        _element_optic(template) === AbstractPPL.Property || continue
         selected = _binding_node_at(node, AbstractPPL.getoptic(owner))
-        selected isa VarNamedTuple && _is_fully_bound(selected, storage) || continue
+        selected isa VarNamedTuple && _is_fully_bound(selected, template) || continue
         _has_role(ArgumentRole, selected) && continue
         _has_role(R === FixRole ? ConditionRole : FixRole, selected) && continue
-        value = _bound_data(selected, storage)
+        value = _bound_data(selected, template)
         node = VarNamedTuples._setindex_optic!!(
             node,
             BoundValue{R}(value),
@@ -766,7 +766,7 @@ function _equality_key(table::BindingTable)
         value = _equality_key(root.value)
         storage = _shape_signature(root.storage)
         constraints = Set(
-            (c.owner, c.role, _shape_signature(c.storage, c.mode === Val(:type)), c.mode)
+            (c.owner, c.role, _shape_signature(c.template, c.mode === Val(:type)), c.mode)
             for c in root.constraints
         )
         value === nothing && storage === nothing && isempty(constraints) && continue
