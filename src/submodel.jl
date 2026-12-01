@@ -233,7 +233,7 @@ function _child_bindings(parent, prefix, site)
 end
 function _inherited_constraints(parent, prefix, ::Val{name}) where {name}
     address = maybe_prefix(VarName{name}(), prefix)
-    root = get(parent.bindings, address, nothing)
+    root = _root(parent.bindings, address)
     root === nothing && return ()
     return mapreduce((a, b) -> (a..., b...), root.constraints; init=()) do constraint
         (; owner, template) = constraint
@@ -281,7 +281,7 @@ function _merge_child(
             _throw_binding_error(address, "child storage shape conflicts")
     end
     supplied = _binding_node_at(
-        get(parent.bindings, site, nothing).storage, AbstractPPL.getoptic(site)
+        _root(parent.bindings, site).storage, AbstractPPL.getoptic(site)
     )
     if !(supplied isa Union{Nothing,NoTemplate}) &&
         !(old.storage isa Union{Nothing,Missing,NoTemplate}) &&
@@ -456,7 +456,7 @@ function tilde_assume!!(
         )
         site = local_prefix = _model_prefix(child)
         template = NoTemplate()
-        root = get(parent.bindings, vn, nothing)
+        root = _root(parent.bindings, vn)
         roots = if local_prefix === nothing
             _tilde_vars(child).known_roots
         else

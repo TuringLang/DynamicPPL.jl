@@ -626,7 +626,7 @@ _is_read_only(::Union{AbstractRange,FillArrays.AbstractFill}) = true
 
 # A whole fixed NamedTuple argument may omit latent fields; their tildes add them.
 function _can_create_argument_field(model, vn)
-    root = get(model.bindings, vn, nothing)
+    root = _root(model.bindings, vn)
     node = root === nothing ? nothing : root.value
     optic = AbstractPPL.getoptic(vn)
     while !(node isa BoundValue) && !(optic isa AbstractPPL.Iden)

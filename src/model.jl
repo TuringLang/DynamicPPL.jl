@@ -128,7 +128,7 @@ function _equality_key(model::Model)
         map(keys(merge(model.args, model.defaults))) do n
             value = merge(model.args, model.defaults)[n]
             if n in _tilde_vars(model).arguments &&
-                _has_role(Any, get(model.bindings, VarName{n}(), nothing).value)
+                _has_role(Any, _root(model.bindings, VarName{n}()).value)
                 prepare_model_argument(model, VarName{n}(), value)
             else
                 value

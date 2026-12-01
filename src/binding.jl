@@ -36,9 +36,9 @@ struct BindingTable{V<:VarNamedTuple,R<:Tuple}
     reserved::R
 end
 BindingTable(roots::VarNamedTuple) = BindingTable(roots, ())
-# The `BindingRoot` of `vn`'s root symbol.
-function Base.get(table::BindingTable, vn::VarName, default)
-    return get(table.roots.data, AbstractPPL.getsym(vn), default)
+# `vn`'s `BindingRoot`, or `nothing` when its symbol is unbound.
+function _root(table::BindingTable, vn::VarName)
+    return get(table.roots.data, AbstractPPL.getsym(vn), nothing)
 end
 maybe_prefix(vn, ::Nothing) = vn
 maybe_prefix(vn, prefix::VarName) = AbstractPPL.prefix(vn, prefix)
