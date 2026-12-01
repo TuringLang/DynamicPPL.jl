@@ -804,9 +804,10 @@ function _relative_names(model, names)
     names = map(n -> _relative_name(model, n isa Symbol ? VarName{n}() : n), names)
     return any(isnothing, names) ? () : names
 end
-# Remove `R` bindings at `names` from `model`'s own table; submodels keep theirs.
-function _unbind_local(model, names, R)
-    names = _relative_names(model, names)
+# Remove `R` bindings at absolute `names` from `model`'s own table; submodels keep theirs.
+_unbind_local(model, names, R) = _unbind_relative(model, _relative_names(model, names), R)
+# As `_unbind_local`, but `names` are relative to the model's prefix.
+function _unbind_relative(model, names, R)
     for vn in names
         _check_binding_address(model, vn)
         root = _root(model.bindings, vn)
@@ -819,10 +820,10 @@ function _unbind_local(model, names, R)
     _check_argument_aliasing(result)
     return result
 end
-# Also record removal markers, which each submodel applies to its own bindings when reached.
+# As `_unbind_local`, also recording markers that each submodel applies when reached.
 function _unbind_recursive(model, names, ::Type{R}) where {R}
-    result = _unbind_local(model, names, R)
     names = _relative_names(model, names)
+    result = _unbind_relative(model, names, R)
     markers = if isempty(names)
         # Removing all `R` bindings supersedes earlier `R` markers.
         others = filter(m -> !(m.role isa R), model.deferred_removals)

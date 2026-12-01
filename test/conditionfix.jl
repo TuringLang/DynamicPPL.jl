@@ -419,6 +419,19 @@ end
     @test conditioned(m)[@varname(x[2])] == 1.0
     @test Set(keys(rand(Xoshiro(1), m))) == Set([@varname(x[1])])
     @test ismissing(data[1])
+    for context in (
+            DynamicPPL.PrefixContext(@varname(a)),
+            DynamicPPL.PrefixContext(@varname(b), DynamicPPL.PrefixContext(@varname(a))),
+        ),
+        model in (m, binding_scalar())
+
+        direct = Model{false}(
+            model.f, model.args, model.defaults, context; args_on_lhs=(:x,)
+        )
+        expected = contextualize(model, context)
+        @test conditioned(direct) == conditioned(expected)
+        @test keys(rand(Xoshiro(1), direct)) == keys(rand(Xoshiro(1), expected))
+    end
     for placeholder in (missing, nothing)
         @test isempty(conditioned(binding_scalar(placeholder)))
         @test rand(Xoshiro(1), binding_scalar(placeholder))[@varname(x)] isa Real
