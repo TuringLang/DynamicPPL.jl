@@ -8,12 +8,12 @@ recording its latent variables separately.
 Currently, `to_distribution` supports only Stan through BridgeStan; `to_submodel` accepts only
 DynamicPPL models.
 
-A DynamicPPL submodel contributes its tilde address: `a ~ to_submodel(child)`
-records its variable `x` as `a.x`, and `a ~ to_submodel(child, false)` records it as `x`. Submodels take observations through explicit
-bindings. See [Submodels](@ref) for binding rules and
+A DynamicPPL submodel records its variables under its tilde address: with
+`a ~ to_submodel(child)`, the child's variable `x` is recorded as `a.x`, and with
+`a ~ to_submodel(child, false)`, as `x`. A submodel receives observations only through
+explicit bindings; observation through arguments is limited to the model that the user calls
+directly. See [Submodels](@ref) for the binding rules and
 [Migration to model-owned bindings](@ref) for migration instructions.
-
-Argument observations remain supported on the model called directly by the user.
 
 ## Stan example
 

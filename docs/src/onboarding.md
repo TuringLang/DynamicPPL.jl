@@ -74,11 +74,12 @@ downstream-facing interface behaviour. Test nested fields, indices, ranges,
 overloads such as generic `get(obj, vn)` unless the method is clearly owned.
 
 `VarNamedTuple` is the preferred internal container for named parameter values
-where supported. Binding APIs reject dictionaries; parameter initialisation still
-accepts them. Convert user-facing named parameter inputs at
-API boundaries. Preserve templates, shapes, and index structure so values can
-round-trip between named form and flat vectors. Avoid large mostly-empty shadow
-arrays and keep eltypes concrete in hot paths.
+where supported. Convert user-facing `NamedTuple` or `Dict{VarName}` inputs at API
+boundaries; binding APIs such as `condition` and `fix` reject dictionaries, whereas
+parameter initialisation, such as `InitFromParams`, accepts them. Preserve
+templates, shapes, and index structure so values can round-trip between named form
+and flat vectors. Avoid large mostly-empty shadow arrays and keep eltypes concrete
+in hot paths.
 
 ### Keep `!!` return values
 

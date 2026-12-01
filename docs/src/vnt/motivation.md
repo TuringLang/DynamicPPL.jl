@@ -153,9 +153,8 @@ When calling functions such as `returned` or `predict` on the chain, we have to 
     (no_dist, with_dist)
     ```
 
-Model binding APIs do not accept dictionaries. For indexed partial bindings, use
-a VNT that retains storage or supply an explicit template; see
-[Binding inputs and storage](@ref).
+For the same reason, model binding APIs do not accept dictionaries.
+For indexed partial bindings, use a VNT that retains storage or supply an explicit template (see [Binding inputs and storage](@ref)).
 
 Finally, we are unable to properly use different indexing schemes.
 For example, `x[1]` and `x[1,1]` mean the same thing if `x` is a `Matrix`, but the dictionary will think that they are different `VarName`s.
