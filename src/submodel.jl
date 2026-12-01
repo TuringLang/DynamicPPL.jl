@@ -263,7 +263,9 @@ function _inherited_constraints(parent, prefix, ::Val{name}) where {name}
         return ()
     end
 end
-function _merge_child_root(old, incoming, parent, prefix, ::Val{name}, child) where {name}
+function _merge_child(
+    old::BindingRoot, incoming, parent, prefix, ::Val{name}, child
+) where {name}
     vn = VarName{name}()
     site = maybe_prefix(vn, prefix)
     address = maybe_prefix(site, _model_prefix(parent))
@@ -373,7 +375,7 @@ function _merge_child_root(old, incoming, parent, prefix, ::Val{name}, child) wh
     end
     return BindingRoot(node, storage, constraints)
 end
-@generated function _merge_child_table(
+@generated function _merge_child(
     table::BindingTable{<:VarNamedTuple{A}},
     incoming::VarNamedTuple{B},
     parent,
@@ -388,7 +390,7 @@ end
         else
             :(BindingRoot(NoBinding(), NoTemplate(), ()))
         end
-        :(_merge_child_root(
+        :(_merge_child(
             $old, incoming.data.$name, parent, prefix, Val($(QuoteNode(name))), child
         ))
     end
@@ -488,7 +490,7 @@ function tilde_assume!!(
             )
         end
     end
-    table = _merge_child_table(table, bindings, parent, local_prefix, child)
+    table = _merge_child(table, bindings, parent, local_prefix, child)
     isempty(reserved) || (table = BindingTable(table.roots, reserved))
     for (name, root) in pairs(table.roots.data)
         _has_role(ArgumentRole, root.value) && _throw_binding_error(
