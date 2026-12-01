@@ -16,8 +16,8 @@ end
     return :(BindingTable(VarNamedTuple(merge($roots, $unobserved))))
 end
 # Bind each value in `values` as a whole root. Model construction binds arguments this way;
-# `condition` and `fix` do so whenever `_bind_whole` allows. Names come from types, so the
-# table's type infers without constant folding, which Mooncake does not do.
+# `condition` and `fix` do so whenever `_can_bind_whole` allows. Names come from types, so
+# the table's type infers without constant folding, which Mooncake does not do.
 @generated function _whole_roots(
     roots::VarNamedTuple, ::Type{R}, values::NamedTuple{N}
 ) where {R,N}
@@ -258,7 +258,7 @@ function _relative_name(model, vn)
 end
 function _check_binding_address(model, vn, address=vn)
     _check_nested_selection(AbstractPPL.getoptic(vn), address)
-    names = _lhs_names(_model_metadata(model))
+    names = _known_lhs_roots(_model_metadata(model))
     names === nothing ||
         AbstractPPL.getsym(vn) in names ||
         _throw_binding_error(address, "not a tilde LHS root")
@@ -294,11 +294,11 @@ function _site_storage(model, site)
         address == site && name isa Symbol || continue
         child = get(arguments, name, nothing)
         child isa Model || continue
-        return _site_storage(child)
+        return _retained_storage(child)
     end
     return NoTemplate()
 end
-function _site_storage(model)
+function _retained_storage(model)
     roots = model.bindings.roots.data
     names = Tuple(n for n in keys(roots) if !(roots[n].storage isa NoTemplate))
     storage = VarNamedTuple(NamedTuple{names}(map(n -> roots[n].storage, names)))
@@ -559,7 +559,7 @@ Base.@nospecializeinfer function _add_bindings(
             roots = setindex!!(roots, BindingRoot(node, storage, constraints), base)
             continue
         end
-        argument && !(storage isa NoTemplate) && _check_partial_storage(storage, optic, vn)
+        argument && !(storage isa NoTemplate) && _check_partial_path(storage, optic, vn)
         # Storage from a child model argument only locates indexed positions; it is not
         # retained, so whole and field bindings keep their unconstrained behaviour.
         located = if storage isa NoTemplate && _has_index(optic)
@@ -605,7 +605,7 @@ Bind values whose distributions contribute no density. Pass an optional storage 
 fix(model::Model, inputs...; kwargs...) = _bind(model, FixRole, inputs, values(kwargs))
 function _bind(model, ::Type{R}, inputs, kwargs) where {R}
     whole = _whole_inputs((inputs..., kwargs))
-    _bind_whole(model, R, whole) || return _bind_general(model, R, inputs, kwargs)
+    _can_bind_whole(model, R, whole) || return _bind_general(model, R, inputs, kwargs)
     result = _reconstruct_model(
         model; bindings=BindingTable(_whole_roots(model.bindings.roots, R, whole))
     )
@@ -628,19 +628,19 @@ end
     return isdisjoint(A, B) ? :(merge(a, b)) : nothing
 end
 # Whether `_add_bindings` would reduce to `_whole_roots`; checks each root as it would.
-_bind_whole(model, ::Type, ::Nothing) = false
-@generated function _bind_whole(model, ::Type{R}, values::NamedTuple{N}) where {R,N}
+_can_bind_whole(model, ::Type, ::Nothing) = false
+@generated function _can_bind_whole(model, ::Type{R}, values::NamedTuple{N}) where {R,N}
     roots = map(N) do n
         old = :(get(model.bindings.roots.data, $(QuoteNode(n)), nothing))
-        :(_bind_whole(model, R, $(VarName{n}()), $old, values.$n))
+        :(_can_bind_whole_root(model, R, $(VarName{n}()), $old, values.$n))
     end
     return :(
         _model_prefix(model) === nothing &&
         $(foldr((a, b) -> :($a && $b), roots; init=true))
     )
 end
-function _bind_whole(model, ::Type{R}, vn, old, value) where {R}
-    _replaceable(old, value) && !_splat_root(model, vn) || return false
+function _can_bind_whole_root(model, ::Type{R}, vn, old, value) where {R}
+    _replaceable(old, value) && !_is_splat_root(model, vn) || return false
     value isa _InnerNode && return false
     value isa NamedTuple && _is_namespace(model, vn) && return false
     _check_binding_address(model, vn)
@@ -663,7 +663,7 @@ function _replaceable(
     return true
 end
 _replaceable(root, value) = false
-@generated _splat_root(::Model{F,A,D}, ::VarName{s}) where {F,A,D,s} =
+@generated _is_splat_root(::Model{F,A,D}, ::VarName{s}) where {F,A,D,s} =
     Symbol("#splat#", s) in D
 function _bind_general(model, ::Type{R}, inputs, kwargs) where {R}
     @nospecialize model
@@ -688,7 +688,7 @@ function _bind_general(model, ::Type{R}, inputs, kwargs) where {R}
         end
         for (vn, value, storage) in _flatten_bindings(input)
             name = AbstractPPL.getsym(vn)
-            if _splat_root(model, VarName{name}())
+            if _is_splat_root(model, VarName{name}())
                 AbstractPPL.getoptic(vn) isa AbstractPPL.Iden ||
                     _throw_binding_error(vn, "splat arguments require whole bindings")
             end
@@ -913,7 +913,7 @@ function _throw_unsupported_storage(value, vn)
     end
     return _throw_binding_error(vn, "unsupported binding storage $(typeof(value)); $remedy")
 end
-function _check_partial_storage(value, vn)
+function _check_supported_storage(value, vn)
     if _element_optic(value) === nothing &&
         value isa Union{AbstractArray,AbstractDict,Tuple}
         _throw_unsupported_storage(value, vn)
@@ -943,7 +943,7 @@ function _fill_latent_storage(
     return result
 end
 function _fill_latent_storage(binding, value, vn, storage, owned)
-    _check_partial_storage(value, vn)
+    _check_supported_storage(value, vn)
     if _element_optic(value) === AbstractPPL.Index
         result = owned ? value : _argument_buffer(value, binding)
         for i in _positional_indices(value)
@@ -1000,7 +1000,8 @@ end
         !_is_fully_bound(root.value, root.storage)
         _throw_missing_storage(vn)
     end
-    if _splat_root(model, VarName{name}()) && !(root.value isa Union{BoundValue,NoBinding})
+    if _is_splat_root(model, VarName{name}()) &&
+        !(root.value isa Union{BoundValue,NoBinding})
         _throw_binding_error(vn, "splat arguments require whole bindings")
     elseif root.value isa BoundValue || _is_fully_bound(root.value, root.storage)
         T = _declared_argument_type(_model_metadata(model), stored)
@@ -1018,7 +1019,7 @@ function _collect_argument_arrays!(arrays, value, binding, vn, parents, storage=
     value = if binding isa BoundValue
         binding.value
     else
-        _check_partial_storage(_latent_source(value, storage), vn)
+        _check_supported_storage(_latent_source(value, storage), vn)
     end
     value isa AbstractArray && push!(arrays, (value, !(binding isa BoundValue), vn))
     kind = _element_optic(value)

@@ -27,13 +27,13 @@ _submodel_arguments(::Tuple) = ()
 _submodel_arguments(::ModelBindingMetadata{A,L,T,N,C}) where {A,L,T,N,C} = C
 _lhs_arguments(::ModelBindingMetadata{A}) where {A} = A
 _lhs_arguments(names::Tuple) = names
-function _lhs_names(::ModelBindingMetadata{A,L,T,N,C,U}) where {A,L,T,N,C,U}
+function _known_lhs_roots(::ModelBindingMetadata{A,L,T,N,C,U}) where {A,L,T,N,C,U}
     return isempty(U) ? L : nothing
 end
-_lhs_names(::Tuple) = nothing
+_known_lhs_roots(::Tuple) = nothing
 # The model's own tilde roots, known even when unprefixed children add unknown ones.
-_own_lhs_names(::ModelBindingMetadata{A,L}) where {A,L} = L
-_own_lhs_names(::Tuple) = ()
+_lhs_roots(::ModelBindingMetadata{A,L}) where {A,L} = L
+_lhs_roots(::Tuple) = ()
 _unprefixed_roots(::ModelBindingMetadata{A,L,T,N,C,U}) where {A,L,T,N,C,U} = U
 _unprefixed_roots(::Tuple) = ()
 _lhs_addresses(::ModelBindingMetadata{A,L,T,N}) where {A,L,T,N} = N

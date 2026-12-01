@@ -354,7 +354,7 @@ function _merge_child_root(old, incoming, parent, prefix, ::Val{name}, child) wh
         )
         if name in _lhs_arguments(child) &&
             !(AbstractPPL.getoptic(location) isa AbstractPPL.Iden)
-            old.storage isa Union{Missing,Nothing,NoTemplate} || _check_partial_storage(
+            old.storage isa Union{Missing,Nothing,NoTemplate} || _check_partial_path(
                 old.storage, AbstractPPL.getoptic(location), error_address
             )
             value = _convert_partial(
@@ -401,9 +401,9 @@ end
 @generated function _owned_bindings(
     bindings::VarNamedTuple{K,V}, parent::Model, child::Model
 ) where {K,V}
-    names = _lhs_names(_model_metadata(child))
+    names = _known_lhs_roots(_model_metadata(child))
     arguments = _lhs_arguments(_model_metadata(parent))
-    own = _own_lhs_names(_model_metadata(parent))
+    own = _lhs_roots(_model_metadata(parent))
     inputs = map(
         unsplat_symbol,
         (
@@ -458,7 +458,7 @@ function tilde_assume!!(
         template = NoTemplate()
         root = _binding_root(parent, vn)
         roots = if local_prefix === nothing
-            _lhs_names(_model_metadata(child))
+            _known_lhs_roots(_model_metadata(child))
         else
             (AbstractPPL.getsym(local_prefix),)
         end
@@ -480,7 +480,7 @@ function tilde_assume!!(
     if local_prefix === nothing
         bindings, dropped = _owned_bindings(bindings, parent, child)
         reserved = (parent.bindings.reserved..., dropped...)
-        isempty(reserved) || for name in _own_lhs_names(_model_metadata(child))
+        isempty(reserved) || for name in _lhs_roots(_model_metadata(child))
             name in reserved && _throw_binding_error(
                 maybe_prefix(VarName{name}(), _model_prefix(parent)),
                 "an enclosing model and an unprefixed submodel both contain a tilde for this name",

@@ -552,7 +552,7 @@ function _convert_to_storage(value, storage, vn)
     end
     return _convert_exact(typeof(storage), value, vn)
 end
-function _check_partial_storage(value, optic, vn)
+function _check_partial_path(value, optic, vn)
     optic isa AbstractPPL.Iden && return nothing
     value isa Union{Missing,Nothing} && _throw_missing_storage(vn)
     _element_optic(value) !== nothing || _throw_unsupported_storage(value, vn)
@@ -561,7 +561,7 @@ function _check_partial_storage(value, optic, vn)
     head isa AbstractPPL.Index && !_positional_index(head) ||
         VarNamedTuples._haskey_optic(value, head) ||
         return nothing
-    _check_partial_storage(_binding_node_at(value, head), optic.child, vn)
+    _check_partial_path(_binding_node_at(value, head), optic.child, vn)
     return nothing
 end
 function _convert_partial(value, storage, optic, vn)

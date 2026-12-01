@@ -330,7 +330,7 @@ function _record_reassignment!(found, expr::Expr)
     else
         return nothing
     end
-    for name in _bound_names(lhs)
+    for name in _pattern_names(lhs)
         name in found.arguments && name ∉ found.shadowed && push!(found.assigned, name)
     end
     return nothing
@@ -342,15 +342,15 @@ function _scope_names(expr::Expr)
     if expr.head === :-> || MacroTools.isdef(expr)
         definition = MacroTools.splitdef(expr)
         return mapreduce(
-            arg -> _bound_names(first(MacroTools.splitarg(arg))),
+            arg -> _pattern_names(first(MacroTools.splitarg(arg))),
             vcat,
             vcat(get(definition, :args, []), get(definition, :kwargs, []));
             init=Symbol[],
         )
     elseif expr.head in (:let, :for)
-        return _bound_names(expr.args[1])
+        return _pattern_names(expr.args[1])
     elseif expr.head === :generator
-        return mapreduce(_bound_names, vcat, expr.args[2:end])
+        return mapreduce(_pattern_names, vcat, expr.args[2:end])
     elseif expr.head === :block
         return _local_names(expr)
     end
@@ -360,18 +360,18 @@ end
 # a `local` inside `Threads.@spawn` over-rejects.
 _local_names(x) = Symbol[]
 function _local_names(x::Expr)
-    x.head === :local && return _bound_names(x)
+    x.head === :local && return _pattern_names(x)
     x.head in (:let, :for, :while, :try, :->, :generator, :quote) && return Symbol[]
     MacroTools.isdef(x) && return Symbol[]
     return mapreduce(_local_names, vcat, x.args; init=Symbol[])
 end
-_bound_names(x) = Symbol[]
-_bound_names(x::Symbol) = [x]
-function _bound_names(x::Expr)
+_pattern_names(x) = Symbol[]
+_pattern_names(x::Symbol) = [x]
+function _pattern_names(x::Expr)
     x.head in (:block, :tuple, :parameters, :local) &&
-        return mapreduce(_bound_names, vcat, x.args; init=Symbol[])
-    x.head in (:(=), :(::), :(...)) && return _bound_names(first(x.args))
-    x.head === :filter && return mapreduce(_bound_names, vcat, x.args[2:end])
+        return mapreduce(_pattern_names, vcat, x.args; init=Symbol[])
+    x.head in (:(=), :(::), :(...)) && return _pattern_names(first(x.args))
+    x.head === :filter && return mapreduce(_pattern_names, vcat, x.args[2:end])
     return Symbol[]
 end
 
