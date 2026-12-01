@@ -123,7 +123,7 @@ struct Model{
     end
 end
 
-function _equality_fields(model::Model)
+function _equality_key(model::Model)
     return (
         model.f,
         model.args,
@@ -146,8 +146,8 @@ function _equality_fields(model::Model)
     )
 end
 Base.:(==)(a::Model, b::Model) = isequal(a, b)
-Base.isequal(a::Model, b::Model) = isequal(_equality_fields(a), _equality_fields(b))
-Base.hash(model::Model, h::UInt) = hash(_equality_fields(model), hash(:Model, h))
+Base.isequal(a::Model, b::Model) = isequal(_equality_key(a), _equality_key(b))
+Base.hash(model::Model, h::UInt) = hash(_equality_key(model), hash(:Model, h))
 
 function _tilde_vars(
     ::Union{M,Type{M}}
