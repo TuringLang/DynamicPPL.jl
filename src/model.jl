@@ -358,7 +358,7 @@ function _concretize_prefix(
         )
     end
     if prefix isa Val{true}
-        indices = _integer_indices(optic.ix)
+        indices = _expand_cartesian(optic.ix)
         all(i -> i isa Integer && !(i isa Bool), indices) && isempty(optic.kw) || throw(
             ArgumentError(
                 "Prefix index [$(join(map(repr, optic.ix), ", "))] is not a scalar integer; prefixes require properties and integer indices. Use an integer-indexed prefix, or assign a named child result to the slice afterwards.",
@@ -386,7 +386,7 @@ function _concretize_prefix(
 end
 
 # `CartesianIndex` is one spelling of integer coordinates; addresses store the coordinates.
-function _integer_indices(ix::Tuple)
+function _expand_cartesian(ix::Tuple)
     return mapreduce(
         i -> i isa CartesianIndex ? Tuple(i) : (i,), (a, b) -> (a..., b...), ix; init=()
     )
@@ -400,7 +400,7 @@ function _expand_cartesian(optic::AbstractPPL.Property{S}) where {S}
 end
 function _expand_cartesian(optic::AbstractPPL.Index)
     return AbstractPPL.Index(
-        _integer_indices(optic.ix), optic.kw, _expand_cartesian(optic.child)
+        _expand_cartesian(optic.ix), optic.kw, _expand_cartesian(optic.child)
     )
 end
 
