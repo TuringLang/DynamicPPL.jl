@@ -287,6 +287,7 @@ function Base.hash(pa::PartialArray, h::UInt)
 end
 
 Base.isempty(pa::PartialArray) = !any(pa.mask)
+_all_set(pa::PartialArray) = all(pa.mask)
 function Base.empty(pa::PartialArray)
     return PartialArray(similar(pa.data), fill!(similar(pa.mask), false))
 end

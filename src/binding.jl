@@ -117,8 +117,6 @@ _index_tuple(i::Integer) = (i,)
 
 const _PositionalNode = Union{VarNamedTuples.PartialArray,VarNamedTuples.PartialTuple}
 const _InnerNode = Union{VarNamedTuple,_PositionalNode}
-_is_complete(x::VarNamedTuples.PartialArray) = all(x.mask)
-_is_complete(x::VarNamedTuples.PartialTuple) = VarNamedTuples._all_set(x)
 
 _unwrap_storage(x) = x
 _unwrap_storage(x::VarNamedTuples.PartialArray) = x.data
@@ -300,7 +298,7 @@ end
 _bound_data(x::BoundValue) = x.value
 _bound_data(x::VarNamedTuple) = map(_bound_data, x.data)
 function _bound_data(x::_PositionalNode)
-    _is_complete(x) || throw(ArgumentError("Incomplete binding"))
+    VarNamedTuples._all_set(x) || throw(ArgumentError("Incomplete binding"))
     return map(_bound_data, _unwrap_storage(x))
 end
 _bound_data(x, storage) = _bound_data(x)
@@ -313,7 +311,7 @@ function _bound_data(x::VarNamedTuple, storage)
     return ConstructionBase.setproperties(storage, NamedTuple{names}(fields))
 end
 function _bound_data(x::_PositionalNode, storage::Union{AbstractArray,Tuple})
-    _is_complete(x) || throw(ArgumentError("Incomplete binding"))
+    VarNamedTuples._all_set(x) || throw(ArgumentError("Incomplete binding"))
     data = _unwrap_storage(x)
     @assert axes(storage) == axes(data)
     result = _argument_buffer(storage, x)
@@ -815,7 +813,7 @@ end
 
 _is_fully_bound(x, storage) = x isa BoundValue
 function _is_fully_bound(x::_PositionalNode, storage)
-    _is_complete(x) || return false
+    VarNamedTuples._all_set(x) || return false
     data = _unwrap_storage(x)
     return all(
         i -> _is_fully_bound(
