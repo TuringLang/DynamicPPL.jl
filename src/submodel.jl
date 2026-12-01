@@ -164,7 +164,7 @@ function _relative_removal(a::AbstractPPL.Index, b::AbstractPPL.Index)
     return child, applies && subsumes(AbstractPPL.ohead(a), AbstractPPL.ohead(b))
 end
 _child_removals(markers, ::Nothing, template) = markers
-function _child_removals(markers, prefix, template=NoTemplate())
+function _child_removals(markers, prefix, template)
     canonical_prefix = _expand_cartesian(
         _concretize_prefix(prefix, template; canonical=true)
     )

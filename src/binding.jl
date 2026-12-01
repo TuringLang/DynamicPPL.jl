@@ -261,9 +261,9 @@ function _binding_node_at(
         BoundValue{R}(getindex(array, optic.ix...; optic.kw...)), optic.child
     )
 end
-_binding_role(::Union{Nothing,NoBinding}, vn, storage=NoTemplate()) = nothing
-_binding_role(x::BoundValue, vn, storage=NoTemplate()) = _effective_role(x)
-function _binding_role(x::_InnerNode, vn, storage=NoTemplate())
+_binding_role(::Union{Nothing,NoBinding}, vn, storage) = nothing
+_binding_role(x::BoundValue, vn, storage) = _effective_role(x)
+function _binding_role(x::_InnerNode, vn, storage)
     if x isa VarNamedTuples.PartialArray{<:BoundValue}
         observed, fixed, complete = false, false, true
         for i in eachindex(x.mask)
@@ -366,11 +366,11 @@ function _check_nested_selection(optic, vn)
     return _check_nested_selection(optic.child, vn)
 end
 
-function _expand_selection(storage, optic::AbstractPPL.Iden, vn, value, node=nothing)
+function _expand_selection(storage, optic::AbstractPPL.Iden, vn, value, node)
     return ((vn, value),)
 end
 function _expand_selection(
-    storage, optic::AbstractPPL.Property{S}, vn, value, node=nothing
+    storage, optic::AbstractPPL.Property{S}, vn, value, node
 ) where {S}
     node isa BoundValue && (storage = node.value)
     storage = _unwrap_storage(storage)
@@ -419,7 +419,7 @@ function _check_selection_shape(value, selected, vn)
     end
     return nothing
 end
-function _expand_selection(storage, optic::AbstractPPL.Index, vn, value, node=nothing)
+function _expand_selection(storage, optic::AbstractPPL.Index, vn, value, node)
     node isa BoundValue && (storage = node.value)
     # A node's unset positions hold no storage; their data may be left from a removed binding.
     from_node = node isa _PositionalNode && storage isa NoTemplate

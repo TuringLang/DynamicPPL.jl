@@ -66,7 +66,7 @@ function _local_bound_data(model, vn, local_value)
     return _bound_data_at(model, vn)
 end
 function _argument_role(
-    model, vn, argument, local_value=NoTemplate(), ::Val{reassigned}=Val(true)
+    model, vn, argument, local_value, ::Val{reassigned}
 ) where {reassigned}
     reassigned &&
         _check_local_shape(model, vn, _observed_argument(local_value), ConditionRole)
@@ -74,7 +74,7 @@ function _argument_role(
     (
         binding isa Union{BoundValue{ConditionRole},BoundValue{ArgumentRole}} ||
         local_value isa Base.Pairs && binding isa BoundValue
-    ) && return _binding_role(binding, vn)
+    ) && return _binding_role(binding, vn, NoTemplate())
     original = get(merge(model.args, model.defaults), AbstractPPL.getsym(argument), nothing)
     optic = AbstractPPL.getoptic(vn)
     if local_value isa Union{AbstractArray{>:Missing},Tuple} &&
@@ -184,7 +184,7 @@ function _check_node_shape(binding, value, optic, vn; submodel=false)
         _throw_binding_error(vn, "local storage omits a bound address")
     return _check_node_shape(child, local_child, optic.child, vn; submodel)
 end
-function _check_address_kind(value, optic, prefix=AbstractPPL.Iden())
+function _check_address_kind(value, optic, prefix)
     optic isa AbstractPPL.Iden && return nothing
     storage = _unwrap_storage(value)
     kind = _element_optic(storage isa VarNamedTuple ? storage.data : storage)
@@ -1016,7 +1016,7 @@ end
     end
     return nothing
 end
-function _collect_argument_arrays!(arrays, value, binding, vn, parents, storage=value)
+function _collect_argument_arrays!(arrays, value, binding, vn, parents, storage)
     binding isa Union{BoundValue{ConditionRole},BoundValue{FixRole}} && return arrays
     if binding isa _InnerNode && _is_fully_bound(binding, storage)
         binding = BoundValue{ArgumentRole}(_bound_data(binding, storage))
