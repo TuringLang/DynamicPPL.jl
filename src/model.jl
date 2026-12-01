@@ -141,7 +141,7 @@ function _equality_fields(model::Model)
         map(keys(merge(model.args, model.defaults))) do n
             value = merge(model.args, model.defaults)[n]
             if n in _lhs_arguments(model) &&
-                _has_bound_value(_binding_root(model, VarName{n}()).value)
+                _has_role(BindingRole, _binding_root(model, VarName{n}()).value)
                 prepare_model_argument(model, VarName{n}(), value)
             else
                 value

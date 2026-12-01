@@ -756,7 +756,7 @@ function _remove_role(table, R, names; arguments=(;), validate=true)
         base = VarName{name}()
         selectors =
             isempty(names) ? (base,) : filter(vn -> AbstractPPL.getsym(vn) == name, names)
-        occupied = _has_bound_value(root.value)
+        occupied = _has_role(BindingRole, root.value)
         node = if root.value isa _InnerNode
             copy(root.value)
         else
@@ -778,7 +778,10 @@ function _remove_role(table, R, names; arguments=(;), validate=true)
                 end
             end
         end
-        !occupied || isempty(selectors) || _has_bound_value(node) || (node = NoBinding())
+        !occupied ||
+            isempty(selectors) ||
+            _has_role(BindingRole, node) ||
+            (node = NoBinding())
         constraints = filter(_effective_constraints(root, base)) do c
             (c.role === R && any(vn -> subsumes(vn, c.owner), selectors)) || return true
             return c.mode === Val(:type) && !any(==(base), selectors)

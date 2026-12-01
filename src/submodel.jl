@@ -220,7 +220,7 @@ function _child_bindings(parent, prefix, site)
         VarNamedTuples._mapreduce_recursive((a, b) -> nothing, node, site, nothing) do pair
             location, value = pair
             subsumes(prefix, location) ||
-                !_has_bound_value(value) ||
+                !_has_role(BindingRole, value) ||
                 _throw_binding_error(
                     maybe_prefix(location, _model_prefix(parent)),
                     "address is outside child prefix $prefix",
@@ -303,8 +303,9 @@ function _merge_child_root(old, incoming, parent, prefix, ::Val{name}, child) wh
         supplied !== nothing &&
         (storage = supplied)
     previous_constraints = filter(_effective_constraints(old, vn)) do c
-        c.mode === Val(:shape) ||
-            _has_bound_value(_binding_node_at(old.value, AbstractPPL.getoptic(c.owner)))
+        c.mode === Val(:shape) || _has_role(
+            BindingRole, _binding_node_at(old.value, AbstractPPL.getoptic(c.owner))
+        )
     end
     inherited = _inherited_constraints(parent, prefix, Val(name))
     for c in inherited, old_c in previous_constraints
@@ -429,12 +430,7 @@ function _with_parent_prefix(child, prefix::PrefixTemplate)
 end
 
 # Argument observations are not bindings of the tilde's left-hand side.
-_has_explicit_binding(x) = x isa BoundValue{ConditionRole} || x isa BoundValue{FixRole}
-function _has_explicit_binding(x::_InnerNode)
-    return VarNamedTuples._mapreduce_recursive(
-        p -> _has_explicit_binding(last(p)), |, x, @varname(_), false
-    )
-end
+_has_explicit_binding(x) = _has_role(Union{ConditionRole,FixRole}, x)
 function tilde_assume!!(
     parent::Model,
     context::AbstractContext,

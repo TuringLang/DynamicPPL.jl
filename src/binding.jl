@@ -75,8 +75,8 @@ end
 _rewrap_role(::BoundValue{R}, value) where {R} = BoundValue{R}(value)
 # `ArgumentRole` maps to `ConditionRole`: an argument observation is an observation.
 _effective_role(::BoundValue{R}) where {R} = R === FixRole ? FixRole : ConditionRole
-_matches_role(R, x) = x isa BoundValue{R}
-_matches_role(::Type{ConditionRole}, x::BoundValue{ArgumentRole}) = true
+_matches_role(R, x) = false
+_matches_role(R, x::BoundValue{S}) where {S} = S <: R || _effective_role(x) === R
 """
     _element_optic(x)
 
@@ -348,10 +348,6 @@ function _has_role(R, x::_InnerNode)
     )
 end
 _has_role(R, x) = _matches_role(R, x)
-function _has_bound_value(x::_InnerNode)
-    return _has_role(ConditionRole, x) || _has_role(FixRole, x)
-end
-_has_bound_value(x) = x isa BoundValue
 
 function _check_nested_selection(optic, vn)
     optic isa AbstractPPL.Iden && return nothing
@@ -663,7 +659,7 @@ function _delete_role_at(x::_PositionalNode, ::AbstractPPL.Iden, R, vn)
             )
         end
     end
-    return _has_bound_value(result) ? result : NoBinding()
+    return _has_role(BindingRole, result) ? result : NoBinding()
 end
 function _delete_position(x::VarNamedTuples.PartialArray, optic)
     return BangBang.delete!!(x, optic.ix...; optic.kw...)
@@ -697,7 +693,7 @@ function _delete_role_at(x, optic::AbstractPPL.AbstractOptic, R, vn; prune=true)
             x, replacement, head, _unwrap_storage(x), VarNamedTuples.AllowAll()
         )
     end
-    return !prune || _has_bound_value(result) ? result : NoBinding()
+    return !prune || _has_role(BindingRole, result) ? result : NoBinding()
 end
 
 function _collapse_fields(node, constraints)
