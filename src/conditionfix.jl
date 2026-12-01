@@ -633,14 +633,14 @@ _can_bind_whole(model, ::Type, ::Nothing) = false
 @generated function _can_bind_whole(model, ::Type{R}, values::NamedTuple{N}) where {R,N}
     roots = map(N) do n
         old = :(get(model.bindings.roots.data, $(QuoteNode(n)), nothing))
-        :(_can_bind_whole_root(model, R, $(VarName{n}()), $old, values.$n))
+        :(_can_bind_whole(model, R, $(VarName{n}()), $old, values.$n))
     end
     return :(
         _model_prefix(model) === nothing &&
         $(foldr((a, b) -> :($a && $b), roots; init=true))
     )
 end
-function _can_bind_whole_root(model, ::Type{R}, vn, old, value) where {R}
+function _can_bind_whole(model, ::Type{R}, vn, old, value) where {R}
     _is_replaceable(old, value) && !_is_splat_root(model, vn) || return false
     value isa _InnerNode && return false
     value isa NamedTuple && _is_namespace(model, vn) && return false
