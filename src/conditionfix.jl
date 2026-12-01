@@ -55,10 +55,6 @@ end
         _bound_data(node)
     end
 end
-function _bound_data_at(model, vn, local_value)
-    _check_local_shape(model, vn, local_value, FixRole)
-    return _local_bound_data(model, vn, local_value)
-end
 # A tuple variable takes its tuple type from the model value; an `of(Array, n)` template
 # gives it only its length.
 function _local_bound_data(model, vn, local_value)

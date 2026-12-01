@@ -322,14 +322,14 @@ end
 # Covers `=`, compound forms such as `*=` and `.=`, and `:=`. `for outer x` and `catch x`
 # assign to an enclosing local `x` rather than binding anew.
 function _record_reassignment!(found, expr::Expr)
-    if expr.head === :outer || Base.operator_precedence(expr.head) == Base.prec_assignment
-        _record_assigned_argument!(found, first(expr.args))
-    elseif expr.head === :try
-        _record_assigned_argument!(found, expr.args[2])
+    head = expr.head
+    lhs = if head === :outer || Base.operator_precedence(head) == Base.prec_assignment
+        first(expr.args)
+    elseif head === :try
+        expr.args[2]
+    else
+        return nothing
     end
-    return nothing
-end
-function _record_assigned_argument!(found, lhs)
     for name in _bound_names(lhs)
         name in found.arguments && name ∉ found.shadowed && push!(found.assigned, name)
     end
@@ -549,10 +549,12 @@ function _check_argument_write(object, optic, vn)
     optic.child isa AbstractPPL.Iden && return nothing
     return _check_argument_write(AbstractPPL.ohead(optic)(object), optic.child, vn)
 end
-assign_or_set!!(lhs::Symbol, rhs, vn, set=set_tilde_value!!) = drop_escape(:($lhs = $rhs))
-function assign_or_set!!(lhs::Expr, rhs, vn, set=set_tilde_value!!)
+assign_or_set!!(lhs::Symbol, rhs, vn) = drop_escape(:($lhs = $rhs))
+function assign_or_set!!(lhs::Expr, rhs, vn)
     left_top_sym = get_top_level_symbol(lhs)
-    return drop_escape(:($left_top_sym = $(set)(__varinfo__, $left_top_sym, $rhs, $vn)))
+    return drop_escape(
+        :($left_top_sym = $(set_tilde_value!!)(__varinfo__, $left_top_sym, $rhs, $vn))
+    )
 end
 
 _set_optic!!(object, value, ::AbstractPPL.Iden, vn; create=false) = value
@@ -633,11 +635,6 @@ function _can_create_argument_field(model, vn)
     end
     return node isa BoundValue{FixRole}
 end
-function _set_latent_argument(model, vi, object, value, vn)
-    return set_tilde_value!!(
-        vi, object, value, vn; create=_can_create_argument_field(model, vn)
-    )
-end
 
 # A keyword splat is observed as the NamedTuple its bindings store, not as `Base.Pairs`.
 _observed_argument(value) = value
@@ -681,7 +678,10 @@ function generate_tilde(left, right; is_argument=false)
         ))
     end
 
-    fixed_data = :($(DynamicPPL._bound_data_at)(__model__, $vn, $(top)))
+    fixed_data = quote
+        $(DynamicPPL._check_local_shape)(__model__, $vn, $(top), $(DynamicPPL.FixRole))
+        $(DynamicPPL._local_bound_data)(__model__, $vn, $(top))
+    end
     if !is_argument
         fixed_data = quote
             if $(Expr(:isdefined, top))
@@ -706,9 +706,19 @@ function generate_tilde(left, right; is_argument=false)
                 $fixed_data,
                 $(DynamicPPL.maybe_prefix)($vn, $(DynamicPPL._model_prefix)(__model__)),
             )
-            $(assign_or_set!!(
-                left, value, vn, is_argument ? _set_fixed_lhs : set_tilde_value!!
-            ))
+            $(
+                if is_argument && left isa Expr
+                    drop_escape(
+                        :(
+                            $top = $(DynamicPPL._set_fixed_lhs)(
+                                __varinfo__, $top, $value, $vn
+                            )
+                        ),
+                    )
+                else
+                    assign_or_set!!(left, value, vn)
+                end
+            )
         elseif $role === nothing
             if !($dist isa $(DynamicPPL.Submodel))
                 $(generate_input_provenance_check(left, vn))
@@ -730,8 +740,14 @@ function generate_tilde(left, right; is_argument=false)
                             )
                         $(drop_escape(
                             :(
-                                $top = $(DynamicPPL._set_latent_argument)(
-                                    __model__, __varinfo__, $top, $value, $vn
+                                $top = $(DynamicPPL.set_tilde_value!!)(
+                                    __varinfo__,
+                                    $top,
+                                    $value,
+                                    $vn;
+                                    create=$(DynamicPPL._can_create_argument_field)(
+                                        __model__, $vn
+                                    ),
                                 )
                             ),
                         ))
