@@ -115,12 +115,11 @@ APIs, not linked `TransformedValue`s or a `VarInfo`.
 
 ## Binding rules
 
-Each executed tilde has one role: latent, observed or fixed. Separate scalar
-tildes can have different roles. A single multivariate tilde cannot be partly
-observed or fixed while its remaining positions are latent. An array whose
-elements hold both observed and fixed values is evaluated with dynamic dispatch:
-for 100 element tildes, about 80 µs and 1,600 allocations, against 0.4 µs when
-a single role binds the array.
+Each executed tilde has one role: latent, observed or fixed. A single
+multivariate tilde cannot be partly observed or fixed while its remaining
+positions are latent. An array whose elements hold both observed and fixed
+values is evaluated with dynamic dispatch, which is less efficient than binding
+the whole array in a single role.
 
 A later binding in the same role replaces the selected values. Overlap between
 roles throws; remove the old role before assigning the new one. Overlapping
@@ -133,8 +132,9 @@ changed_role = fix(decondition(observed, @varname(y)); y=y_data)
 @assert changed_role(Xoshiro(1)) == y_data
 ```
 
-Bindings must address declared tilde variables or child namespaces. Covariates
-cannot be bound. Partial edits support plain `Array`s, array-backed
+Bindings must address declared tilde variables or child namespaces. Covariates,
+model arguments that the body only reads and never places on the left of a
+tilde, cannot be bound. Partial edits support plain `Array`s, array-backed
 `ComponentArray`s, tuples, and fields of `NamedTuple`s or opted-in
 structs. ComponentArray bindings and tildes use indices: write `x[:a] ~ ...`,
 not `x.a ~ ...`, which throws an `ArgumentError`. Partial edits of `OffsetArray`
