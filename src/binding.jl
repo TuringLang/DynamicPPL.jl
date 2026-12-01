@@ -75,8 +75,6 @@ end
 _rewrap_role(::BoundValue{R}, value) where {R} = BoundValue{R}(value)
 # `ArgumentRole` maps to `ConditionRole`: an argument observation is an observation.
 _effective_role(::BoundValue{R}) where {R} = R === FixRole ? FixRole : ConditionRole
-_matches_role(R, x) = false
-_matches_role(R, x::BoundValue{S}) where {S} = S <: R || _effective_role(x) === R
 """
     _element_optic(x)
 
@@ -266,8 +264,8 @@ function _binding_role(x::_InnerNode, vn, storage)
         observed, fixed, complete = false, false, true
         for i in eachindex(x.mask)
             if x.mask[i]
-                observed |= _matches_role(ConditionRole, x.data[i])
-                fixed |= _matches_role(FixRole, x.data[i])
+                observed |= _has_role(ConditionRole, x.data[i])
+                fixed |= _has_role(FixRole, x.data[i])
             else
                 complete = false
             end
@@ -339,7 +337,8 @@ function _has_role(R, x::_InnerNode)
         p -> _has_role(R, last(p)), |, x, @varname(_), false
     )
 end
-_has_role(R, x) = _matches_role(R, x)
+_has_role(R, x) = false
+_has_role(R, x::BoundValue{S}) where {S} = S <: R || _effective_role(x) === R
 
 function _check_nested_selection(optic, vn)
     optic isa AbstractPPL.Iden && return nothing
@@ -635,7 +634,7 @@ function _check_role_overlap(previous, incoming::_PositionalNode, vn; disjoint=f
     return nothing
 end
 function _delete_role_at(x, ::AbstractPPL.Iden, R, vn)
-    return _matches_role(R, x) ? NoBinding() : x
+    return _has_role(R, x) ? NoBinding() : x
 end
 function _delete_role_at(x::_PositionalNode, ::AbstractPPL.Iden, R, vn)
     result = copy(x)
@@ -714,7 +713,7 @@ function VarNamedTuples.make_leaf(value::BoundValue, optic::AbstractPPL.Property
 end
 
 _role_values(x, R) = NoBinding()
-_role_values(x::BoundValue, R) = _matches_role(R, x) ? x.value : NoBinding()
+_role_values(x::BoundValue, R) = _has_role(R, x) ? x.value : NoBinding()
 function _role_values(x::VarNamedTuple, R)
     fields = map(v -> _role_values(v, R), x.data)
     for name in keys(fields)

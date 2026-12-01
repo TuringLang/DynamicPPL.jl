@@ -458,7 +458,7 @@ Base.@nospecializeinfer function _resolve_root(
             _same_shape(held.value, template) ||
                 _throw_binding_error(vn, "template disagrees with held shape")
             typed &&
-                _matches_role(R, held) &&
+                _has_role(R, held) &&
                 !(held.value isa typeof(template)) &&
                 _throw_binding_error(vn, "template disagrees with held type")
         end
