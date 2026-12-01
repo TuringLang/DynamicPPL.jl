@@ -401,9 +401,9 @@ end
 @generated function _owned_bindings(
     bindings::VarNamedTuple{K,V}, parent::Model, child::Model
 ) where {K,V}
-    names = _known_lhs_roots(_model_metadata(child))
-    arguments = _lhs_arguments(_model_metadata(parent))
-    own = _lhs_roots(_model_metadata(parent))
+    names = _known_lhs_roots(_tilde_vars(child))
+    arguments = _lhs_arguments(_tilde_vars(parent))
+    own = _lhs_roots(_tilde_vars(parent))
     inputs = map(
         unsplat_symbol,
         (
@@ -411,7 +411,7 @@ end
             fieldnames(fieldtype(child, :defaults))...,
         ),
     )
-    covariates = setdiff(inputs, _lhs_arguments(_model_metadata(child)))
+    covariates = setdiff(inputs, _lhs_arguments(_tilde_vars(child)))
     bound = Tuple(
         k for (k, T) in zip(K, fieldtypes(V)) if !(T <: NoBinding) && k ∉ arguments
     )
@@ -449,7 +449,7 @@ function tilde_assume!!(
         site = vn
         local_prefix = maybe_prefix(_model_prefix(child), vn)
     else
-        AbstractPPL.getsym(vn) in _unprefixed_roots(_model_metadata(parent)) || throw(
+        AbstractPPL.getsym(vn) in _unprefixed_roots(_tilde_vars(parent)) || throw(
             ArgumentError(
                 "`$vn`: an unprefixed submodel must be written as `~ to_submodel(m, false)` in the model body",
             ),
@@ -458,7 +458,7 @@ function tilde_assume!!(
         template = NoTemplate()
         root = _binding_root(parent, vn)
         roots = if local_prefix === nothing
-            _known_lhs_roots(_model_metadata(child))
+            _known_lhs_roots(_tilde_vars(child))
         else
             (AbstractPPL.getsym(local_prefix),)
         end
@@ -480,7 +480,7 @@ function tilde_assume!!(
     if local_prefix === nothing
         bindings, dropped = _owned_bindings(bindings, parent, child)
         reserved = (parent.bindings.reserved..., dropped...)
-        isempty(reserved) || for name in _lhs_roots(_model_metadata(child))
+        isempty(reserved) || for name in _lhs_roots(_tilde_vars(child))
             name in reserved && _throw_binding_error(
                 maybe_prefix(VarName{name}(), _model_prefix(parent)),
                 "an enclosing model and an unprefixed submodel both contain a tilde for this name",

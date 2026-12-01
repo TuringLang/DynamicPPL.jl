@@ -1,5 +1,5 @@
-Base.@constprop :aggressive function _argument_bindings(arguments, metadata)
-    return _argument_bindings(arguments, Val(_lhs_arguments(metadata)))
+Base.@constprop :aggressive function _argument_bindings(arguments, tilde_vars)
+    return _argument_bindings(arguments, Val(_lhs_arguments(tilde_vars)))
 end
 @generated function _argument_bindings(arguments::NamedTuple{N}, ::Val{L}) where {N,L}
     names = Tuple(n for n in N if unsplat_symbol(n) in L)
@@ -258,7 +258,7 @@ function _relative_name(model, vn)
 end
 function _check_binding_address(model, vn, address=vn)
     _check_nested_selection(AbstractPPL.getoptic(vn), address)
-    names = _known_lhs_roots(_model_metadata(model))
+    names = _known_lhs_roots(_tilde_vars(model))
     names === nothing ||
         AbstractPPL.getsym(vn) in names ||
         _throw_binding_error(address, "not a tilde LHS root")
@@ -269,10 +269,9 @@ function _is_namespace(model, vn)
     root !== nothing &&
         _binding_node_at(root.storage, AbstractPPL.getoptic(vn)) isa VarNamedTuple &&
         return true
-    any(p -> last(p) && first(p) == vn, _lhs_addresses(_model_metadata(model))) &&
-        return true
+    any(p -> last(p) && first(p) == vn, _lhs_addresses(_tilde_vars(model))) && return true
     arguments = merge(model.args, model.defaults)
-    for (site, name) in _submodel_arguments(_model_metadata(model))
+    for (site, name) in _submodel_arguments(_tilde_vars(model))
         site === nothing && continue
         name isa Symbol || continue
         child = get(arguments, name, nothing)
@@ -290,7 +289,7 @@ _has_index(optic::AbstractPPL.Property) = _has_index(optic.child)
 # A child model passed as an argument supplies its retained storage to its site.
 function _site_storage(model, site)
     arguments = merge(model.args, model.defaults)
-    for (address, name) in _submodel_arguments(_model_metadata(model))
+    for (address, name) in _submodel_arguments(_tilde_vars(model))
         address == site && name isa Symbol || continue
         child = get(arguments, name, nothing)
         child isa Model || continue
@@ -302,7 +301,7 @@ function _retained_storage(model)
     roots = model.bindings.roots.data
     names = Tuple(n for n in keys(roots) if !(roots[n].storage isa NoTemplate))
     storage = VarNamedTuple(NamedTuple{names}(map(n -> roots[n].storage, names)))
-    for (site, name) in _submodel_arguments(_model_metadata(model))
+    for (site, name) in _submodel_arguments(_tilde_vars(model))
         site === nothing && continue
         _has_index(AbstractPPL.getoptic(site)) && continue
         child = _site_storage(model, site)
@@ -339,9 +338,8 @@ function _split_namespace_entry(model, vn, value, storage)
     end
 end
 function _check_field_under_whole(model, vn, storage)
-    any(
-        ((a, child),) -> child && subsumes(a, vn), _lhs_addresses(_model_metadata(model))
-    ) || return nothing
+    any(((a, child),) -> child && subsumes(a, vn), _lhs_addresses(_tilde_vars(model))) ||
+        return nothing
     optic = AbstractPPL.getoptic(vn)
     base = VarName{AbstractPPL.getsym(vn)}()
     while !(optic isa AbstractPPL.Iden)
@@ -1004,7 +1002,7 @@ end
         !(root.value isa Union{BoundValue,NoBinding})
         _throw_binding_error(vn, "splat arguments require whole bindings")
     elseif root.value isa BoundValue || _is_fully_bound(root.value, root.storage)
-        T = _declared_argument_type(_model_metadata(model), stored)
+        T = _declared_argument_type(_tilde_vars(model), stored)
         _bound_data(root.value, root.storage) isa T ||
             _throw_binding_error(vn, "binding requires declared argument type $T")
     end

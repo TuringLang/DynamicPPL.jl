@@ -1126,7 +1126,7 @@ function build_output(
             $args_nt,
             $kwargs_nt,
             $(DynamicPPL.DefaultContext)();
-            args_on_lhs=$(ModelBindingMetadata){
+            args_on_lhs=$(TildeVars){
                 $(QuoteNode(Tuple(args_on_lhs))),
                 $(QuoteNode(Tuple(unique(lhs_names)))),
                 $argument_types,

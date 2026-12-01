@@ -1035,7 +1035,7 @@ end
             original.context,
             original.bindings,
             Val(false),
-            DynamicPPL._model_metadata(original),
+            DynamicPPL._tilde_vars(original),
             (),
         )
         @test_throws "aliases" validation_parent(child)(Xoshiro(1))

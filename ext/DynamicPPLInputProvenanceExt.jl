@@ -195,7 +195,7 @@ function check_input_provenance(rng, model, params)
         model.context,
         bindings,
         Val(DynamicPPL.requires_threadsafe(model)),
-        DynamicPPL._model_metadata(model),
+        DynamicPPL._tilde_vars(model),
         model.deferred_removals,
     )
     vi = DynamicPPL.VarInfo((InputProvenanceAccumulator(),))
