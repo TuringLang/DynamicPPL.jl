@@ -207,7 +207,7 @@ _placeholder_addresses(::VarName, value) = ()
 function _placeholder_addresses(vn::VarName, value::Union{AbstractArray,Tuple})
     Missing <: eltype(value) || return ()
     names = [
-        AbstractPPL.append_optic(vn, AbstractPPL.Index(_index_tuple(I), (;))) for
+        AbstractPPL.append_optic(vn, AbstractPPL.Index(Tuple(CartesianIndex(I)), (;))) for
         I in _positional_indices(value) if _isassigned(value, I) && value[I] === missing
     ]
     isempty(names) ||

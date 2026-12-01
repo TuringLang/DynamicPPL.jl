@@ -115,8 +115,6 @@ _positional_indices(x::Tuple) = keys(x)
 _isassigned(x, indices...) = isassigned(x, indices...)
 _isassigned(x::Tuple, i) = i in keys(x)
 _selection_positions(x) = _positional_indices(x)
-_index_tuple(i::CartesianIndex) = Tuple(i)
-_index_tuple(i::Integer) = (i,)
 
 const _PositionalNode = Union{VarNamedTuples.PartialArray,VarNamedTuples.PartialTuple}
 const _InnerNode = Union{VarNamedTuple,_PositionalNode}
@@ -324,7 +322,7 @@ function _bound_data(x::_PositionalNode, storage::Union{AbstractArray,Tuple})
         result = _set_optic!!(
             result,
             _bound_data(data[i], _isassigned(storage, i) ? storage[i] : NoTemplate()),
-            AbstractPPL.Index(_index_tuple(i), (;)),
+            AbstractPPL.Index(Tuple(CartesianIndex(i)), (;)),
             @varname(_),
         )
     end
@@ -436,9 +434,11 @@ function _expand_selection(storage, optic::AbstractPPL.Index, vn, value, node)
     selected, child = _selection_indices(storage, optic, vn)
     if selected isa Union{Integer,CartesianIndex}
         location = AbstractPPL.append_optic(
-            vn, AbstractPPL.Index(_index_tuple(selected), (;))
+            vn, AbstractPPL.Index(Tuple(CartesianIndex(selected)), (;))
         )
-        child_node = _binding_node_at(node, AbstractPPL.Index(_index_tuple(selected), (;)))
+        child_node = _binding_node_at(
+            node, AbstractPPL.Index(Tuple(CartesianIndex(selected)), (;))
+        )
         held = _isassigned(storage, selected) && !(from_node && child_node === nothing)
         return _expand_selection(
             held ? storage[selected] : NoTemplate(), child, location, value, child_node
@@ -461,7 +461,7 @@ function _expand_selection(storage, optic::AbstractPPL.Index, vn, value, node)
     # Pair positions in linear order, as `setindex!` does: `[1.0, 2.0]` fills `x[1:1, 1:2]`.
     return map(eachindex(selected), LinearIndices(size(selected))) do i, k
         location = AbstractPPL.append_optic(
-            vn, AbstractPPL.Index(_index_tuple(selected[i]), (;))
+            vn, AbstractPPL.Index(Tuple(CartesianIndex(selected[i])), (;))
         )
         (location, value isa NoBinding ? value : value[k])
     end

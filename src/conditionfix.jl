@@ -940,7 +940,7 @@ function _fill_latent_storage(
         owned ? value : copy(value)
     end
     for i in _positional_indices(value)
-        indices = _index_tuple(i)
+        indices = Tuple(CartesianIndex(i))
         checkbounds(Bool, binding.mask, indices...) && binding.mask[indices...] || continue
         binding.data[indices...] isa BoundValue{ArgumentRole} && continue
         result = _set_optic!!(
@@ -954,7 +954,7 @@ function _fill_latent_storage(binding, value, vn, storage, owned)
     if _element_optic(value) === AbstractPPL.Index
         result = owned ? value : _argument_buffer(value, binding)
         for i in _positional_indices(value)
-            optic = AbstractPPL.Index(_index_tuple(i), (;))
+            optic = AbstractPPL.Index(Tuple(CartesianIndex(i)), (;))
             child = _binding_node_at(binding, optic)
             prepared = if child isa BoundValue
                 child isa BoundValue{ArgumentRole} ? value[i] : child.value
@@ -1041,7 +1041,7 @@ function _collect_argument_arrays!(arrays, value, binding, vn, parents, storage)
         (eltype(value) === Missing || isprimitivetype(T) && T <: Number) &&
             return arrays
         (
-            (AbstractPPL.Index(_index_tuple(i), (;)), value[i]) for
+            (AbstractPPL.Index(Tuple(CartesianIndex(i)), (;)), value[i]) for
             i in _positional_indices(value) if _isassigned(value, i)
         )
     else
