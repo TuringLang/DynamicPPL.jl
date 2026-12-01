@@ -210,12 +210,12 @@ function _binding_node_at(x::VarNamedTuple, optic::AbstractPPL.Property{S}) wher
     return haskey(x.data, S) ? _binding_node_at(x.data[S], optic.child) : nothing
 end
 _binding_node_at(x, ::AbstractPPL.Iden) = x
-function _positional_index(optic::AbstractPPL.Index)
+function _is_positional_index(optic::AbstractPPL.Index)
     I = Union{Integer,Colon,CartesianIndex,AbstractArray{<:Union{Integer,CartesianIndex}}}
     return isempty(optic.kw) && optic.ix isa Tuple{Vararg{I}}
 end
 function _has_binding_position(x, optic)
-    if !_positional_index(optic)
+    if !_is_positional_index(optic)
         isempty(view(x, optic.ix...; optic.kw...)) &&
             throw(ArgumentError("wrapper index selects no elements"))
         return true
@@ -558,7 +558,7 @@ function _check_partial_path(value, optic, vn)
     _element_optic(value) !== nothing || _throw_unsupported_storage(value, vn)
     head = AbstractPPL.ohead(optic)
     head isa AbstractPPL.Index && (head = AbstractPPL.concretize_top_level(head, value))
-    head isa AbstractPPL.Index && !_positional_index(head) ||
+    head isa AbstractPPL.Index && !_is_positional_index(head) ||
         VarNamedTuples._haskey_optic(value, head) ||
         return nothing
     _check_partial_path(_binding_node_at(value, head), optic.child, vn)

@@ -173,7 +173,7 @@ function _check_node_shape(binding, value, optic, vn; submodel=false)
     child === nothing && return nothing
     if head isa AbstractPPL.Index &&
         value isa AbstractArray &&
-        _positional_index(head) &&
+        _is_positional_index(head) &&
         !VarNamedTuples._is_multiindex(value, head.ix...) &&
         checkbounds(Bool, value, head.ix...) &&
         !_isassigned(value, head.ix...)
@@ -638,7 +638,7 @@ _can_bind_whole(model, ::Type, ::Nothing) = false
     )
 end
 function _can_bind_whole_root(model, ::Type{R}, vn, old, value) where {R}
-    _replaceable(old, value) && !_is_splat_root(model, vn) || return false
+    _is_replaceable(old, value) && !_is_splat_root(model, vn) || return false
     value isa _InnerNode && return false
     value isa NamedTuple && _is_namespace(model, vn) && return false
     _check_binding_address(model, vn)
@@ -648,11 +648,11 @@ function _can_bind_whole_root(model, ::Type{R}, vn, old, value) where {R}
     return true
 end
 # Roots whose whole replacement does not consult retained state.
-_replaceable(::Nothing, value) = true
-function _replaceable(::BindingRoot{NoBinding,S,Tuple{}}, value) where {S}
+_is_replaceable(::Nothing, value) = true
+function _is_replaceable(::BindingRoot{NoBinding,S,Tuple{}}, value) where {S}
     return !(S <: Union{VarNamedTuple,BoundValue})
 end
-function _replaceable(
+function _is_replaceable(
     ::BindingRoot{
         <:BoundValue{<:Any,<:Number},<:Union{Number,Missing,Nothing,NoTemplate},Tuple{}
     },
@@ -660,7 +660,7 @@ function _replaceable(
 )
     return true
 end
-_replaceable(root, value) = false
+_is_replaceable(root, value) = false
 @generated _is_splat_root(::Model{F,A,D}, ::VarName{s}) where {F,A,D,s} =
     Symbol("#splat#", s) in D
 function _bind_general(model, ::Type{R}, inputs, kwargs) where {R}
