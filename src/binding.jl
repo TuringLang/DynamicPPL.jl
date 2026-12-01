@@ -1,9 +1,8 @@
-abstract type BindingRole end
-struct ConditionRole <: BindingRole end
-struct ArgumentRole <: BindingRole end
-struct FixRole <: BindingRole end
+struct ConditionRole end
+struct ArgumentRole end
+struct FixRole end
 # Held by reference, not copied: the model body must not mutate a bound value.
-struct BoundValue{R<:BindingRole,T}
+struct BoundValue{R,T}
     value::T
     function BoundValue{R}(value::T) where {R,T}
         R in (ConditionRole, ArgumentRole, FixRole) ||
@@ -656,7 +655,7 @@ function _delete_role_at(x::_PositionalNode, ::AbstractPPL.Iden, R, vn)
             )
         end
     end
-    return _has_role(BindingRole, result) ? result : NoBinding()
+    return _has_role(Any, result) ? result : NoBinding()
 end
 function _delete_role_at(x::VarNamedTuple, ::AbstractPPL.Iden, R, vn)
     result = VarNamedTuple(map(v -> _delete_role_at(v, AbstractPPL.Iden(), R, vn), x.data))
@@ -683,7 +682,7 @@ function _delete_role_at(x, optic::AbstractPPL.AbstractOptic, R, vn; prune=true)
             x, replacement, head, _unwrap_storage(x), VarNamedTuples.AllowAll()
         )
     end
-    return !prune || _has_role(BindingRole, result) ? result : NoBinding()
+    return !prune || _has_role(Any, result) ? result : NoBinding()
 end
 
 function _collapse_fields(node, constraints)

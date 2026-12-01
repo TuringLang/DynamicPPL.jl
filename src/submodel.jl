@@ -219,7 +219,7 @@ function _child_bindings(parent, prefix, site)
         VarNamedTuples._mapreduce_recursive((a, b) -> nothing, node, site, nothing) do pair
             location, value = pair
             subsumes(prefix, location) ||
-                !_has_role(BindingRole, value) ||
+                !_has_role(Any, value) ||
                 _throw_binding_error(
                     maybe_prefix(location, _model_prefix(parent)),
                     "address is outside child prefix $prefix",
@@ -306,9 +306,8 @@ function _merge_child(
         supplied !== nothing &&
         (storage = supplied)
     previous_constraints = filter(_effective_constraints(old, vn)) do c
-        c.mode === Val(:shape) || _has_role(
-            BindingRole, _binding_node_at(old.value, AbstractPPL.getoptic(c.owner))
-        )
+        c.mode === Val(:shape) ||
+            _has_role(Any, _binding_node_at(old.value, AbstractPPL.getoptic(c.owner)))
     end
     inherited = _inherited_constraints(parent, prefix, Val(name))
     for c in inherited, old_c in previous_constraints
