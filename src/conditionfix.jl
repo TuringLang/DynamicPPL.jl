@@ -36,7 +36,7 @@ end
 function _binding_root(model, vn)
     return get(model.bindings.roots.data, AbstractPPL.getsym(vn), nothing)
 end
-function _binding_at(model, vn)
+function _binding_node_at(model::Model, vn::VarName)
     root = _binding_root(model, vn)
     return if root === nothing
         nothing
@@ -44,8 +44,8 @@ function _binding_at(model, vn)
         _binding_node_at(root.value, AbstractPPL.getoptic(vn))
     end
 end
-@inline function _bound_data_at(model, vn)
-    node = _binding_at(model, vn)
+@inline function _bound_data(model::Model, vn::VarName)
+    node = _binding_node_at(model, vn)
     return if _has_field_bindings(node)
         storage = _binding_node_at(
             _binding_root(model, vn).storage, AbstractPPL.getoptic(vn)
@@ -57,20 +57,20 @@ end
 end
 # A tuple variable takes its tuple type from the model value; an `of(Array, n)` template
 # gives it only its length.
-function _local_bound_data(model, vn, local_value)
-    node = _binding_at(model, vn)
+function _bound_data(model::Model, vn::VarName, local_value)
+    node = _binding_node_at(model, vn)
     if node isa _PositionalNode
         value = _binding_node_at(local_value, AbstractPPL.getoptic(vn))
         value isa Tuple && return _bound_data(node, value)
     end
-    return _bound_data_at(model, vn)
+    return _bound_data(model, vn)
 end
 function _argument_role(
     model, vn, argument, local_value, ::Val{reassigned}
 ) where {reassigned}
     reassigned &&
         _check_local_shape(model, vn, _observed_argument(local_value), ConditionRole)
-    binding = _binding_at(model, argument)
+    binding = _binding_node_at(model, argument)
     (
         binding isa Union{BoundValue{ConditionRole},BoundValue{ArgumentRole}} ||
         local_value isa Base.Pairs && binding isa BoundValue
@@ -343,7 +343,7 @@ function _check_field_under_whole(model, vn, storage)
     optic = AbstractPPL.getoptic(vn)
     base = VarName{AbstractPPL.getsym(vn)}()
     while !(optic isa AbstractPPL.Iden)
-        node = _binding_at(model, base)
+        node = _binding_node_at(model, base)
         retained = _binding_node_at(storage, AbstractPPL.getoptic(base))
         root = _binding_root(model, base)
         typed =
@@ -1072,7 +1072,8 @@ end
             value = arguments.$stored
             vn = $(VarName{name}())
             lhs = $(QuoteNode(name)) in _tilde_vars(model).arguments
-            binding = lhs ? _binding_at(model, vn) : BoundValue{ArgumentRole}(value)
+            binding =
+                lhs ? _binding_node_at(model, vn) : BoundValue{ArgumentRole}(value)
             _collect_argument_arrays!(
                 arrays,
                 value,
