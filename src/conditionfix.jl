@@ -719,14 +719,14 @@ end
 
 Return observations, including argument observations, as a `VarNamedTuple`.
 """
-conditioned(model::Model) = _role_bindings(model, ConditionRole)
+conditioned(model::Model) = _role_values(model, ConditionRole)
 """
     fixed(model::Model)
 
 Return fixed values as a `VarNamedTuple`.
 """
-fixed(model::Model) = _role_bindings(model, FixRole)
-function _role_bindings(model, R)
+fixed(model::Model) = _role_values(model, FixRole)
+function _role_values(model::Model, R)
     result = VarNamedTuple()
     for name in keys(model.bindings.roots.data)
         root = model.bindings.roots.data[name]
@@ -810,13 +810,14 @@ Remove fixed values recursively; omit names to remove all fixed values.
 """
 unfix(model::Model, names::Union{Symbol,VarName}...) =
     _unbind_recursive(model, names, FixRole)
-function _relative_names(model, names)
+# All of `names`, or none, meaning every name, when one covers the model's prefix.
+function _relative_name(model, names::Tuple)
     names = map(n -> _relative_name(model, n isa Symbol ? VarName{n}() : n), names)
     return any(isnothing, names) ? () : names
 end
 # Remove `R` bindings at `names` from `model`'s own table; submodels keep theirs.
 function _unbind_local(model, names, R)
-    names = _relative_names(model, names)
+    names = _relative_name(model, names)
     for vn in names
         _check_binding_address(model, vn)
         root = _binding_root(model, vn)
@@ -832,7 +833,7 @@ end
 # Also record removal markers, which each submodel applies to its own bindings when reached.
 function _unbind_recursive(model, names, ::Type{R}) where {R}
     result = _unbind_local(model, names, R)
-    names = _relative_names(model, names)
+    names = _relative_name(model, names)
     markers = if isempty(names)
         # Removing all `R` bindings supersedes earlier `R` markers.
         others = filter(m -> !(m.role isa R), model.deferred_removals)
