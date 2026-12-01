@@ -76,7 +76,8 @@ function _find_placeholder(value, seen=Base.IdSet{Any}())
     end
     return result
 end
-_rewrap_role(::BoundValue{R}, value) where {R} = BoundValue{R}(value)
+# Lets `setproperties` rebuild a bound value with its role.
+ConstructionBase.constructorof(::Type{<:BoundValue{R}}) where {R} = BoundValue{R}
 # `ArgumentRole` maps to `ConditionRole`: an argument observation is an observation.
 _effective_role(::BoundValue{R}) where {R} = R === FixRole ? FixRole : ConditionRole
 """
@@ -147,8 +148,10 @@ function VarNamedTuples.maybe_index_template(::BoundValue, template, optic)
     return VarNamedTuples.maybe_index_template(template, optic)
 end
 
-function VarNamedTuples._getindex_optic(x::BoundValue, optic::AbstractPPL.AbstractOptic, vn)
-    return _rewrap_role(x, VarNamedTuples._getindex_optic(x.value, optic, vn))
+function VarNamedTuples._getindex_optic(
+    x::BoundValue{R}, optic::AbstractPPL.AbstractOptic, vn
+) where {R}
+    return BoundValue{R}(VarNamedTuples._getindex_optic(x.value, optic, vn))
 end
 VarNamedTuples._getindex_optic(x::BoundValue, ::AbstractPPL.Iden, vn) = x
 function VarNamedTuples._haskey_optic(

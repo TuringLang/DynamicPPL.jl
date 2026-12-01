@@ -362,7 +362,7 @@ function _merge_child_root(old, incoming, parent, prefix, ::Val{name}, child) wh
                 value, old.storage, AbstractPPL.getoptic(location), error_address
             )
         end
-        _rewrap_role(wrapped, value)
+        ConstructionBase.setproperties(wrapped, (; value))
     end
     previous = old.value
     node = if previous isa Union{Nothing,NoBinding} || incoming isa BoundValue
