@@ -33,11 +33,8 @@ function _whole_root(::Type{R}, vn, value) where {R}
     constraints = value isa Number ? () : (BindingConstraint(vn, R, value, Val(:shape)),)
     return BindingRoot(BoundValue{R}(value), value, constraints)
 end
-function _binding_root(model, vn)
-    return get(model.bindings.roots.data, AbstractPPL.getsym(vn), nothing)
-end
 function _binding_node_at(model::Model, vn::VarName)
-    root = _binding_root(model, vn)
+    root = get(model.bindings, vn, nothing)
     return if root === nothing
         nothing
     else
@@ -48,7 +45,7 @@ end
     node = _binding_node_at(model, vn)
     return if _has_field_bindings(node)
         storage = _binding_node_at(
-            _binding_root(model, vn).storage, AbstractPPL.getoptic(vn)
+            get(model.bindings, vn, nothing).storage, AbstractPPL.getoptic(vn)
         )
         _bound_data(node, storage)
     else
@@ -102,7 +99,7 @@ end
 function _stored_role(binding, vn, model)
     optic = AbstractPPL.getoptic(vn)
     address = maybe_prefix(vn, _model_prefix(model))
-    root = _binding_root(model, vn)
+    root = get(model.bindings, vn, nothing)
     _check_address_kind(binding, optic, AbstractPPL.Property{AbstractPPL.getsym(address)}())
     node = _binding_node_at(binding, optic)
     node === nothing &&
@@ -122,7 +119,7 @@ function _check_local_shape(
     model::Model, vn::VarName, local_value, role::Type; submodel=false
 )
     local_value isa NoTemplate && return nothing
-    root = _binding_root(model, vn)
+    root = get(model.bindings, vn, nothing)
     root === nothing && return nothing
     address = maybe_prefix(vn, _model_prefix(model))
     _check_local_shape(root.value, local_value, AbstractPPL.getoptic(vn), address; submodel)
@@ -269,7 +266,7 @@ function _check_binding_address(model, vn, address=vn)
     return nothing
 end
 function _is_namespace(model, vn)
-    root = _binding_root(model, vn)
+    root = get(model.bindings, vn, nothing)
     root !== nothing &&
         _binding_node_at(root.storage, AbstractPPL.getoptic(vn)) isa VarNamedTuple &&
         return true
@@ -349,7 +346,7 @@ function _check_field_under_whole(model, vn, storage)
     while !(optic isa AbstractPPL.Iden)
         node = _binding_node_at(model, base)
         retained = _binding_node_at(storage, AbstractPPL.getoptic(base))
-        root = _binding_root(model, base)
+        root = get(model.bindings, base, nothing)
         typed =
             root !== nothing &&
             any(c -> c.mode === Val(:type) && subsumes(c.owner, base), root.constraints)
@@ -824,7 +821,7 @@ function _unbind_local(model, names, R)
     names = _relative_name(model, names)
     for vn in names
         _check_binding_address(model, vn)
-        root = _binding_root(model, vn)
+        root = get(model.bindings, vn, nothing)
         root === nothing || _check_field_under_whole(model, vn, root.storage)
     end
     table = _remove_role(
@@ -982,7 +979,7 @@ function prepare_model_argument(model::Model, vn::VarName, value)
     name = AbstractPPL.getsym(vn)
     # Distinct positional storage is owned: convert_model_argument deep-copies it.
     owned = haskey(model.args, name) && value !== model.args[name]
-    root = _binding_root(model, vn)
+    root = get(model.bindings, vn, nothing)
     root === nothing && return prepare_model_argument(nothing, value, vn, owned)
     return prepare_model_argument(
         root.value, value, maybe_prefix(vn, _model_prefix(model)), owned, root.storage
@@ -1001,7 +998,7 @@ end
 ) where {stored,name}
     arguments = merge(model.args, model.defaults)
     vn = maybe_prefix(VarName{name}(), _model_prefix(model))
-    root = _binding_root(model, VarName{name}())
+    root = get(model.bindings, VarName{name}(), nothing)
     root === nothing && return nothing
     name in _tilde_vars(model).arguments ||
         _throw_binding_error(vn, "covariates cannot be bound")
@@ -1085,7 +1082,7 @@ end
                 binding,
                 maybe_prefix(vn, _model_prefix(model)),
                 Base.IdSet{Any}(),
-                lhs ? _binding_root(model, vn).storage : value,
+                lhs ? get(model.bindings, vn, nothing).storage : value,
             )
         end
     end
