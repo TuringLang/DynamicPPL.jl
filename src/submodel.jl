@@ -421,11 +421,11 @@ end
 end
 _with_parent_prefix(child, ::Nothing) = child
 function _with_parent_prefix(child, prefix::VarName)
-    return _with_prefix(child, prefix, NoTemplate(), child.bindings)
+    return _with_prefix(child, prefix, NoTemplate())
 end
 function _with_parent_prefix(child, prefix::PrefixTemplate)
     child = _with_parent_prefix(child, prefix.inner)
-    return _with_prefix(child, prefix.prefix, prefix.template, child.bindings)
+    return _with_prefix(child, prefix.prefix, prefix.template)
 end
 
 # Argument observations are not bindings of the tilde's left-hand side.
@@ -502,7 +502,7 @@ function tilde_assume!!(
     )
     child = if AutoPrefix
         vn, template = _apply_model_prefix(vn, template, parent)
-        _with_prefix(child, vn, template, child.bindings)
+        _with_prefix(child, vn, template)
     else
         prefix_template = _model_prefix_template(parent)
         _with_parent_prefix(

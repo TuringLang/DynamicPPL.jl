@@ -443,9 +443,9 @@ VarNamedTuple
 """
 function prefix(model::Model, x::VarName)
     x = _concretize_prefix(x, NoTemplate(); prefix=Val(true))
-    return _with_prefix(model, x, NoTemplate(), model.bindings)
+    return _with_prefix(model, x, NoTemplate())
 end
-function _with_prefix(model::Model, x::VarName, template, bindings)
+function _with_prefix(model::Model, x::VarName, template)
     model_prefix = maybe_prefix(_model_prefix(model), x)
     prefix_template = if template isa NoTemplate
         nothing
@@ -455,7 +455,7 @@ function _with_prefix(model::Model, x::VarName, template, bindings)
     context = PrefixContext(
         model_prefix, first(extract_prefixes(model.context)), prefix_template
     )
-    return _reconstruct_model(model; context, bindings)
+    return _reconstruct_model(model; context)
 end
 function prefix(model::Model, ::Val{sym}) where {sym}
     return prefix(model, VarName{sym}())
