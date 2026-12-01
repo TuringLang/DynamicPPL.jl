@@ -187,17 +187,16 @@ end
 function check_input_provenance(rng, model, params)
     args = map(_dualize_input, model.args)
     defaults = map(_dualize_input, model.defaults)
-    values = _dualize_input(model.values)
+    bindings = _dualize_input(model.bindings)
     traced_model = DynamicPPL._new_model(
         model.f,
         args,
         defaults,
         model.context,
-        values,
+        bindings,
         Val(DynamicPPL.requires_threadsafe(model)),
         DynamicPPL._model_metadata(model),
-        model.observation_removals,
-        model.fixed_removals,
+        model.deferred_removals,
     )
     vi = DynamicPPL.VarInfo((InputProvenanceAccumulator(),))
     strategy = DynamicPPL.InitFromParams(params, nothing)

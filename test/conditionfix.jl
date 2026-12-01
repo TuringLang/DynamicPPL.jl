@@ -559,7 +559,7 @@ end
     outcome(f) =
         try
             r = f()
-            (typeof(r), repr(r.values))
+            (typeof(r), repr(r.bindings))
         catch e
             sprint(showerror, e)
         end
@@ -1033,10 +1033,9 @@ end
             (; x, z=x[1]),
             original.defaults,
             original.context,
-            original.values,
+            original.bindings,
             Val(false),
             DynamicPPL._model_metadata(original),
-            (),
             (),
         )
         @test_throws "aliases" validation_parent(child)(Xoshiro(1))
@@ -1063,9 +1062,8 @@ end
             original.args,
             original.defaults,
             original.context,
-            original.values,
+            original.bindings,
             Val(false),
-            (),
             (),
             (),
         )

@@ -34,7 +34,7 @@ function _whole_root(::Type{R}, vn, value) where {R}
     return BindingRoot(BoundValue{R}(value), value, constraints)
 end
 function _binding_root(model, vn)
-    return get(model.values.roots.data, AbstractPPL.getsym(vn), nothing)
+    return get(model.bindings.roots.data, AbstractPPL.getsym(vn), nothing)
 end
 function _binding_at(model, vn)
     root = _binding_root(model, vn)
@@ -303,7 +303,7 @@ function _site_storage(model, site)
     return NoTemplate()
 end
 function _site_storage(model)
-    roots = model.values.roots.data
+    roots = model.bindings.roots.data
     names = Tuple(n for n in keys(roots) if !(roots[n].storage isa NoTemplate))
     storage = VarNamedTuple(NamedTuple{names}(map(n -> roots[n].storage, names)))
     for (site, name) in _submodel_arguments(_model_metadata(model))
@@ -611,7 +611,7 @@ function _bind(model, ::Type{R}, inputs, kwargs) where {R}
     whole = _whole_inputs((inputs..., kwargs))
     _bind_whole(model, R, whole) || return _bind_general(model, R, inputs, kwargs)
     result = _reconstruct_model(
-        model; values=BindingTable(_whole_roots(model.values.roots, R, whole))
+        model; bindings=BindingTable(_whole_roots(model.bindings.roots, R, whole))
     )
     _check_argument_bindings(result)
     _check_argument_aliasing(result)
@@ -635,7 +635,7 @@ end
 _bind_whole(model, ::Type, ::Nothing) = false
 @generated function _bind_whole(model, ::Type{R}, values::NamedTuple{N}) where {R,N}
     roots = map(N) do n
-        old = :(get(model.values.roots.data, $(QuoteNode(n)), nothing))
+        old = :(get(model.bindings.roots.data, $(QuoteNode(n)), nothing))
         :(_bind_whole(model, R, $(VarName{n}()), $old, values.$n))
     end
     return :(
@@ -708,8 +708,8 @@ function _bind_general(model, ::Type{R}, inputs, kwargs) where {R}
             )
         end
     end
-    table = _add_bindings(model, model.values, R, entries, schema)
-    result = @noinline _reconstruct_model(model; values=table)
+    table = _add_bindings(model, model.bindings, R, entries, schema)
+    result = @noinline _reconstruct_model(model; bindings=table)
     _check_argument_bindings(result)
     _check_argument_aliasing(result)
     return result
@@ -735,8 +735,8 @@ Return fixed values as a `VarNamedTuple`.
 fixed(model::Model) = _role_bindings(model, FixRole)
 function _role_bindings(model, R)
     result = VarNamedTuple()
-    for name in keys(model.values.roots.data)
-        root = model.values.roots.data[name]
+    for name in keys(model.bindings.roots.data)
+        root = model.bindings.roots.data[name]
         value = _role_values(root.value, R)
         value isa NoBinding || (result = setindex!!(result, value, VarName{name}()))
     end
@@ -749,8 +749,6 @@ function _role_bindings(model, R)
         _prefixed_template(_model_prefix_template(model), NoTemplate()),
     )
 end
-_removal_markers(::Type{ConditionRole}, model) = model.observation_removals
-_removal_markers(::Type{FixRole}, model) = model.fixed_removals
 function _remove_role(table, R, names; arguments=(;), validate=true)
     roots = table.roots
     for name in keys(roots.data)
@@ -829,30 +827,28 @@ function _unbind_local(model, names, R)
         root === nothing || _check_field_under_whole(model, vn, root.storage)
     end
     table = _remove_role(
-        model.values, R, names; arguments=merge(model.args, model.defaults)
+        model.bindings, R, names; arguments=merge(model.args, model.defaults)
     )
-    result = _reconstruct_model(model; values=table)
+    result = _reconstruct_model(model; bindings=table)
     _check_argument_aliasing(result)
     return result
 end
 # Also record removal markers, which each submodel applies to its own bindings when reached.
-function _unbind_recursive(model, names, R)
+function _unbind_recursive(model, names, ::Type{R}) where {R}
     result = _unbind_local(model, names, R)
     names = _relative_names(model, names)
     markers = if isempty(names)
-        ((name=nothing, active=true),)
+        # Removing all `R` bindings supersedes earlier `R` markers.
+        others = filter(m -> !(m.role isa R), model.deferred_removals)
+        (others..., (name=nothing, role=R(), applies=true))
     else
         # A repeated name would grow the model type on every call.
-        foldl(names; init=_removal_markers(R, model)) do markers, name
-            any(m -> isequal(m.name, name), markers) && return markers
-            return (markers..., (; name, active=true))
+        foldl(names; init=model.deferred_removals) do markers, name
+            any(m -> m.role isa R && isequal(m.name, name), markers) && return markers
+            return (markers..., (; name, role=R(), applies=true))
         end
     end
-    return if R === ConditionRole
-        _reconstruct_model(result; observation_removals=markers)
-    else
-        _reconstruct_model(result; fixed_removals=markers)
-    end
+    return _reconstruct_model(result; deferred_removals=markers)
 end
 
 function _prepare_argument(binding, value, vn, owned, storage=value)
@@ -1090,7 +1086,8 @@ end
 
 function _check_argument_aliasing(model)
     any(
-        root -> !_is_fully_bound(root.value, root.storage), values(model.values.roots.data)
+        root -> !_is_fully_bound(root.value, root.storage),
+        values(model.bindings.roots.data),
     ) || return nothing
     arrays = Tuple[]
     _collect_argument_arrays!(arrays, model)

@@ -160,8 +160,8 @@ function _relative_removal(a::AbstractPPL.Property{S}, b::AbstractPPL.Property{S
     return _relative_removal(a.child, b.child)
 end
 function _relative_removal(a::AbstractPPL.Index, b::AbstractPPL.Index)
-    child, active = _relative_removal(a.child, b.child)
-    return child, active && subsumes(AbstractPPL.ohead(a), AbstractPPL.ohead(b))
+    child, applies = _relative_removal(a.child, b.child)
+    return child, applies && subsumes(AbstractPPL.ohead(a), AbstractPPL.ohead(b))
 end
 _child_removals(markers, ::Nothing, template) = markers
 function _child_removals(markers, prefix, template=NoTemplate())
@@ -181,18 +181,18 @@ function _child_removals(markers, prefix, template=NoTemplate())
         )
         a, b = AbstractPPL.varname_to_optic(name),
         AbstractPPL.varname_to_optic(canonical_prefix)
-        child, active = _relative_removal(a, b)
+        child, applies = _relative_removal(a, b)
         relative = if child isa Union{Nothing,AbstractPPL.Iden}
             nothing
         else
             AbstractPPL.optic_to_varname(child)
         end
-        return (name=relative, active=marker.active && active)
+        return (name=relative, role=marker.role, applies=marker.applies && applies)
     end
 end
-function _apply_removals(table, R, markers, arguments)
-    for marker in markers
-        marker.active || continue
+function _apply_removals(table, ::Type{R}, markers, arguments) where {R}
+    for marker in filter(m -> m.role isa R, markers)
+        marker.applies || continue
         table = _remove_role(
             table,
             R,
@@ -203,7 +203,7 @@ function _apply_removals(table, R, markers, arguments)
     end
     return table
 end
-_apply_removals(table, R, ::Tuple{}, arguments) = table
+_apply_removals(table, ::Type, ::Tuple{}, arguments) = table
 _as_namespace(x::VarNamedTuple, address) = x
 _as_namespace(::Union{Nothing,NoBinding}, address) = VarNamedTuple()
 function _as_namespace(x::BoundValue{R,<:NamedTuple}, address) where {R}
@@ -213,7 +213,7 @@ function _as_namespace(x, address)
     return _throw_binding_error(address, "submodel binding requires named values")
 end
 function _child_bindings(parent, prefix, site)
-    values = VarNamedTuple(map(r -> r.value, parent.values.roots.data))
+    values = VarNamedTuple(map(r -> r.value, parent.bindings.roots.data))
     prefix === nothing && return values
     if prefix != site
         node = _binding_node_at(values, AbstractPPL.varname_to_optic(site))
@@ -421,11 +421,11 @@ end
 end
 _with_parent_prefix(child, ::Nothing) = child
 function _with_parent_prefix(child, prefix::VarName)
-    return _with_prefix(child, prefix, NoTemplate(), child.values)
+    return _with_prefix(child, prefix, NoTemplate(), child.bindings)
 end
 function _with_parent_prefix(child, prefix::PrefixTemplate)
     child = _with_parent_prefix(child, prefix.inner)
-    return _with_prefix(child, prefix.prefix, prefix.template, child.values)
+    return _with_prefix(child, prefix.prefix, prefix.template, child.bindings)
 end
 
 # Argument observations are not bindings of the tilde's left-hand side.
@@ -476,17 +476,15 @@ function tilde_assume!!(
                 "an unprefixed submodel's return value cannot be bound",
             )
     end
-    observations = _child_removals(parent.observation_removals, local_prefix, template)
-    fixes = _child_removals(parent.fixed_removals, local_prefix, template)
-    table = _apply_removals(
-        child.values, ConditionRole, observations, merge(child.args, child.defaults)
-    )
-    table = _apply_removals(table, FixRole, fixes, merge(child.args, child.defaults))
+    removals = _child_removals(parent.deferred_removals, local_prefix, template)
+    arguments = merge(child.args, child.defaults)
+    table = _apply_removals(child.bindings, ConditionRole, removals, arguments)
+    table = _apply_removals(table, FixRole, removals, arguments)
     bindings = _child_bindings(parent, local_prefix, site)
     reserved = ()
     if local_prefix === nothing
         bindings, dropped = _owned_bindings(bindings, parent, child)
-        reserved = (parent.values.reserved..., dropped...)
+        reserved = (parent.bindings.reserved..., dropped...)
         isempty(reserved) || for name in _own_lhs_names(_model_metadata(child))
             name in reserved && _throw_binding_error(
                 maybe_prefix(VarName{name}(), _model_prefix(parent)),
@@ -505,14 +503,11 @@ function tilde_assume!!(
         )
     end
     child = _reconstruct_model(
-        child;
-        values=table,
-        observation_removals=(child.observation_removals..., observations...),
-        fixed_removals=(child.fixed_removals..., fixes...),
+        child; bindings=table, deferred_removals=(child.deferred_removals..., removals...)
     )
     child = if AutoPrefix
         vn, template = _apply_model_prefix(vn, template, parent)
-        _with_prefix(child, vn, template, child.values)
+        _with_prefix(child, vn, template, child.bindings)
     else
         prefix_template = _model_prefix_template(parent)
         _with_parent_prefix(
