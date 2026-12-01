@@ -21,23 +21,16 @@ end
 
 # Tilde left-hand sides as recorded when `@model` expands: names and types, not values.
 struct TildeVars{Arguments,LHS,Types,Addresses,Children,Unprefixed} end
-_submodel_arguments(::Tuple) = ()
 _submodel_arguments(::TildeVars{A,L,T,N,C}) where {A,L,T,N,C} = C
 _lhs_arguments(::TildeVars{A}) where {A} = A
-_lhs_arguments(names::Tuple) = names
 function _known_lhs_roots(::TildeVars{A,L,T,N,C,U}) where {A,L,T,N,C,U}
     return isempty(U) ? L : nothing
 end
-_known_lhs_roots(::Tuple) = nothing
 # The model's own tilde roots, known even when unprefixed children add unknown ones.
-_lhs_roots(::TildeVars{A,L}) where {A,L} = L
-_lhs_roots(::Tuple) = ()
+_lhs_roots(::TildeVars{A,L}) where {A,L} = something(L, ())
 _unprefixed_roots(::TildeVars{A,L,T,N,C,U}) where {A,L,T,N,C,U} = U
-_unprefixed_roots(::Tuple) = ()
 _lhs_addresses(::TildeVars{A,L,T,N}) where {A,L,T,N} = N
-_lhs_addresses(::Tuple) = ()
 
-_declared_argument_type(::Tuple, name) = Any
 function _declared_argument_type(::TildeVars{A,L,T}, name) where {A,L,T}
     return fieldtype(T, name)
 end
@@ -170,7 +163,12 @@ Base.@constprop :aggressive function Model{Threaded}(
     context::AbstractContext=DefaultContext();
     args_on_lhs::Union{Tuple{Vararg{Symbol}},Vector{Symbol},TildeVars}=(),
 ) where {Threaded}
-    args_on_lhs = args_on_lhs isa TildeVars ? args_on_lhs : Tuple(args_on_lhs)
+    if !(args_on_lhs isa TildeVars)
+        # Without `@model`, LHS roots are unknown (`nothing`) and argument types are `Any`.
+        names = (keys(args)..., keys(defaults)...)
+        Types = NamedTuple{names,NTuple{length(names),Any}}
+        args_on_lhs = TildeVars{Tuple(args_on_lhs),nothing,Types,(),(),()}()
+    end
     for name in _lhs_arguments(args_on_lhs)
         name in (_argument_names(args)..., _argument_names(defaults)...) || throw(
             ArgumentError("`$name` in `args_on_lhs` is not an argument or default name")

@@ -1057,15 +1057,9 @@ end
         end
         @model validation_scalar(y) = (y ~ Normal(); y)
         original = fix(validation_scalar(missing); y=3.0)
-        child = DynamicPPL._new_model(
-            original.f,
-            original.args,
-            original.defaults,
-            original.context,
-            original.bindings,
-            Val(false),
-            (),
-            (),
+        child = DynamicPPL._reconstruct_model(
+            Model{false}(original.f, original.args, original.defaults);
+            bindings=original.bindings,
         )
         @test_throws "covariates" validation_parent(child)(Xoshiro(1))
     end
