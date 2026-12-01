@@ -533,7 +533,7 @@ function _convert_exact(::Type{T}, value, vn) where {T}
         "conversion of $(repr(value)) into storage element type $element_type is inexact",
     )
 end
-function _convert_to_storage(value, storage, vn)
+function _convert_partial(value, storage, ::AbstractPPL.Iden, vn)
     storage = _unwrap_storage(storage)
     storage isa NoTemplate && return value
     _same_shape(storage, value) ||
@@ -542,7 +542,9 @@ function _convert_to_storage(value, storage, vn)
         _element_optic(value) === AbstractPPL.Property
         names = propertynames(storage)
         fields = map(
-            n -> _convert_to_storage(getproperty(value, n), getproperty(storage, n), vn),
+            n -> _convert_partial(
+                getproperty(value, n), getproperty(storage, n), AbstractPPL.Iden(), vn
+            ),
             names,
         )
         return ConstructionBase.setproperties(value, NamedTuple{names}(fields))
@@ -562,7 +564,6 @@ function _check_partial_path(value, optic, vn)
     return nothing
 end
 function _convert_partial(value, storage, optic, vn)
-    optic isa AbstractPPL.Iden && return _convert_to_storage(value, storage, vn)
     head = AbstractPPL.ohead(optic)
     storage = _unwrap_storage(storage)
     storage isa NoTemplate && return value

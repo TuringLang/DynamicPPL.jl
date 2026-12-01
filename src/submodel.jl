@@ -333,7 +333,7 @@ function _merge_child_root(old, incoming, parent, prefix, ::Val{name}, child) wh
         selected === nothing && continue
         _same_shape(template, selected) ||
             _throw_binding_error(address, "child storage shape conflicts")
-        typed && _convert_to_storage(selected, template, address)
+        typed && _convert_partial(selected, template, AbstractPPL.Iden(), address)
     end
     incoming = VarNamedTuples._map_pairs_recursive!!(
         if incoming isa _InnerNode
