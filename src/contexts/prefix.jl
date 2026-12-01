@@ -73,7 +73,6 @@ optic_skip_length(c::AbstractPPL.Property) = 1 + optic_skip_length(c.child)
 
 Same as `prefix`, but additionally returns a new context stack that has all the
 `PrefixContext`s removed.
-
 """
 function prefix_and_strip_contexts(ctx::PrefixContext, vn::VarName)
     child_context = childcontext(ctx)
@@ -114,7 +113,6 @@ julia> ctx = PrefixContext(@varname(b), PrefixContext(@varname(a), MyContext()))
 julia> extract_prefixes(ctx)
 (MyContext(), b.a)
 ```
-
 """
 function extract_prefixes(ctx::AbstractContext)
     new_ctx, new_optic = _extract_prefixes(ctx, AbstractPPL.Iden())

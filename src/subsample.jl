@@ -840,9 +840,10 @@ end
 
 Create a scaled log-density problem for one minibatch.
 
-The model must contain one fully conditioned independent observation. `dataset_size` must equal the
-size of its final dimension. An integer `batch_size` draws that many observations uniformly
-without replacement. Pass `indices` to use an externally selected batch, or pass a
+The model must contain one fully conditioned independent observation, supplied by
+`condition` or as a model argument. `dataset_size` must equal the size of its final
+dimension. An integer `batch_size` draws that many observations uniformly without
+replacement. Pass `indices` to use an externally selected batch, or pass a
 `resampler` that returns indices when called as `resampler(rng, dataset_size)`. The returned
 `LogDensityFunction` keeps that batch fixed. Its likelihood is scaled by the ratio of
 `dataset_size` to the number of selected indices.

@@ -82,13 +82,17 @@ _effective_role(::BoundValue{R}) where {R} = R === FixRole ? FixRole : Condition
 """
     _element_optic(x)
 
-Choose how binding-managed storage holds and rebuilds children without mutating
-the caller's storage. Return `AbstractPPL.Index` for position-addressed containers
-rebuilt with preserved axes, `AbstractPPL.Property` for field-addressed
-containers rebuilt with `ConstructionBase.setproperties`, or `nothing` for
-unclaimed values. Unclaimed values are shared as leaves, except arrays and
-dictionaries, which are refused where storage is required. This method never
-decides whether a value can be bound whole; any non-placeholder value can.
+Return how binding-managed storage holds and rebuilds the children of `x` without mutating
+the caller's storage:
+
+- `AbstractPPL.Index` for position-addressed containers, rebuilt with their axes preserved;
+- `AbstractPPL.Property` for field-addressed containers, rebuilt with
+  `ConstructionBase.setproperties`;
+- `nothing` for unclaimed values.
+
+Unclaimed values are shared as leaves, except arrays and dictionaries, which are refused
+where storage is required. This method does not decide whether a value can be bound whole:
+any value other than a placeholder can.
 """
 _element_optic(x) = nothing
 _element_optic(::Array) = AbstractPPL.Index

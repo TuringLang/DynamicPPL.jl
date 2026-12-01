@@ -468,8 +468,8 @@ end
 """
     predict([rng::AbstractRNG,] model::Model, chain::AbstractMCMC.SamplingOutput; include_all=false, multithreaded=false)
 
-Sample predictions using each draw to initialise latent LHS variables, drawing absent
-latent values from their priors. Existing observed and fixed bindings retain their roles.
+Sample predictions, initialising latent variables from each draw and drawing those absent
+from the draw from their priors. Observed and fixed variables keep their roles.
 
 Return a `SamplingOutput` with the input's iteration indices and freshly evaluated log
 probabilities. Set `include_all=true` to retain parameters supplied by each input draw.

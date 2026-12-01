@@ -136,6 +136,11 @@ Macro to specify a probabilistic model.
 If `warn` is `true`, a warning is displayed if internal variable names are used in the model
 definition.
 
+An argument that appears on the left-hand side of `~` supplies an observation when the model
+is called directly. [`condition`](@ref) can replace that observation and
+[`decondition`](@ref) removes it; to [`fix`](@ref) the argument, `decondition` it first. See
+[Binding rules](@ref).
+
 Samples from a multivariate distribution instance on the right-hand side of `~` must all
 have the same dimension. A model may use an earlier random variable to construct instances
 with different dimensions.
@@ -1174,7 +1179,8 @@ end
     convert_model_argument(varinfo, context, model_argument)
 
 Promote type arguments to the parameter element type. Deep-copy value arguments whose
-type admits `missing`, so body writes do not reach the caller; leave other values unchanged.
+type admits `missing`, so that writes in the model body do not reach the caller; leave other
+values unchanged.
 The three-argument form queries the parameter element type only for type arguments.
 """
 function convert_model_argument(param_eltype, model_argument::T) where {T}

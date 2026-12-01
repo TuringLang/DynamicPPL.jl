@@ -586,15 +586,74 @@ end
 
 """
     condition(model::Model, values...; kwargs...)
+    model | values
 
-Bind observations. Pass an optional storage template last.
+Return a model that treats the variables in `values` and `kwargs` as observations.
+
+Observations contribute to [`loglikelihood`](@ref) and [`logjoint`](@ref), but not to
+[`logprior`](@ref). Pass values as keyword arguments, `NamedTuple`s, `Symbol` or `VarName`
+pairs, tuples of these, or `VarNamedTuple`s; dictionaries are rejected.
+
+An indexed partial binding, such as `@varname(y[1]) => 1.0`, needs storage for `y`. If the
+model cannot supply it, pass an `@of` template as the last positional argument, as in
+`condition(model, @varname(y[1]) => 1.0, @of(y = of(Array, 3)))`. `model | values` is
+equivalent to `condition(model, values)` but does not accept a template. See
+[Binding rules](@ref) for the rules that bindings must satisfy.
+
+See also [`decondition`](@ref), [`conditioned`](@ref) and [`fix`](@ref).
+
+# Examples
+
+```jldoctest
+julia> using Distributions
+
+julia> @model function demo()
+           m ~ Normal()
+           x ~ Normal(m, 1)
+       end;
+
+julia> model = condition(demo(); x=1.0);
+
+julia> conditioned(model)[@varname(x)]
+1.0
+
+julia> loglikelihood(model, (m=0.0,)) ≈ logpdf(Normal(), 1.0)
+true
+```
 """
 AbstractPPL.condition(model::Model, inputs...; kwargs...) =
     _bind(model, ConditionRole, inputs, values(kwargs))
 """
     fix(model::Model, values...; kwargs...)
 
-Bind values whose distributions contribute no density. Pass an optional storage template last.
+Return a model that fixes the variables in `values` and `kwargs` to the given values.
+
+Unlike observations bound with [`condition`](@ref), fixed values contribute no density: they
+are excluded from [`logprior`](@ref), [`loglikelihood`](@ref) and [`logjoint`](@ref). `fix`
+accepts the same inputs as `condition`, including an optional storage template as the last
+positional argument. A variable cannot be both observed and fixed; remove an observation
+with [`decondition`](@ref) before fixing the variable.
+
+See also [`unfix`](@ref) and [`fixed`](@ref).
+
+# Examples
+
+```jldoctest
+julia> using Distributions
+
+julia> @model function demo()
+           m ~ Normal()
+           x ~ Normal(m, 1)
+       end;
+
+julia> prior, likelihood = logpdf(Normal(), 0.0), logpdf(Normal(), 1.0);
+
+julia> logjoint(condition(demo(); x=1.0), (m=0.0,)) ≈ prior + likelihood
+true
+
+julia> logjoint(fix(demo(); x=1.0), (m=0.0,)) ≈ prior
+true
+```
 """
 fix(model::Model, inputs...; kwargs...) = _bind(model, FixRole, inputs, values(kwargs))
 function _bind(model, ::Type{R}, inputs, kwargs) where {R}
@@ -709,13 +768,15 @@ end
 """
     conditioned(model::Model)
 
-Return observations, including argument observations, as a `VarNamedTuple`.
+Return the observations bound to `model`, including those supplied through model arguments,
+as a `VarNamedTuple`. Variable names include the model's prefix, if it has one.
 """
 conditioned(model::Model) = _role_values(model, ConditionRole)
 """
     fixed(model::Model)
 
-Return fixed values as a `VarNamedTuple`.
+Return the fixed values bound to `model` as a `VarNamedTuple`. Variable names include the
+model's prefix, if it has one.
 """
 fixed(model::Model) = _role_values(model, FixRole)
 function _role_values(model::Model, R)
@@ -788,14 +849,21 @@ end
 """
     decondition(model::Model, names...)
 
-Remove observations recursively; omit names to remove all observations.
+Return a model without the observations at `names`, or without any observations if no names
+are given.
+
+`names` are `Symbol`s or `VarName`s. Removal also applies to submodels, and an argument
+whose observation is removed becomes latent.
 """
 AbstractPPL.decondition(model::Model, names::Union{Symbol,VarName}...) =
     _unbind_recursive(model, names, ConditionRole)
 """
     unfix(model::Model, names...)
 
-Remove fixed values recursively; omit names to remove all fixed values.
+Return a model without the fixed values at `names`, or without any fixed values if no names
+are given.
+
+`names` are `Symbol`s or `VarName`s. Removal also applies to submodels.
 """
 unfix(model::Model, names::Union{Symbol,VarName}...) =
     _unbind_recursive(model, names, FixRole)

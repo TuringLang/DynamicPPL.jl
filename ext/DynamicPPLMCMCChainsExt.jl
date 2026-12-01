@@ -281,8 +281,8 @@ end
         multithreaded=false,
     )
 
-Sample from the posterior predictive distribution by initialising latent LHS variables
-from each sample in `chain`, and return the resulting `Chains`.
+Sample from the posterior predictive distribution, initialising latent variables from each
+sample in `chain`, and return the resulting `Chains`.
 
 The `model` passed to `predict` is often different from the one used to generate `chain`.
 Typically, the model from which `chain` originated treats certain variables as observed (i.e.,
@@ -291,9 +291,9 @@ Calling `predict` then uses the previously inferred parameter values to
 simulate what new, unobserved data might look like, given your posterior beliefs.
 
 For each parameter configuration in `chain`:
-1. Latent LHS variables take values from the sample where available.
-2. Remaining latent LHS variables are sampled from their priors.
-3. Existing observed and fixed bindings retain their roles.
+1. Latent variables present in the sample take their values from it.
+2. Other latent variables are drawn from their priors.
+3. Observed and fixed variables keep their roles.
 
 If `include_all` is `false` (the default), the returned `Chains` contains only variables
 absent from `chain`.
