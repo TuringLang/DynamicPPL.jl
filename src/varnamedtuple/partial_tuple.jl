@@ -44,6 +44,10 @@ function _tuple_index(optic::AbstractPPL.Index, slots::Tuple, vn=nothing)
         ),
     )
 end
+function BangBang.delete!!(pt::PartialTuple, inds::Vararg{Any}; kw...)
+    i = only(_tuple_index(AbstractPPL.Index(inds, values(kw)), pt.data).ix)
+    return PartialTuple(Base.setindex(pt.data, typeof(pt.data[i])(), i))
+end
 # Report an index outside the tuple against `pt`, whose summary hides the slot types.
 function _slot(pt::PartialTuple, i)
     return checkbounds(Bool, keys(pt.data), i) ? pt.data[i] : throw(BoundsError(pt, i))

@@ -647,7 +647,7 @@ function _delete_role_at(x::_PositionalNode, ::AbstractPPL.Iden, R, vn)
         child = _delete_role_at(child, AbstractPPL.Iden(), R, vn)
         optic = AbstractPPL.Index(i, (;))
         result = if child isa NoBinding
-            _delete_position(result, optic)
+            BangBang.delete!!(result, optic.ix...; optic.kw...)
         else
             VarNamedTuples._setindex_optic!!(
                 result, child, optic, NoTemplate(), VarNamedTuples.AllowAll()
@@ -655,13 +655,6 @@ function _delete_role_at(x::_PositionalNode, ::AbstractPPL.Iden, R, vn)
         end
     end
     return _has_role(BindingRole, result) ? result : NoBinding()
-end
-function _delete_position(x::VarNamedTuples.PartialArray, optic)
-    return BangBang.delete!!(x, optic.ix...; optic.kw...)
-end
-function _delete_position(x::VarNamedTuples.PartialTuple, optic)
-    i = only(VarNamedTuples._tuple_index(optic, x.data).ix)
-    return VarNamedTuples.PartialTuple(Base.setindex(x.data, typeof(x.data[i])(), i))
 end
 function _delete_role_at(x::VarNamedTuple, ::AbstractPPL.Iden, R, vn)
     result = VarNamedTuple(map(v -> _delete_role_at(v, AbstractPPL.Iden(), R, vn), x.data))
@@ -682,7 +675,7 @@ function _delete_role_at(x, optic::AbstractPPL.AbstractOptic, R, vn; prune=true)
         name = AbstractPPL.getsym(head)
         VarNamedTuple(Base.structdiff(x.data, NamedTuple{(name,)}))
     elseif replacement isa NoBinding && x isa _PositionalNode
-        _delete_position(x, head)
+        BangBang.delete!!(x, head.ix...; head.kw...)
     else
         VarNamedTuples._setindex_optic!!(
             x, replacement, head, _unwrap_storage(x), VarNamedTuples.AllowAll()
