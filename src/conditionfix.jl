@@ -41,7 +41,7 @@ function _binding_node_at(model::Model, vn::VarName)
         _binding_node_at(root.value, AbstractPPL.getoptic(vn))
     end
 end
-@inline function _bound_data(model::Model, vn::VarName)
+@inline function _bound_data_at(model::Model, vn::VarName)
     node = _binding_node_at(model, vn)
     return if _has_field_bindings(node)
         storage = _binding_node_at(
@@ -54,13 +54,13 @@ end
 end
 # A tuple variable takes its tuple type from the model value; an `of(Array, n)` template
 # gives it only its length.
-function _bound_data(model::Model, vn::VarName, local_value)
+function _bound_data_at(model::Model, vn::VarName, local_value)
     node = _binding_node_at(model, vn)
     if node isa _PositionalNode
         value = _binding_node_at(local_value, AbstractPPL.getoptic(vn))
         value isa Tuple && return _bound_data(node, value)
     end
-    return _bound_data(model, vn)
+    return _bound_data_at(model, vn)
 end
 function _argument_role(
     model, vn, argument, local_value, ::Val{reassigned}

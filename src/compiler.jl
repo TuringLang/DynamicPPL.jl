@@ -680,14 +680,14 @@ function generate_tilde(left, right; is_argument=false)
 
     fixed_data = quote
         $(DynamicPPL._check_local_shape)(__model__, $vn, $(top), $(DynamicPPL.FixRole))
-        $(DynamicPPL._bound_data)(__model__, $vn, $(top))
+        $(DynamicPPL._bound_data_at)(__model__, $vn, $(top))
     end
     if !is_argument
         fixed_data = quote
             if $(Expr(:isdefined, top))
                 $fixed_data
             else
-                $(DynamicPPL._bound_data)(__model__, $vn)
+                $(DynamicPPL._bound_data_at)(__model__, $vn)
             end
         end
     end
@@ -764,9 +764,9 @@ function generate_tilde(left, right; is_argument=false)
                 else
                     quote
                         if $(Expr(:isdefined, top))
-                            $(DynamicPPL._bound_data)(__model__, $vn, $(top))
+                            $(DynamicPPL._bound_data_at)(__model__, $vn, $(top))
                         else
-                            $(DynamicPPL._bound_data)(__model__, $vn)
+                            $(DynamicPPL._bound_data_at)(__model__, $vn)
                         end
                     end
                 end
