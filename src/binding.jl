@@ -95,10 +95,8 @@ function _element_optic(::LinearAlgebra.Transpose{<:Union{Missing,Number},<:Matr
 end
 _element_optic(::Tuple) = AbstractPPL.Index
 _element_optic(::NamedTuple) = AbstractPPL.Property
-_rebuild_buffer(x::AbstractArray) = similar(x)
-_rebuild_buffer(x::Tuple) = x
-_rebuild_buffer(x, ::Type{T}) where {T} = similar(x, T)
-_argument_buffer(storage, binding) = _rebuild_buffer(storage)
+_argument_buffer(storage::AbstractArray, binding) = similar(storage)
+_argument_buffer(storage::Tuple, binding) = storage
 # Widen up front: widening on write in the `_bound_data` and `_fill_latent_storage` loops
 # gives a non-concrete result type. Mixed value types take their union; promotion may round.
 function _argument_buffer(
@@ -177,7 +175,7 @@ function _split_bound_value(x::BoundValue{R}, vn) where {R}
     else
         BoundValue{R}
     end
-    data = _rebuild_buffer(value, T)
+    data = similar(value, T)
     mask = fill!(similar(data, Bool), false)
     for i in _positional_indices(value)
         if _isassigned(value, i)
