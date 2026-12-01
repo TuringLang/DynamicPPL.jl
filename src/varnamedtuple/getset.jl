@@ -465,17 +465,15 @@ function make_leaf(
         make_leaf_singleindex(value, coptic, template)
     end
 end
-function make_leaf(value, optic::AbstractPPL.Index, template::Union{Tuple,PartialTuple})
-    return make_leaf_tuple(value, optic, template)
-end
 function make_leaf(
     value,
     optic::AbstractPPL.Index,
-    template::NestedTemplate{<:AbstractPPL.AbstractOptic,<:Union{Tuple,PartialTuple}},
+    template::Union{
+        Tuple,
+        PartialTuple,
+        NestedTemplate{<:AbstractPPL.AbstractOptic,<:Union{Tuple,PartialTuple}},
+    },
 )
-    return make_leaf_tuple(value, optic, template)
-end
-function make_leaf_tuple(value, optic, template)
     slots = unwrap_template(template)
     coptic = _tuple_index(optic, slots)
     i = only(coptic.ix)
