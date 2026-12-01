@@ -1027,6 +1027,15 @@ function build_output(
         types = [Expr(:where, t, modeldef[:whereparams]...) for t in types]
     end
     argument_types = :(NamedTuple{$(QuoteNode(type_names)),Tuple{$(types...)}})
+    roots = Tuple(unique(lhs_roots))
+    info = (;
+        arguments=Tuple(args_on_lhs),
+        roots,
+        known_roots=isempty(unprefixed_roots) ? roots : nothing,
+        addresses=Tuple(unique(lhs_addresses)),
+        children=Tuple(unique(submodel_arguments)),
+        unprefixed=unprefixed_roots,
+    )
     @gensym replaced prepared
     prepare_args = map(args_on_lhs) do name
         return quote
@@ -1127,14 +1136,7 @@ function build_output(
             $args_nt,
             $kwargs_nt,
             $(DynamicPPL.DefaultContext)();
-            args_on_lhs=$(TildeVars){
-                $(QuoteNode(Tuple(args_on_lhs))),
-                $(QuoteNode(Tuple(unique(lhs_roots)))),
-                $argument_types,
-                $(QuoteNode(Tuple(unique(lhs_addresses)))),
-                $(QuoteNode(Tuple(unique(submodel_arguments)))),
-                $(QuoteNode(unprefixed_roots)),
-            }(),
+            args_on_lhs=$(TildeVars){$(QuoteNode(info)),$argument_types}(),
         )
     end
 
@@ -1147,7 +1149,7 @@ function build_output(
 end
 
 function _model_evaluator(f, args, kwargs)
-    isempty(_lhs_arguments(first(args))) && return (f, args, kwargs)
+    isempty(_tilde_vars(first(args)).arguments) && return (f, args, kwargs)
     types = Base.typesof(_model_evaluator, args...)
     if hasmethod(f, types)
         signature = Base.unwrap_unionall(which(f, types).sig)

@@ -283,7 +283,7 @@ function _merge_child_root(old, incoming, parent, prefix, ::Val{name}, child) wh
     )
     if !(supplied isa Union{Nothing,NoTemplate}) &&
         !(old.storage isa Union{Nothing,Missing,NoTemplate}) &&
-        name in _lhs_arguments(child) &&
+        name in _tilde_vars(child).arguments &&
         !(incoming isa BoundValue)
         # A `VarNamedTuple` lists only bound fields; `_same_shape` compares those.
         (
@@ -295,7 +295,9 @@ function _merge_child_root(old, incoming, parent, prefix, ::Val{name}, child) wh
         ) || _throw_binding_error(address, "child argument storage shape conflicts")
     end
     storage = incoming isa BoundValue ? incoming.value : old.storage
-    if old.value isa NoBinding && !(name in _lhs_arguments(child)) && supplied !== nothing
+    if old.value isa NoBinding &&
+        !(name in _tilde_vars(child).arguments) &&
+        supplied !== nothing
         storage = supplied
     end
     storage isa Union{NoTemplate,Missing,Nothing} &&
@@ -351,7 +353,7 @@ function _merge_child_root(old, incoming, parent, prefix, ::Val{name}, child) wh
             previous_constraints;
             error_address,
         )
-        if name in _lhs_arguments(child) &&
+        if name in _tilde_vars(child).arguments &&
             !(AbstractPPL.getoptic(location) isa AbstractPPL.Iden)
             old.storage isa Union{Missing,Nothing,NoTemplate} || _check_partial_path(
                 old.storage, AbstractPPL.getoptic(location), error_address
@@ -400,9 +402,9 @@ end
 @generated function _owned_bindings(
     bindings::VarNamedTuple{K,V}, parent::Model, child::Model
 ) where {K,V}
-    names = _known_lhs_roots(_tilde_vars(child))
-    arguments = _lhs_arguments(_tilde_vars(parent))
-    own = _lhs_roots(_tilde_vars(parent))
+    names = _tilde_vars(child).known_roots
+    arguments = _tilde_vars(parent).arguments
+    own = _tilde_vars(parent).roots
     inputs = map(
         unsplat_symbol,
         (
@@ -410,7 +412,7 @@ end
             fieldnames(fieldtype(child, :defaults))...,
         ),
     )
-    covariates = setdiff(inputs, _lhs_arguments(_tilde_vars(child)))
+    covariates = setdiff(inputs, _tilde_vars(child).arguments)
     bound = Tuple(
         k for (k, T) in zip(K, fieldtypes(V)) if !(T <: NoBinding) && k ∉ arguments
     )
@@ -448,7 +450,7 @@ function tilde_assume!!(
         site = vn
         local_prefix = maybe_prefix(_model_prefix(child), vn)
     else
-        AbstractPPL.getsym(vn) in _unprefixed_roots(_tilde_vars(parent)) || throw(
+        AbstractPPL.getsym(vn) in _tilde_vars(parent).unprefixed || throw(
             ArgumentError(
                 "`$vn`: an unprefixed submodel must be written as `~ to_submodel(m, false)` in the model body",
             ),
@@ -457,7 +459,7 @@ function tilde_assume!!(
         template = NoTemplate()
         root = _binding_root(parent, vn)
         roots = if local_prefix === nothing
-            _known_lhs_roots(_tilde_vars(child))
+            _tilde_vars(child).known_roots
         else
             (AbstractPPL.getsym(local_prefix),)
         end
@@ -479,7 +481,7 @@ function tilde_assume!!(
     if local_prefix === nothing
         bindings, dropped = _owned_bindings(bindings, parent, child)
         reserved = (parent.bindings.reserved..., dropped...)
-        isempty(reserved) || for name in _lhs_roots(_tilde_vars(child))
+        isempty(reserved) || for name in _tilde_vars(child).roots
             name in reserved && _throw_binding_error(
                 maybe_prefix(VarName{name}(), _model_prefix(parent)),
                 "an enclosing model and an unprefixed submodel both contain a tilde for this name",

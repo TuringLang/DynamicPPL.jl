@@ -1,5 +1,5 @@
 Base.@constprop :aggressive function _argument_bindings(arguments, tilde_vars)
-    return _argument_bindings(arguments, Val(_lhs_arguments(tilde_vars)))
+    return _argument_bindings(arguments, Val(tilde_vars.arguments))
 end
 @generated function _argument_bindings(arguments::NamedTuple{N}, ::Val{L}) where {N,L}
     names = Tuple(n for n in N if unsplat_symbol(n) in L)
@@ -258,7 +258,7 @@ function _relative_name(model, vn)
 end
 function _check_binding_address(model, vn, address=vn)
     _check_nested_selection(AbstractPPL.getoptic(vn), address)
-    names = _known_lhs_roots(_tilde_vars(model))
+    names = _tilde_vars(model).known_roots
     names === nothing ||
         AbstractPPL.getsym(vn) in names ||
         _throw_binding_error(address, "not a tilde LHS root")
@@ -269,9 +269,9 @@ function _is_namespace(model, vn)
     root !== nothing &&
         _binding_node_at(root.storage, AbstractPPL.getoptic(vn)) isa VarNamedTuple &&
         return true
-    any(p -> last(p) && first(p) == vn, _lhs_addresses(_tilde_vars(model))) && return true
+    any(p -> last(p) && first(p) == vn, _tilde_vars(model).addresses) && return true
     arguments = merge(model.args, model.defaults)
-    for (site, name) in _submodel_arguments(_tilde_vars(model))
+    for (site, name) in _tilde_vars(model).children
         site === nothing && continue
         name isa Symbol || continue
         child = get(arguments, name, nothing)
@@ -289,7 +289,7 @@ _has_index(optic::AbstractPPL.Property) = _has_index(optic.child)
 # A child model passed as an argument supplies its retained storage to its site.
 function _site_storage(model, site)
     arguments = merge(model.args, model.defaults)
-    for (address, name) in _submodel_arguments(_tilde_vars(model))
+    for (address, name) in _tilde_vars(model).children
         address == site && name isa Symbol || continue
         child = get(arguments, name, nothing)
         child isa Model || continue
@@ -301,7 +301,7 @@ function _retained_storage(model)
     roots = model.bindings.roots.data
     names = Tuple(n for n in keys(roots) if !(roots[n].storage isa NoTemplate))
     storage = VarNamedTuple(NamedTuple{names}(map(n -> roots[n].storage, names)))
-    for (site, name) in _submodel_arguments(_tilde_vars(model))
+    for (site, name) in _tilde_vars(model).children
         site === nothing && continue
         _has_index(AbstractPPL.getoptic(site)) && continue
         child = _site_storage(model, site)
@@ -338,7 +338,7 @@ function _split_namespace_entry(model, vn, value, storage)
     end
 end
 function _check_field_under_whole(model, vn, storage)
-    any(((a, child),) -> child && subsumes(a, vn), _lhs_addresses(_tilde_vars(model))) ||
+    any(((a, child),) -> child && subsumes(a, vn), _tilde_vars(model).addresses) ||
         return nothing
     optic = AbstractPPL.getoptic(vn)
     base = VarName{AbstractPPL.getsym(vn)}()
@@ -526,7 +526,7 @@ Base.@nospecializeinfer function _add_bindings(
         base = VarName{name}()
         optic = AbstractPPL.getoptic(vn)
         old = get(roots.data, name, BindingRoot(NoBinding(), NoTemplate(), ()))
-        argument = name in _lhs_arguments(model)
+        argument = name in _tilde_vars(model).arguments
         original = argument ? get(arguments, name, NoTemplate()) : NoTemplate()
         storage, constraints = _resolve_root(model, old, vn, R, schema, supplied, original)
         if value isa NoBinding
@@ -998,7 +998,8 @@ end
     vn = maybe_prefix(VarName{name}(), _model_prefix(model))
     root = _binding_root(model, VarName{name}())
     root === nothing && return nothing
-    name in _lhs_arguments(model) || _throw_binding_error(vn, "covariates cannot be bound")
+    name in _tilde_vars(model).arguments ||
+        _throw_binding_error(vn, "covariates cannot be bound")
     original = arguments[stored]
     if original isa Union{Missing,Nothing} &&
         root.value isa _InnerNode &&
@@ -1009,7 +1010,7 @@ end
         !(root.value isa Union{BoundValue,NoBinding})
         _throw_binding_error(vn, "splat arguments require whole bindings")
     elseif root.value isa BoundValue || _is_fully_bound(root.value, root.storage)
-        T = _declared_argument_type(_tilde_vars(model), stored)
+        T = fieldtype(_tilde_vars(model).types, stored)
         _bound_data(root.value, root.storage) isa T ||
             _throw_binding_error(vn, "binding requires declared argument type $T")
     end
@@ -1070,7 +1071,7 @@ end
         quote
             value = arguments.$stored
             vn = $(VarName{name}())
-            lhs = $(QuoteNode(name)) in _lhs_arguments(model)
+            lhs = $(QuoteNode(name)) in _tilde_vars(model).arguments
             binding = lhs ? _binding_at(model, vn) : BoundValue{ArgumentRole}(value)
             _collect_argument_arrays!(
                 arrays,

@@ -20,19 +20,14 @@ function unsplat_symbol(s::Symbol)
 end
 
 # Tilde left-hand sides as recorded when `@model` expands: names and types, not values.
-struct TildeVars{Arguments,LHS,Types,Addresses,Children,Unprefixed} end
-_submodel_arguments(::TildeVars{A,L,T,N,C}) where {A,L,T,N,C} = C
-_lhs_arguments(::TildeVars{A}) where {A} = A
-function _known_lhs_roots(::TildeVars{A,L,T,N,C,U}) where {A,L,T,N,C,U}
-    return isempty(U) ? L : nothing
-end
-# The model's own tilde roots, known even when unprefixed children add unknown ones.
-_lhs_roots(::TildeVars{A,L}) where {A,L} = something(L, ())
-_unprefixed_roots(::TildeVars{A,L,T,N,C,U}) where {A,L,T,N,C,U} = U
-_lhs_addresses(::TildeVars{A,L,T,N}) where {A,L,T,N} = N
-
-function _declared_argument_type(::TildeVars{A,L,T}, name) where {A,L,T}
-    return fieldtype(T, name)
+# `Info` is a `NamedTuple`: `arguments` on a tilde LHS; the model's own LHS `roots`;
+# `known_roots`, which is `nothing` when an unprefixed child or a hand-built evaluator may
+# add others; static LHS `addresses`, each flagged if a submodel site; `children`, the site
+# and argument name of each submodel passed as an argument; and `unprefixed` roots, written
+# `~ to_submodel(m, false)`. `types` is the `NamedTuple` type of the declared arguments.
+struct TildeVars{Info,Types} end
+function Base.getproperty(::TildeVars{Info,Types}, name::Symbol) where {Info,Types}
+    return name === :types ? Types : getfield(Info, name)
 end
 
 # Declared first so `Model`'s body can define `_new_model`, an unchecked `new` wrapper.
@@ -132,7 +127,7 @@ function _equality_key(model::Model)
         model.bindings,
         map(keys(merge(model.args, model.defaults))) do n
             value = merge(model.args, model.defaults)[n]
-            if n in _lhs_arguments(model) &&
+            if n in _tilde_vars(model).arguments &&
                 _has_role(BindingRole, _binding_root(model, VarName{n}()).value)
                 prepare_model_argument(model, VarName{n}(), value)
             else
@@ -155,8 +150,6 @@ function _tilde_vars(
     return Ttilde
 end
 
-_lhs_arguments(model::Model) = _lhs_arguments(_tilde_vars(model))
-
 Base.@constprop :aggressive function Model{Threaded}(
     f,
     args::NamedTuple,
@@ -168,16 +161,24 @@ Base.@constprop :aggressive function Model{Threaded}(
         # Without `@model`, LHS roots are unknown (`nothing`) and argument types are `Any`.
         names = (keys(args)..., keys(defaults)...)
         Types = NamedTuple{names,NTuple{length(names),Any}}
-        args_on_lhs = TildeVars{Tuple(args_on_lhs),nothing,Types,(),(),()}()
+        info = (;
+            arguments=Tuple(args_on_lhs),
+            roots=(),
+            known_roots=nothing,
+            addresses=(),
+            children=(),
+            unprefixed=(),
+        )
+        args_on_lhs = TildeVars{info,Types}()
     end
-    for name in _lhs_arguments(args_on_lhs)
+    for name in args_on_lhs.arguments
         name in (_argument_names(args)..., _argument_names(defaults)...) || throw(
             ArgumentError("`$name` in `args_on_lhs` is not an argument or default name")
         )
     end
     bindings = _argument_bindings(merge(args, defaults), args_on_lhs)
     model = _new_model(f, args, defaults, context, bindings, Val(Threaded), args_on_lhs, ())
-    found = _placeholder_addresses(merge(args, defaults), Val(_lhs_arguments(args_on_lhs)))
+    found = _placeholder_addresses(merge(args, defaults), Val(args_on_lhs.arguments))
     return all(isempty, found) ? model : _unbind_placeholders(model, found)
 end
 
