@@ -849,7 +849,7 @@ function _group_removals(markers)
     )
 end
 
-function prepare_model_argument(binding, value, vn, owned, storage=value)
+function _prepare_argument(binding, value, vn, owned, storage=value)
     binding isa BoundValue{ArgumentRole} && return value
     binding isa BoundValue && return binding.value
     if !owned && _is_fully_bound(binding, storage)
@@ -887,7 +887,7 @@ end
                 else
                     value.$name
                 end
-            prepare_model_argument(
+            _prepare_argument(
                 _binding_node_at(binding, optic),
                 value.$name,
                 AbstractPPL.append_optic(vn, optic),
@@ -952,7 +952,7 @@ function _fill_latent_storage(binding, value, vn, storage, owned)
                 child isa BoundValue{ArgumentRole} ? value[i] : child.value
             else
                 _isassigned(value, i) || continue
-                prepare_model_argument(
+                _prepare_argument(
                     child, value[i], AbstractPPL.append_optic(vn, optic), owned
                 )
             end
@@ -972,8 +972,8 @@ function prepare_model_argument(model::Model, vn::VarName, value)
     # Distinct positional storage is owned: convert_model_argument deep-copies it.
     owned = haskey(model.args, name) && value !== model.args[name]
     root = get(model.bindings, vn, nothing)
-    root === nothing && return prepare_model_argument(nothing, value, vn, owned)
-    return prepare_model_argument(
+    root === nothing && return _prepare_argument(nothing, value, vn, owned)
+    return _prepare_argument(
         root.value, value, maybe_prefix(vn, _model_prefix(model)), owned, root.storage
     )
 end
