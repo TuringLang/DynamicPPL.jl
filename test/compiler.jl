@@ -49,6 +49,12 @@ end
 struct MyCoolStruct{T}
     a::T
 end
+mutable struct ConstField
+    const a::Float64
+end
+mutable struct ConstVector
+    const v::Vector{Float64}
+end
 
 module Issue537 end
 
@@ -999,6 +1005,26 @@ end
             rand(Random.Xoshiro(1), Normal())
         @test dim_keyword()(Random.Xoshiro(1)) isa DD.DimArray
         @test setthreadsafe(dim_keyword(), true)(Random.Xoshiro(1)) isa DD.DimArray
+    end
+
+    @testset "tilde writes into const fields and tuples" begin
+        @model function latent_const()
+            y = ConstField(1.0)
+            y.a ~ Normal()
+            return y
+        end
+        @test_throws "Cannot replace const property `a`" latent_const()(Random.Xoshiro(1))
+        # Observed values are written back unchanged, so these leave the field in place.
+        @model observe_const(x) = x.a ~ Normal()
+        @test logjoint(observe_const(ConstField(1.0)), (;)) == logpdf(Normal(), 1.0)
+        @model below_const(x) = x.v[1] ~ Normal()
+        @test logjoint(below_const(ConstVector([1.0])), (;)) == logpdf(Normal(), 1.0)
+        @model function tuple_index()
+            t = (1.0, 2.0)
+            t[CartesianIndex(1)] ~ Normal()
+            return t
+        end
+        @test_throws "single integer" tuple_index()(Random.Xoshiro(1))
     end
 
     @testset "tilde writes copy read-only arrays" begin
