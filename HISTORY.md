@@ -22,6 +22,8 @@ Tilde statements with keyword indices, such as `x[X=2] ~ Normal()` on a `DimArra
 
 Tilde statements on FillArrays arrays and ranges, such as `x = Fill(0.0, 2); x[1] ~ Normal()` or the same on `1.0:2.0`, now rebind `x` to a modified copy; they previously threw.
 
+Tilde statements no longer throw when they leave a `const` field of a mutable struct in place: observing `x.a`, or writing below it as in `x.v[1] ~ Normal()`, previously threw an `ErrorException` (writes below the field did not under thread-safe evaluation). Replacing a `const` field, as a latent `y.a ~ Normal()` does, now throws an `ArgumentError` naming the field and type instead. Tilde statements that write into a tuple with an index other than a single integer, such as `t[CartesianIndex(1)] ~ Normal()`, throw an `ArgumentError` from the write; for a tuple argument, and for a local tuple when the model is called directly, they previously threw a `MethodError`.
+
 `hash` now agrees with `isequal` for transformed values, transform strategies, `ParamsWithStats`, `VarNamedTuple` and log-probability accumulators, so `Set` and `Dict` no longer keep equal copies as separate keys ([#1543](https://github.com/TuringLang/DynamicPPL.jl/pull/1543)).
 
 `@template` in `@vnt` and `templated_setindex!!` accept `AbstractPPL.of` type templates, such as `of(Array, 3)`, as well as concrete storage ([#1550](https://github.com/TuringLang/DynamicPPL.jl/pull/1550)).

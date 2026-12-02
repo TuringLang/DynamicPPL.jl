@@ -222,6 +222,18 @@ index_template(template, optic) = NoTemplate()
 function index_template(template::Union{Tuple,AbstractArray}, optic)
     return getindex(template, optic.ix...; optic.kw...)
 end
+# As `index_template`, but `NoTemplate()` for an unassigned array slot. The check widens
+# the result to a `Union`, so the three-argument form applies it only to a `BoundValue`.
+assigned_index_template(template, optic) = index_template(template, optic)
+assigned_index_template(value, template, optic) = index_template(template, optic)
+function assigned_index_template(template::AbstractArray, optic)
+    return if _is_multiindex(template, optic.ix...; optic.kw...) ||
+        isassigned(template, optic.ix...; optic.kw...)
+        index_template(template, optic)
+    else
+        NoTemplate()
+    end
+end
 unwrap_template(template::PartialArray) = template.data
 unwrap_template(template::PartialTuple) = template.data
 function index_template(template::PartialTuple, optic)
@@ -266,7 +278,7 @@ function _setindex_optic!!(
                 !isassigned(template, coptic.ix...; coptic.kw...)
                 NoTemplate()
             else
-                index_template(template, coptic)
+                assigned_index_template(value, template, coptic)
             end
 
         # TODO(penelopeysm): This check to haskey() will check *all* the indices, it only
@@ -463,7 +475,7 @@ function make_sub_value(value, coptic::AbstractPPL.Index, template)
     return if coptic.child isa AbstractPPL.Iden
         value
     else
-        child_template = index_template(template, coptic)
+        child_template = assigned_index_template(value, template, coptic)
         make_leaf(value, coptic.child, child_template)
     end
 end

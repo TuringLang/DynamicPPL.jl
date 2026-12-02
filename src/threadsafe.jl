@@ -74,7 +74,7 @@ end
 @inline function _set_tilde_path(object, value, optic, vn)
     tail = AbstractPPL.otail(optic)
     if tail isa AbstractPPL.Iden
-        new = _set_optic!!(object, value, optic)
+        new = _set_optic!!(object, value, optic, vn)
         object === new || _tilde_container_error(object, new, vn)
     else
         head = AbstractPPL.ohead(optic)

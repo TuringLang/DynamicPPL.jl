@@ -427,17 +427,28 @@ function generate_tilde_literal(left, right)
 end
 
 function set_tilde_value!!(::AbstractVarInfo, object, value, vn::VarName)
-    return _set_optic!!(object, value, AbstractPPL.getoptic(vn))
+    return _set_optic!!(object, value, AbstractPPL.getoptic(vn), vn)
 end
-_set_optic!!(object, value, ::AbstractPPL.Iden) = value
-function _set_optic!!(object, value, optic::AbstractPPL.Property{S}) where {S}
-    child = _set_optic!!(getproperty(object, S), value, optic.child)
+_set_optic!!(object, value, ::AbstractPPL.Iden, vn) = value
+function _set_optic!!(object, value, optic::AbstractPPL.Property{S}, vn) where {S}
+    child = _set_optic!!(getproperty(object, S), value, optic.child, vn)
+    getproperty(object, S) === child && return object
+    if ismutabletype(typeof(object)) &&
+        hasfield(typeof(object), S) &&
+        isconst(typeof(object), S)
+        throw(
+            ArgumentError(
+                "Cannot replace const property `$S` of type $(typeof(object)) in `$vn`."
+            ),
+        )
+    end
     return BangBang.setproperty!!(object, S, child)
 end
-function _set_optic!!(object, value, optic::AbstractPPL.Index)
+function _set_optic!!(object, value, optic::AbstractPPL.Index, vn)
+    object isa Tuple && VarNamedTuples._tuple_index(optic, object, vn)
     (; ix, kw) = AbstractPPL.concretize_top_level(optic, object)
     if !(optic.child isa AbstractPPL.Iden)
-        value = _set_optic!!(getindex(object, ix...; kw...), value, optic.child)
+        value = _set_optic!!(getindex(object, ix...; kw...), value, optic.child, vn)
     end
     if !isempty(kw)
         setindex!(object, value, ix...; kw...)
