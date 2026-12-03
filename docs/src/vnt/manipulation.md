@@ -42,7 +42,7 @@ keys(vnt), keys(dense_vnt)
 ```
 
 In other words, `vnt` retains the notion that `x[1]` and `x[2]` are separate, whereas `dense_vnt` treats `x` as a single entity.
-Often the latter is more convenient: consider e.g. sampling from the following model
+Often the latter is more convenient: consider e.g. the following model
 
 ```@example 1
 using Distributions
@@ -51,19 +51,9 @@ using Distributions
     x = zeros(2)
     return x .~ Normal()
 end
-
-# We aren't running this, but in principle, this is what you would do.
-# using Turing, FlexiChains
-# chain = sample(my_model(), NUTS(), 100; chain_type=VNChain)
 ```
 
-In the resulting `chain`, if `x[1]` and `x[2]` were stored separately as different matrices, this would be quite annoying for post-processing.
-To get a sample of the vector `x`, you would have to manually perform some kind of concatenation, e.g.
-
-```julia
-# Again this isn't run.
-# cat(chain[@varname(x[1])], chain[@varname(x[2])]; dims=:xindex)
-```
+If sampled values of `x[1]` and `x[2]` were stored separately, getting a sample of the vector `x` would need a manual concatenation during post-processing.
 
 Now, notice that when we evaluate the model, we actually get non-dense VNTs:
 
@@ -71,12 +61,11 @@ Now, notice that when we evaluate the model, we actually get non-dense VNTs:
 rand(my_model())
 ```
 
-However, if we were to actually use Turing and FlexiChains to sample from this model, we will find that FlexiChains stores the samples in a dense format.
-This is because inside the constructor of `DynamicPPL.ParamsWithStats`, DynamicPPL calls `densify!!` on the parameter VNTs before handing them off to FlexiChains.
+However, the constructor of `DynamicPPL.ParamsWithStats` calls `densify!!` on the parameter VNTs, so the values it passes on store `x` as a single array.
 
 !!! note
     
-    In principle, MCMCChains is also given densified VNTs; unfortunately, the first thing that MCMCChains does is to just split them back up into separate scalar-valued parameters, so you don't actually get to see the benefits of densification when using MCMCChains.
+    MCMCChains also receives densified VNTs, but it splits them back into separate scalar-valued parameters, so the benefits of densification do not carry over to MCMCChains.
 
 Note that densification, and the resulting improvements in chain structure, is something that can only really be done with VNTs as a base data structure.
 If we had plain old `OrderedDict`s mapping `x[1] => 1.0` and `x[2] => 2.0`, there would be no way to know that `x` *only* contained these two entries and nothing else.
@@ -169,8 +158,4 @@ Right now, conditioning with a `Dict` will lead to the conditioning values being
 However, if the *model* carried with itself a skeleton VNT, then at the point where we condition the model, we could use that to reconstruct a VNT of conditioned values.
 This is not yet implemented, but is one of the use cases that we have in mind.
 
-FlexiChains does currently make use of skeleton VNTs.
-If we reevaluate a model with a `VNChain`, we need some way of reconstructing VNTs to feed into the model.
-However, FlexiChains stores parameters in (more or less) an `OrderedDict{VarName,Matrix}`, from which one cannot reconstruct a VNT (you can only reconstruct an `OrderedDict{VarName}`).
-To get around this, FlexiChains additionally stores the skeleton VNT which bridges this gap and allows e.g. `FlexiChains.parameters_at` to return a VNT.
-Please see the [FlexiChains documentation](https://pysm.dev/FlexiChains.jl) for more details on this.
+Until then, a binding template passed to `condition` or `fix` supplies the storage; see [Binding inputs and storage](@ref).
