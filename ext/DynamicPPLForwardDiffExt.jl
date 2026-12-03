@@ -32,6 +32,11 @@ function _stan_dualize(::Type{T}, output::AbstractArray, tangents::NTuple{N}) wh
     end
 end
 
+# `convert(Int, x)` throws `InexactError` for a `Dual` with nonzero partials.
+function DynamicPPL._converts(::Type{T}, x::ForwardDiff.Dual) where {T<:Integer}
+    return iszero(ForwardDiff.partials(x)) && DynamicPPL._converts(T, ForwardDiff.value(x))
+end
+
 function DynamicPPL.tweak_adtype(
     ad::ADTypes.AutoForwardDiff{chunk_size}, ::DynamicPPL.Model, params::AbstractVector
 ) where {chunk_size}
