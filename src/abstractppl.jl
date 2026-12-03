@@ -90,17 +90,14 @@ that `m` leaves unbound, and `names(o)` are their `VarName`s.
   - U1: binding a name that the model cannot contain throws `ArgumentError` where the model
     can know it.
   - E1: `==`, `isequal` and `hash` agree, and `m == m′` implies `m ≃ m′`.
-  - S1: let a parent contain `s ~ to_submodel(c)` and bind nothing at or overlapping
-    `vn′ = AbstractPPL.prefix(vn, @varname(s))`. Replacing `c` by `decondition(c, vn)` gives
-    a model `≃` to `decondition(parent, vn′)`, which throws `ArgumentError` on reaching `s`
-    where `decondition(c, vn)` throws; likewise `unfix`. A parent binding cannot replace one
-    of the child's.
+  - W1: `arguments(with_arguments(m, a))` agrees with `a` on the names in `a`, and is
+    unchanged elsewhere.
+  - W2: `with_arguments` keeps `conditioned` and `fixed` contents, apart from argument
+    observations, which follow the new values.
 
-Provisional: this interface may change when it moves to AbstractPPL. DynamicPPL's `Model`
-does not yet satisfy C3 for a binding inside an earlier one, D1 for a variable passed as
-`missing`, R1 for an address inside a bound value, X1, X2, A1–A4, A6, U1 or S1 for a
-submodel's own `condition` and `fix` bindings, which the parent's `decondition` and `unfix`
-leave in place and its `condition` and `fix` can replace.
+[`DynamicPPL.TestUtils.test_model_laws`](@ref) checks these laws for a model.
+
+Provisional: this interface may change when it moves to AbstractPPL.
 """
 function conditioned end
 
@@ -110,3 +107,24 @@ function conditioned end
 Return the fixed values that `model` holds, in the same form as [`conditioned`](@ref).
 """
 function fixed end
+
+"""
+    arguments(model)
+
+Return the argument values that `model` was instantiated with, as a `NamedTuple`. A splat
+is one argument under its own name: a `Tuple` for `xs...`, a `NamedTuple` for `kw...`.
+"""
+function arguments end
+
+"""
+    with_arguments(model, new::NamedTuple)
+
+Return `model` with the arguments named in `new` replaced. Conditioned and fixed values are
+kept; argument observations follow the new values, and `missing` releases one. A
+`decondition` of an argument element carries over by position if the new value holds that
+element and lapses otherwise: `x[end]` keeps naming the element that was last when it was
+deconditioned. The result is the model that the same `condition`, `fix`, `decondition` and
+`unfix` calls give on the new arguments, so a call that would throw there throws here. A
+splat is replaced as one argument, as [`arguments`](@ref) lists it. Throw `ArgumentError` for a name that is not an argument of `model`.
+"""
+function with_arguments end

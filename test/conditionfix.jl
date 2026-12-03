@@ -77,6 +77,7 @@ DynamicPPL.setchildcontext(::MyParentContext, child) = MyParentContext(child)
                 x = 0.5
                 op_model = op(model, Dict(@varname(x) => x))
                 test_logp_correct(op, op_model, x)
+                test_logp_correct(op, op(model, Dict(:x => x)), x)
                 if op === condition
                     test_logp_correct(condition, (model | Dict(@varname(x) => x)), x)
                 end

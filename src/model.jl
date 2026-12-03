@@ -1,21 +1,23 @@
 """
-    struct Model{F,argnames,defaultnames,missings,Targs,Tdefaults,Ctx<:AbstractContext,Threaded}
+    struct Model{F,argnames,defaultnames,args_on_lhs,Targs,Tdefaults,Ctx<:AbstractContext,Threaded,B}
         f::F
         args::NamedTuple{argnames,Targs}
         defaults::NamedTuple{defaultnames,Tdefaults}
         context::Ctx=DefaultContext()
+        bindings::B
     end
 
 A `Model` struct with model evaluation function of type `F`, arguments of names `argnames`
-types `Targs`, default arguments of names `defaultnames` with types `Tdefaults`, missing
-arguments `missings`, and evaluation context of type `Ctx`.
+types `Targs`, default arguments of names `defaultnames` with types `Tdefaults`, and
+evaluation context of type `Ctx`.
 
-Here `argnames`, `defaultargnames`, and `missings` are tuples of symbols, e.g. `(:a, :b)`.
-`context` is by default `DefaultContext()`.
+Here `argnames`, `defaultargnames`, and `args_on_lhs` are tuples of symbols, e.g. `(:a, :b)`.
+`args_on_lhs` names the arguments that occur on the left-hand side of `~`; they are observed
+unless their value is `missing`, a non-empty container of `missing` entries, or an empty
+splat. `context` is by default `DefaultContext()`.
 
-An argument with a type of `Missing` will be in `missings` by default. However, in
-non-traditional use-cases `missings` can be defined differently. All variables in `missings`
-are treated as random variables rather than observations.
+`bindings` holds the model's conditioned and fixed values; see [`condition`](@ref) and
+[`fix`](@ref).
 
 The `Threaded` type parameter indicates whether the model requires threadsafe evaluation
 (i.e., whether the model contains statements which modify the internal VarInfo that are
@@ -45,75 +47,59 @@ different arguments.
     the method, but world age prevents the running `run_analysis` from calling it directly.
     We'd need a bridge such as `invokelatest` and separate storage for captures. Keeping `f`
     avoids both.
-
-# Examples
-
-```julia
-julia> Model(f, (x = 1.0, y = 2.0))
-Model{typeof(f),(:x, :y),(),(),Tuple{Float64,Float64},Tuple{}}(f, (x = 1.0, y = 2.0), NamedTuple())
-
-julia> Model(f, (x = 1.0, y = 2.0), (x = 42,))
-Model{typeof(f),(:x, :y),(:x,),(),Tuple{Float64,Float64},Tuple{Int64}}(f, (x = 1.0, y = 2.0), (x = 42,))
-
-julia> Model{(:y,)}(f, (x = 1.0, y = 2.0), (x = 42,)) # with special definition of missings
-Model{typeof(f),(:x, :y),(:x,),(:y,),Tuple{Float64,Float64},Tuple{Int64}}(f, (x = 1.0, y = 2.0), (x = 42,))
-```
 """
 struct Model{
-    F,argnames,defaultnames,missings,Targs,Tdefaults,Ctx<:AbstractContext,Threaded
+    F,argnames,defaultnames,args_on_lhs,Targs,Tdefaults,Ctx<:AbstractContext,Threaded,B
 } <: AbstractProbabilisticProgram
     f::F
     args::NamedTuple{argnames,Targs}
     defaults::NamedTuple{defaultnames,Tdefaults}
     context::Ctx
+    bindings::B
 
-    @doc """
-        Model{Threaded,missings}(f, args::NamedTuple, defaults::NamedTuple)
-
-    Create a model with evaluation function `f` and missing arguments overwritten by
-    `missings`.
-    """
-    function Model{Threaded,missings}(
+    function Model{Threaded,args_on_lhs}(
         f::F,
         args::NamedTuple{argnames,Targs},
         defaults::NamedTuple{defaultnames,Tdefaults},
-        context::Ctx=DefaultContext(),
-    ) where {missings,F,argnames,Targs,defaultnames,Tdefaults,Ctx,Threaded}
-        return new{F,argnames,defaultnames,missings,Targs,Tdefaults,Ctx,Threaded}(
-            f, args, defaults, context
+        context::Ctx,
+        bindings::B,
+    ) where {args_on_lhs,F,argnames,Targs,defaultnames,Tdefaults,Ctx,Threaded,B}
+        Threaded isa Bool || throw(ArgumentError("`Threaded` must be a `Bool`"))
+        return new{F,argnames,defaultnames,args_on_lhs,Targs,Tdefaults,Ctx,Threaded,B}(
+            f, args, defaults, context, bindings
         )
     end
 end
 
 """
-    Model(f, args::NamedTuple[, defaults::NamedTuple = ()])
+    Model{Threaded}(f, args::NamedTuple, defaults::NamedTuple, context=DefaultContext(); args_on_lhs)
 
-Create a model with evaluation function `f` and missing arguments deduced from `args`.
+Create a model with evaluation function `f`, positional arguments `args` and keyword
+arguments `defaults`.
 
-Default arguments `defaults` are used internally when constructing instances of the same
-model with different arguments.
+`args_on_lhs` names the arguments that `f` places on the left-hand side of `~`, as a tuple of
+symbols or a `Val` of one. It has no default: an evaluator rebuilt without it would treat its
+observations as latent.
 """
-@generated function Model{Threaded}(
-    f::F,
-    args::NamedTuple{argnames,Targs},
-    defaults::NamedTuple{kwargnames,Tkwargs},
-    context::AbstractContext=DefaultContext(),
-) where {Threaded,F,argnames,Targs,kwargnames,Tkwargs}
-    missing_args = Tuple(
-        name for (name, typ) in zip(argnames, Targs.types) if typ <: Missing
-    )
-    missing_kwargs = Tuple(
-        name for (name, typ) in zip(kwargnames, Tkwargs.types) if typ <: Missing
-    )
-    return :(Model{Threaded,$(missing_args..., missing_kwargs...)}(
-        f, args, defaults, context
-    ))
-end
-
 function Model{Threaded}(
-    f, args::NamedTuple, context::AbstractContext=DefaultContext(); kwargs...
+    f,
+    args::NamedTuple,
+    defaults::NamedTuple,
+    context::AbstractContext=DefaultContext();
+    args_on_lhs,
 ) where {Threaded}
-    return Model{Threaded}(f, args, NamedTuple(kwargs), context)
+    lhs = args_on_lhs isa Val ? args_on_lhs : Val(Tuple(args_on_lhs))
+    return _model(Val(Threaded), lhs, f, args, defaults, context)
+end
+function _model(::Val{T}, ::Val{lhs}, f, args, defaults, context) where {T,lhs}
+    for name in lhs
+        name in keys(args) ||
+            name in keys(defaults) ||
+            throw(
+                ArgumentError("`$name` in `args_on_lhs` is not an argument or keyword name")
+            )
+    end
+    return Model{T,lhs}(f, args, defaults, context, NO_BINDINGS)
 end
 
 """
@@ -123,9 +109,18 @@ Return whether `model` has been marked as needing threadsafe evaluation (using
 `setthreadsafe`).
 """
 function requires_threadsafe(
-    ::Model{F,A,D,M,Ta,Td,Ctx,Threaded}
-) where {F,A,D,M,Ta,Td,Ctx,Threaded}
+    ::Model{F,A,D,L,Ta,Td,Ctx,Threaded}
+) where {F,A,D,L,Ta,Td,Ctx,Threaded}
     return Threaded
+end
+
+args_on_lhs(::Model{F,A,D,L}) where {F,A,D,L} = L
+
+# Rebuild `model` with new bindings or context; arguments stay as they are.
+function _rebuild(model::Model; context=model.context, bindings=model.bindings)
+    return Model{requires_threadsafe(model),args_on_lhs(model)}(
+        model.f, model.args, model.defaults, context, bindings
+    )
 end
 
 """
@@ -135,7 +130,7 @@ Return a new `Model` with the same evaluation function and other arguments, but
 with its underlying context set to `context`.
 """
 function contextualize(model::Model, context::AbstractContext)
-    return Model{requires_threadsafe(model)}(model.f, model.args, model.defaults, context)
+    return _rebuild(model; context)
 end
 
 """
@@ -167,12 +162,11 @@ Setting `threadsafe` to `true` increases the overhead in evaluating the model. P
 [the Turing.jl docs](https://turinglang.org/docs/usage/threadsafe-evaluation/) for more
 details.
 """
-function setthreadsafe(model::Model{F,A,D,M}, threadsafe::Bool) where {F,A,D,M}
-    return if requires_threadsafe(model) == threadsafe
-        model
-    else
-        Model{threadsafe,M}(model.f, model.args, model.defaults, model.context)
-    end
+function setthreadsafe(model::Model, threadsafe::Bool)
+    requires_threadsafe(model) == threadsafe && return model
+    return Model{threadsafe,args_on_lhs(model)}(
+        model.f, model.args, model.defaults, model.context, model.bindings
+    )
 end
 
 """
@@ -193,16 +187,14 @@ Return a `Model` which now treats the variables in `values` as observations.
 
 See also: [`decondition`](@ref), [`conditioned`](@ref)
 
-# Limitations
-
-This does currently _not_ work with variables that are
-provided to the model as arguments, e.g. `@model function demo(x) ... end`
-means that `condition` will not affect the variable `x`.
-
-Therefore if one wants to make use of `condition` and [`decondition`](@ref)
-one should not be specifying any random variables as arguments.
-
-This is done for the sake of backwards compatibility.
+A model argument on the left-hand side of `~` is observed unless it is `missing` or a
+non-empty container of `missing` entries; `condition` replaces its value and
+[`decondition`](@ref) makes it latent. Names are absolute, including any prefix of `model`.
+A later binding replaces earlier values of the same role; binding a variable that is already
+fixed throws, so `unfix` it first. An indexed partial address takes its storage from an
+`@of`/`of` template passed as the last positional argument, an existing binding, or the
+model argument of that name; an argument array that is passed in fixes its size. The laws
+listed under [`conditioned`](@ref) hold.
 
 # Examples
 ## Simple univariate model
@@ -263,13 +255,13 @@ true
 
 ## Condition only a part of a multivariate variable
 
-When conditioning on multiple variables at a time, we can use `missing` to signal that a
-part of the variable should not be conditioned on.
+A binding cannot hold `missing` or `nothing`; bind only the parts to observe, and use
+[`decondition`](@ref) to make a conditioned part latent again.
 
-However, note that in this case each element of the multivariate random variable must be on
-its own tilde-statement. In other words, if we write `m ~ MvNormal(...)`, then we cannot
-condition on only `m[1]`. Attempting to do so may abort model evaluation with an unrelated
-`DimensionMismatch`, or the conditioning may be silently ignored, with `m` sampled afresh.
+Each element of the multivariate random variable must be on its own tilde-statement. In
+other words, if we write `m ~ MvNormal(...)`, then we cannot condition on only `m[1]`.
+Attempting to do so may abort model evaluation with an unrelated `DimensionMismatch`, or the
+conditioning may be silently ignored, with `m` sampled afresh.
 (In principle, for some distributions this can be possible, specifically when the
 distribution can be factorised into independent components, like an MvNormal with a
 diagonal covariance matrix. However, this is not currently implemented.)
@@ -281,15 +273,9 @@ julia> @model function demo_mv(::Type{TV}=Float64) where {TV}
            m[2] ~ Normal()
            return m
        end
-demo_mv (generic function with 4 methods)
+demo_mv (generic function with 3 methods)
 
 julia> model = demo_mv();
-
-julia> conditioned_model = condition(model, m = [missing, 1.0]);
-
-julia> # (✓) `m[1]` sampled while `m[2]` is fixed
-       m = conditioned_model(); (m[1] != 1.0 && m[2] == 1.0)
-true
 ```
 
 Intuitively one might also expect to be able to write `model | (m[2] = 1.0, )`. You cannot
@@ -360,39 +346,321 @@ false
 ```
 """
 function AbstractPPL.condition(model::Model, values...)
-    # Positional arguments - need to handle cases carefully
-    return contextualize(
-        model, CondFixContext{Condition}(_make_condfix_values(values...), model.context)
-    )
+    return _bind(Condition, model, _make_condfix_values(model, values...))
 end
 function AbstractPPL.condition(model::Model; values...)
-    return contextualize(
-        model, CondFixContext{Condition}(VarNamedTuple(NamedTuple(values)), model.context)
+    return _bind(Condition, model, VarNamedTuple(NamedTuple(values)))
+end
+
+# ── Bindings ──────────────────────────────────────────────────────────────────
+
+# Conditioned and fixed values, one `VarNamedTuple` per role, keyed by the names that
+# `prefix(model.context, vn)` gives at the tilde-statement. Removal markers are absolute
+# names, `nothing` for all, or a `VarNamedTuple` holding `true` at removed addresses of the
+# model's own arguments; they make argument observations latent and reach the bindings of
+# submodels when the submodel is entered.
+const NO_BINDINGS = (;
+    observed=VarNamedTuple(), fixed=VarNamedTuple(), deconditioned=(), unfixed=()
+)
+
+_values(b::NamedTuple, ::Type{Condition}) = b.observed
+_values(b::NamedTuple, ::Type{Fix}) = b.fixed
+_removals(b::NamedTuple, ::Type{Condition}) = b.deconditioned
+_removals(b::NamedTuple, ::Type{Fix}) = b.unfixed
+_other(::Type{Condition}) = Fix
+_other(::Type{Fix}) = Condition
+function _set_role(b::NamedTuple, ::Type{Condition}, values, removals)
+    return merge(b, (; observed=values, deconditioned=removals))
+end
+function _set_role(b::NamedTuple, ::Type{Fix}, values, removals)
+    return merge(b, (; fixed=values, unfixed=removals))
+end
+
+_covers(marker::Nothing, ::VarName) = true
+_covers(marker::VarName, vn::VarName) = subsumes(marker, vn)
+_covers(markers::VarNamedTuple, vn::VarName) = VarNamedTuples.covers(markers, vn)
+_reaches(::Nothing, ::VarName) = true
+_reaches(marker::VarName, vn::VarName) = subsumes(marker, vn) || subsumes(vn, marker)
+_reaches(markers::VarNamedTuple, vn::VarName) = overlaps(markers, vn)
+# The marked addresses at or below `vn`.
+_marked_below(::Nothing, ::VarName) = ()
+_marked_below(marker::VarName, vn::VarName) = subsumes(vn, marker) ? (marker,) : ()
+function _marked_below(markers::VarNamedTuple, vn::VarName)
+    return filter(m -> subsumes(vn, m), keys(markers))
+end
+
+# The single writer of a role: `new` replaces the selected values of the same role.
+function _bind(::Type{CF}, model::Model, new::VarNamedTuple) where {CF<:ConditionOrFix}
+    _check_binding(CF, model, new)
+    b = model.bindings
+    values = merge(_values(b, CF), new)
+    map(Val.(args_on_lhs(model))) do arg
+        _resized_argument(model, values, arg) && _throw_resized(model, arg)
+    end
+    removals = _drop_superseded(_removals(b, CF), new)
+    return _rebuild(model; bindings=_set_role(b, CF, values, removals))
+end
+_bind(::Type{<:ConditionOrFix}, model::Model, ::VarNamedTuple{()}) = model
+
+# A binding at or above a marker in the marker set drops it; other markers also reach
+# submodels, so they stay.
+_drop_superseded(::Tuple{}, ::VarNamedTuple) = ()
+function _drop_superseded(markers::Tuple, new::VarNamedTuple)
+    vns = keys(new)
+    superseded(k) = any(vn -> subsumes(vn, k), vns)
+    markers = map(markers) do m
+        m isa VarNamedTuple || return m
+        return foldl((s, k) -> superseded(k) ? BangBang.delete!!(s, k) : s, keys(m); init=m)
+    end
+    return filter(m -> !(m isa VarNamedTuple && isempty(m)), markers)
+end
+
+# Only the model's own tilde-statements address an argument on the left-hand side of `~`:
+# `inherit_bindings` rejects an argument as a submodel's address.
+function _is_own_argument(model::Model, vn::VarName)
+    return AbstractPPL.getsym(_unprefixed(model, vn)) in args_on_lhs(model)
+end
+
+# A marker either removes an argument observation or may reach a submodel's bindings.
+function _needs_marker(::Type{CF}, model::Model, vn::VarName) where {CF}
+    _is_own_argument(model, vn) || return true
+    return CF === Condition && overlaps(_argument_observations(model), vn)
+end
+
+_check_binding(::Type{<:ConditionOrFix}, ::Model, ::VarNamedTuple{()}) = nothing
+function _check_binding(::Type{CF}, model::Model, new::VarNamedTuple) where {CF}
+    other = _values(model.bindings, _other(CF))
+    arguments = CF === Fix ? _argument_observations(model) : VarNamedTuple()
+    mapreduce(&, new; init=true) do (vn, value)
+        _hasmissing(value) && _throw_binding(
+            vn,
+            ": a binding cannot hold `missing` or `nothing`; use `",
+            CF === Fix ? :unfix : :decondition,
+            "` to make it latent",
+        )
+        overlaps(other, vn) && _throw_binding(
+            vn, " is already bound in the other role; remove that binding first"
+        )
+        overlaps(arguments, vn) && _throw_binding(
+            vn, " is an argument observation; `decondition` it before fixing it"
+        )
+        local_vn = _unprefixed(model, vn)
+        inargnames(local_vn, model) &&
+            !(AbstractPPL.getsym(local_vn) in args_on_lhs(model)) &&
+            _throw_binding(vn, " is a covariate; covariates cannot be bound")
+        return true
+    end
+    return nothing
+end
+@noinline _throw_binding(vn, msg...) = throw(ArgumentError(string("`", vn, "`", msg...)))
+@noinline function _throw_resized(model::Model, ::Val{sym}) where {sym}
+    throw(
+        ArgumentError(
+            "a partial binding of argument `$sym` must have its size $(size(arguments(model)[sym]))",
+        ),
     )
 end
 
-"""
-    _make_condfix_values(vals...)
+# Evaluation writes a partial binding of an argument array into a copy of the argument, so
+# the binding must have the argument's shape.
+function _resized_argument(model::Model, values::VarNamedTuple, ::Val{sym}) where {sym}
+    arg = arguments(model)[sym]
+    node = _node_at(values, prefix(model.context, VarName{sym}()))
+    return arg isa AbstractArray &&
+           node isa VarNamedTuples.PartialArray &&
+           size(node.data) != size(arg)
+end
 
-Convert different types of input to a `VarNamedTuple` of values, suitable for storage in a
-`CondFixContext`.
+# `vn` relative to the model's prefix, below which every binding and removal lies.
+function _unprefixed(model::Model, vn::VarName)
+    own_prefix = last(extract_prefixes(model.context))
+    own_prefix === nothing && return vn
+    vn != own_prefix && subsumes(own_prefix, vn) ||
+        throw(ArgumentError("`$vn`: address is not below model prefix $own_prefix"))
+    return AbstractPPL.unprefix(vn, own_prefix)
+end
 
-This handles all the cases where `vals` is either already a `NamedTuple` or `AbstractDict`
-(e.g. `model | (x=1, y=2)`), as well as if they are splatted (e.g. `condition(model, x=1,
-y=2)`).
+_hasmissing(x) = x === missing || x === nothing
+_hasmissing(x::Union{AbstractArray,Tuple,NamedTuple}) = any(_hasmissing, x)
+_hasmissing(::AbstractArray{<:Number}) = false
+
 """
-_make_condfix_values(values::NamedTuple) = VarNamedTuple(values)
-_make_condfix_values(values::VarNamedTuple) = values
-_make_condfix_values(values::AbstractDict{<:VarName}) = VarNamedTuple(pairs(values))
-function _make_condfix_values(values::Pair{<:Union{VarName,Symbol}}...)
-    pairs = map(
-        v -> ((v.first isa Symbol ? VarName{v.first}() : v.first) => v.second), values
+    _make_condfix_values(model, values...)
+
+Convert binding inputs to a `VarNamedTuple`. Inputs are `NamedTuple`s, `VarNamedTuple`s,
+`AbstractDict{<:VarName}`s, `Symbol` or `VarName` pairs, and tuples of these; an
+`@of`/`of` template may come last. An indexed partial address takes its storage from the
+template, an existing binding of its root, or the model argument of that name.
+"""
+_make_condfix_values(::Model, values::NamedTuple) = VarNamedTuple(values)
+_make_condfix_values(::Model, values::VarNamedTuple) = values
+function _make_condfix_values(model::Model, values...)
+    template = (;)
+    if !isempty(values) && last(values) isa Type{<:AbstractPPL.OfType}
+        template = zero(last(values))
+        values = Base.front(values)
+    end
+    vnt = VarNamedTuple()
+    for v in values
+        vnt = _add_values(model, vnt, v, template)
+    end
+    return vnt
+end
+function _add_values(model, vnt, values, template)
+    values isa Type{<:AbstractPPL.OfType} && throw(
+        ArgumentError(
+            "pass at most one `@of`/`of` template, as the last positional argument"
+        ),
     )
-    return VarNamedTuple(pairs)
+    return _add_values(model, vnt, VarNamedTuple(values), template)
 end
-function _make_condfix_values(values::NTuple{N,Pair{<:Union{VarName,Symbol}}}) where {N}
-    return _make_condfix_values(values...)
+function _add_values(model, vnt, values::Union{TransformedValue,AbstractVarInfo}, template)
+    throw(
+        ArgumentError(
+            "bindings are `NamedTuple`s, `VarNamedTuple`s, `AbstractDict`s or `Symbol`/`VarName` pairs, not a `$(nameof(typeof(values)))`",
+        ),
+    )
 end
+function _add_values(model, vnt, values::Union{Tuple,AbstractDict}, template)
+    return foldl((acc, v) -> _add_values(model, acc, v, template), values; init=vnt)
+end
+function _add_values(model, vnt, values::VarNamedTuple, template)
+    for vn in keys(values)
+        overlaps(vnt, vn) &&
+            throw(ArgumentError("`$vn` occurs more than once in one binding call"))
+    end
+    # Later pairs write into the result, which must not share the caller's storage.
+    return merge(vnt, copy(values))
+end
+function _add_values(model, vnt, (sym, value)::Pair{Symbol}, template)
+    return _add_values(model, vnt, VarName{sym}() => value, template)
+end
+function _add_values(model, vnt, (vn, value)::Pair{<:VarName}, template)
+    overlaps(vnt, vn) &&
+        throw(ArgumentError("`$vn` occurs more than once in one binding call"))
+    _has_index(AbstractPPL.getoptic(vn)) || return setindex!!(vnt, value, vn)
+    root_template = _binding_template(model, vn, template)
+    value = _convert_exact(_eltype(root_template, AbstractPPL.getoptic(vn)), value, vn)
+    new = templated_setindex!!(vnt, value, vn, root_template)
+    _isexact(new[vn], value) || throw(
+        ArgumentError("`$vn`: $(repr(value)) is not exactly representable in its storage"),
+    )
+    return new
+end
+
+_has_index(::AbstractPPL.Iden) = false
+_has_index(::AbstractPPL.Index) = true
+_has_index(optic::AbstractPPL.Property) = _has_index(optic.child)
+
+# The element type that storage `template` gives the elements at `optic`, if it fixes one.
+_eltype(template, optic) = Any
+_eltype(template::VarNamedTuples.PartialArray, optic) = _eltype(template.data, optic)
+function _eltype(template::AbstractArray, optic::AbstractPPL.Index)
+    return optic.child isa AbstractPPL.Iden ? eltype(template) : Any
+end
+
+# Storage of element type `T` must hold `value` unchanged.
+_convert_exact(::Type, value, vn) = value
+function _convert_exact(::Type{T}, value::Number, vn) where {T<:Number}
+    _converts(T, value) || _throw_inexact(T, value, vn)
+    converted = convert(T, value)
+    isequal(converted, value) || _throw_inexact(T, value, vn)
+    return converted
+end
+function _convert_exact(::Type{T}, value::AbstractArray, vn) where {T<:Number}
+    return map(v -> _convert_exact(T, v, vn), value)
+end
+@noinline function _throw_inexact(::Type{T}, value, vn) where {T}
+    throw(ArgumentError("`$vn`: $(repr(value)) is not exactly representable as $T"))
+end
+# Whether `convert(T, value)` succeeds; Mooncake on Julia 1.10 rejects a `try` around it.
+_converts(::Type, value) = true
+function _converts(::Type{T}, value::Real) where {T<:Integer}
+    return isinteger(value) && _inrange(T, value)
+end
+function _converts(::Type{T}, value::Complex) where {T<:Real}
+    return isreal(value) && _converts(T, real(value))
+end
+function _inrange(::Type{T}, value) where {T}
+    return !Base.hastypemax(T) || typemin(T) <= value <= typemax(T)
+end
+
+# Storage converts written values; a conversion that changes a number is an error.
+_isexact(stored, value) = true
+_isexact(stored::Number, value::Number) = isequal(stored, value)
+function _isexact(stored::Union{Tuple,AbstractArray}, value::Union{Tuple,AbstractArray})
+    return length(stored) == length(value) && all(Base.splat(_isexact), zip(stored, value))
+end
+
+# Storage for the root of `vn`, in the order the docstring of `_make_condfix_values` gives.
+function _binding_template(model::Model, vn::VarName, template::NamedTuple)
+    sym = AbstractPPL.getsym(vn)
+    haskey(template, sym) && return template[sym]
+    for values in (model.bindings.observed, model.bindings.fixed)
+        haskey(values.data, sym) || continue
+        node = values.data[sym]
+        # A growable node spans only the positions bound so far, so it cannot size others.
+        node isa VarNamedTuples.PartialArray &&
+            node.data isa VarNamedTuples.GrowableArray || return node
+    end
+    own_prefix = last(extract_prefixes(model.context))
+    local_vn = _unprefixed(model, vn)
+    inargnames(local_vn, model) || return NoTemplate()
+    arg = merge(model.args, model.defaults)[AbstractPPL.getsym(local_vn)]
+    arg isa Union{AbstractArray,Tuple,NamedTuple} && !_isabsent(arg) || return NoTemplate()
+    local_template = NamedTuple{(AbstractPPL.getsym(local_vn),)}((arg,))
+    return if own_prefix === nothing
+        arg
+    else
+        _nest(AbstractPPL.getoptic(own_prefix), local_template)
+    end
+end
+_nest(::AbstractPPL.Iden, x) = x
+function _nest(optic::AbstractPPL.Property{S}, x) where {S}
+    return NamedTuple{(S,)}((_nest(optic.child, x),))
+end
+
+# Argument observations as listed by `conditioned`: the entries of each argument on the
+# left-hand side of `~` that a tilde observes, under the model's prefix, less removed addresses.
+function _argument_observations(model::Model)
+    values = merge(model.args, model.defaults)
+    vnt = VarNamedTuple()
+    for sym in args_on_lhs(model)
+        value = values[sym]
+        _isabsent(value) && continue
+        vnt = _set_observed!!(vnt, value, VarName{sym}(), value)
+    end
+    vnt = _prefix_values(vnt, last(extract_prefixes(model.context)))
+    return _remove_all(vnt, model.bindings.deconditioned)
+end
+# Set `x` at `vn`, less its entries that `_missing_at_entry` treats as `missing`.
+function _set_observed!!(vnt, x, vn, template)
+    _allmissing(x) && return vnt
+    _anymissing(x) || return templated_setindex!!(vnt, x, vn, template)
+    if x isa AbstractArray && !any(e -> _anymissing(e) && !_allmissing(e), x)
+        mask = map(!_allmissing, x)
+        return templated_setindex!!(
+            vnt, VarNamedTuples.PartialArray(copy(x), mask), vn, template
+        )
+    end
+    for (k, e) in _entries(x)
+        vnt = _set_observed!!(
+            vnt, e, AbstractPPL.append_optic(vn, _child_optic(k)), template
+        )
+    end
+    return vnt
+end
+function _anymissing(x)
+    x === missing && return true
+    return _missing_in_type(typeof(x)) !== false &&
+           any(e -> _anymissing(last(e)), _entries(x))
+end
+# The entries that an address can reach inside `x`, as `key => value` pairs.
+_entries(x::Union{AbstractArray,Tuple,NamedTuple}) = pairs(x)
+_entries(x) = (k => getproperty(x, k) for k in propertynames(x))
+_child_optic(k::Integer) = AbstractPPL.Index((k,), (;))
+_child_optic(k::CartesianIndex) = AbstractPPL.Index(Tuple(k), (;))
+_child_optic(k::Symbol) = AbstractPPL.Property{k}()
 
 """
     decondition(model::Model)
@@ -401,9 +669,8 @@ end
 Return a `Model` for which `variables...` are _not_ conditioned on. If no `variables` are
 provided, then all conditioned variables will be removed.
 
-Note that this function cannot decondition variables that are provided as arguments to the
-model function itself; it can only decondition variables that were provided via `condition`
-or `|`.
+Removal also makes argument observations at `variables` latent, and reaches the bindings of
+submodels when they are evaluated.
 
 This is essentially the inverse of [`condition`](@ref).
 
@@ -445,10 +712,8 @@ julia> # `decondition` without any symbols will `decondition` all variables.
 true
 ```
 
-Note that `decondition` is only guaranteed to work when you decondition variables that were
-explicitly provided to `condition` earlier. In this example we condition on `@varname(m)`
-but decondition on `@varname(m[1])`, which fails because `m[1]` was not explicitly
-conditioned on:
+Deconditioning part of a conditioned variable makes that part latent and keeps the rest
+observed:
 
 ```jldoctest decondition
 julia> @model function demo_mv(::Type{TV}=Float64) where {TV}
@@ -457,39 +722,64 @@ julia> @model function demo_mv(::Type{TV}=Float64) where {TV}
            m[2] ~ Normal()
            return m
        end
-demo_mv (generic function with 4 methods)
+demo_mv (generic function with 3 methods)
 
-julia> model = demo_mv();
-
-julia> conditioned_model = condition(model, @varname(m) => [1.0, 2.0]);
-
-julia> conditioned_model()
-2-element Vector{Float64}:
- 1.0
- 2.0
+julia> conditioned_model = condition(demo_mv(), @varname(m) => [1.0, 2.0]);
 
 julia> deconditioned_model = decondition(conditioned_model, @varname(m[1]));
 
-julia> deconditioned_model()  # (×) `m[1]` is still conditioned
-2-element Vector{Float64}:
- 1.0
- 2.0
+julia> keys(rand(deconditioned_model))
+1-element Vector{VarName}:
+ m[1]
+
+julia> deconditioned_model()[2]
+2.0
 ```
 """
 function AbstractPPL.decondition(model::Model, syms::Union{Symbol,VarName}...)
-    return contextualize(model, decondition_context(model.context, syms...))
+    return _unbind(Condition, model, syms...)
+end
+
+function _unbind(::Type{CF}, model::Model, syms...) where {CF<:ConditionOrFix}
+    b = model.bindings
+    vns = map(s -> s isa Symbol ? VarName{s}() : s, syms)
+    if isempty(vns)
+        return _rebuild(model; bindings=_set_role(b, CF, VarNamedTuple(), (nothing,)))
+    end
+    values, markers = _values(b, CF), _removals(b, CF)
+    foreach(vn -> _unprefixed(model, vn), vns)
+    for vn in vns
+        overlaps(values, vn) && (values = BangBang.delete!!(values, vn))
+        _needs_marker(CF, model, vn) && !any(m -> _covers(m, vn), markers) || continue
+        names = filter(m -> !(m isa VarName && subsumes(vn, m)), markers)
+        set = something(findfirst(m -> m isa VarNamedTuple, names), 0)
+        if _is_own_argument(model, vn)
+            # One `VarNamedTuple` holds these markers, so removing many elements of an
+            # argument keeps one marker type. It is copied: other models share it.
+            old = set == 0 ? VarNamedTuple() : copy(names[set])
+            overlaps(old, vn) && (old = BangBang.delete!!(old, vn))
+            new = templated_setindex!!(old, true, vn, _binding_template(model, vn, (;)))
+            names = set == 0 ? (new, names...) : Base.setindex(names, new, set)
+        else
+            names = (names..., vn)
+        end
+        markers = names
+    end
+    values === _values(b, CF) && markers === _removals(b, CF) && return model
+    return _rebuild(model; bindings=_set_role(b, CF, values, markers))
 end
 
 """
     conditioned(model::Model)
 
-Return the conditioned values in `model`.
+Return the conditioned values in `model`, including its argument observations.
+Observations held by submodels built in the model body are not included.
 
 # Examples
 ```jldoctest
 julia> using Distributions
 
-julia> using DynamicPPL: conditioned, contextualize, PrefixContext, CondFixContext, Condition
+julia> using DynamicPPL: conditioned, prefix
 
 julia> @model function demo()
            m ~ Normal()
@@ -505,38 +795,16 @@ VarNamedTuple
 ├─ x => 100.0
 └─ m => 1.0
 
-julia> # Nested ones also work. (Note that `PrefixContext` also prefixes
-       # the variables of any `CondFixContext` that is _inside_ it.)
-       new_context = PrefixContext(@varname(a), CondFixContext{Condition}(VarNamedTuple(m=1.0,)));
-       cm = condition(contextualize(m, new_context), x=100.0);
+julia> # Argument observations are listed too, under the model's prefix.
+       @model obs(y) = y ~ Normal();
 
-julia> conditioned(cm)
-VarNamedTuple
-├─ a => VarNamedTuple
-│       └─ m => 1.0
-└─ x => 100.0
-
-julia> # Since we conditioned on `a.m`, it is not treated as a random variable.
-       # However, `a.x` will still be a random variable.
-       keys(VarInfo(cm))
-1-element Vector{VarName}:
- a.x
-
-julia> # We can also condition on `a.m` _outside_ of the PrefixContext:
-       cm = condition(contextualize(m, PrefixContext(@varname(a))), (@varname(a.m) => 1.0));
-
-julia> conditioned(cm)
+julia> conditioned(prefix(obs(1.0), @varname(a)))
 VarNamedTuple
 └─ a => VarNamedTuple
-        └─ m => 1.0
-
-julia> # Now `a.x` will be sampled.
-       keys(VarInfo(cm))
-1-element Vector{VarName}:
- a.x
+        └─ y => 1.0
 ```
 """
-conditioned(model::Model) = conditioned(model.context)
+conditioned(model::Model) = merge(_argument_observations(model), model.bindings.observed)
 
 """
     fix(model::Model; values...)
@@ -625,15 +893,11 @@ julia> # The difference is the missing log-probability of `m`:
 -1.4189385332046727
 ```
 """
-function fix(model::Model, values...)
-    return contextualize(
-        model, CondFixContext{Fix}(_make_condfix_values(values...), model.context)
-    )
+function AbstractPPL.fix(model::Model, values...)
+    return _bind(Fix, model, _make_condfix_values(model, values...))
 end
-function fix(model::Model; values...)
-    return contextualize(
-        model, CondFixContext{Fix}(VarNamedTuple(NamedTuple(values)), model.context)
-    )
+function AbstractPPL.fix(model::Model; values...)
+    return _bind(Fix, model, VarNamedTuple(NamedTuple(values)))
 end
 
 """
@@ -687,19 +951,21 @@ julia> # `unfix` without any symbols will `unfix` all variables.
 true
 ```
 """
-unfix(model::Model, syms::Union{Symbol,VarName}...) =
-    contextualize(model, unfix_context(model.context, syms...))
+function AbstractPPL.unfix(model::Model, syms::Union{Symbol,VarName}...)
+    return _unbind(Fix, model, syms...)
+end
 
 """
     fixed(model::Model)
 
 Return the fixed values in `model`.
+Values fixed by submodels built in the model body are not included.
 
 # Examples
 ```jldoctest
 julia> using Distributions
 
-julia> using DynamicPPL: fixed, contextualize, PrefixContext, CondFixContext, Fix
+julia> using DynamicPPL: fixed
 
 julia> @model function demo()
            m ~ Normal()
@@ -715,31 +981,56 @@ VarNamedTuple
 ├─ x => 100.0
 └─ m => 1.0
 
-julia> # The rest of this is the same as the `condition` example above.
-       fm = fix(contextualize(m, PrefixContext(@varname(a), CondFixContext{Fix}(VarNamedTuple(m=1.0)))), x=100.0);
-
-julia> Set(keys(fixed(fm))) == Set([@varname(a.m), @varname(x)])
-true
-
-julia> keys(VarInfo(fm))
-1-element Vector{VarName}:
- a.x
-
-julia> # We can also fix `a.m` _outside_ of the PrefixContext:
-       fm = fix(contextualize(m, PrefixContext(@varname(a))), (@varname(a.m) => 1.0));
-
-julia> fixed(fm)
-VarNamedTuple
-└─ a => VarNamedTuple
-        └─ m => 1.0
-
-julia> # Now `a.x` will be sampled.
-       keys(VarInfo(fm))
-1-element Vector{VarName}:
- a.x
 ```
 """
-fixed(model::Model) = fixed(model.context)
+fixed(model::Model) = model.bindings.fixed
+
+arguments(model::Model) = merge(model.args, model.defaults)
+
+function with_arguments(model::Model, new::NamedTuple)
+    for name in keys(new)
+        haskey(model.args, name) ||
+            haskey(model.defaults, name) ||
+            throw(ArgumentError("`$name` is not an argument of the model"))
+    end
+    args = merge(model.args, Base.structdiff(new, model.defaults))
+    defaults = merge(model.defaults, Base.structdiff(new, model.args))
+    # Replay removals, then bindings, as `decondition`, `condition` and `fix` would on the new
+    # values; a binding below a removal was made after it.
+    b = model.bindings
+    sets = filter(m -> m isa VarNamedTuple, b.deconditioned)
+    others = filter(m -> !(m isa VarNamedTuple), b.deconditioned)
+    rebuilt = Model{requires_threadsafe(model),args_on_lhs(model)}(
+        model.f,
+        args,
+        defaults,
+        model.context,
+        merge(NO_BINDINGS, (; deconditioned=others, unfixed=b.unfixed)),
+    )
+    rebuilt = foldl(Iterators.flatten(map(keys, sets)); init=rebuilt) do m, vn
+        _in_arguments(m, vn) ? _unbind(Condition, m, vn) : m
+    end
+    rebuilt = _bind(Condition, rebuilt, _retemplate(rebuilt, b.observed))
+    return _bind(Fix, rebuilt, _retemplate(rebuilt, b.fixed))
+end
+
+# Element bindings of a resized argument array take its new storage, as new bindings would.
+function _retemplate(model::Model, values::VarNamedTuple)
+    for sym in args_on_lhs(model)
+        _resized_argument(model, values, Val(sym)) || continue
+        root = prefix(model.context, VarName{sym}())
+        vns = filter(vn -> subsumes(root, vn), keys(values))
+        bound = _make_condfix_values(model, map(vn -> vn => values[vn], vns)...)
+        values = merge(BangBang.delete!!(values, root), bound)
+    end
+    return values
+end
+
+function _in_arguments(model::Model, vn::VarName)
+    local_vn = _unprefixed(model, vn)
+    arg = arguments(model)[AbstractPPL.getsym(local_vn)]
+    return AbstractPPL.canview(AbstractPPL.getoptic(local_vn), arg)
+end
 
 """
     prefix(model::Model, x::VarName)
@@ -772,13 +1063,15 @@ VarNamedTuple
                 └─ x => 1
 ```
 """
-prefix(model::Model, x::VarName) = contextualize(model, PrefixContext(x, model.context))
-function prefix(model::Model, ::Val{sym}) where {sym}
-    return contextualize(model, PrefixContext(VarName{sym}(), model.context))
+function prefix(model::Model, x::VarName)
+    return _rebuild(
+        model;
+        context=PrefixContext(x, model.context),
+        bindings=prefix_cond_and_fixed_variables(model.bindings, x),
+    )
 end
-function prefix(model::Model, x)
-    return contextualize(model, PrefixContext(VarName{Symbol(x)}(), model.context))
-end
+prefix(model::Model, ::Val{sym}) where {sym} = prefix(model, VarName{sym}())
+prefix(model::Model, x) = prefix(model, VarName{Symbol(x)}())
 
 """
     (model::Model)([rng, varinfo])
@@ -949,36 +1242,110 @@ function _evaluate!!(model::Model, varinfo::AbstractVarInfo)
     return model.f(args...; kwargs...)
 end
 
-is_splat_symbol(s::Symbol) = startswith(string(s), "#splat#")
-
 """
     make_evaluate_args_and_kwargs(model, varinfo)
 
 Return the arguments and keyword arguments to be passed to the evaluator of the model, i.e. `model.f`e.
 """
 @generated function make_evaluate_args_and_kwargs(
-    model::Model{_F,argnames}, varinfo::AbstractVarInfo
-) where {_F,argnames}
+    model::Model{_F,argnames,defaultnames,lhs}, varinfo::AbstractVarInfo
+) where {_F,argnames,defaultnames,lhs}
     # Call the helpers by name, not as `$f`: interpolation reads the binding in the
     # generator's world, which predates `convert_model_argument` (an error since Julia 1.12).
-    unwrap_args = [
-        if is_splat_symbol(var)
-            :(
-                convert_model_argument(
-                    get_param_eltype(varinfo, model.context), model.args.$var
-                )...
-            )
-        else
-            :(convert_model_argument(
-                get_param_eltype(varinfo, model.context), model.args.$var
-            ))
-        end for var in argnames
-    ]
+    # Tilde-statements write only into arguments on their left-hand side, so only those
+    # are copied when they can hold `missing`.
+    function prepare(var, source)
+        eltype = :(get_param_eltype(varinfo, model.context))
+        value = :(model.$source.$var)
+        var in lhs || return :(convert_covariate($eltype, $value))
+        return :(prepare_model_argument(
+            model, $(VarName{var}()), convert_model_argument($eltype, $value)
+        ))
+    end
+    unwrap_args = [prepare(var, :args) for var in argnames]
+    prepare_kwargs = [prepare(var, :defaults) for var in defaultnames]
     return quote
         args = (model, varinfo, $(unwrap_args...))
-        kwargs = model.defaults
+        kwargs = NamedTuple{defaultnames}(($(prepare_kwargs...),))
         return args, kwargs
     end
+end
+
+"""
+    prepare_model_argument(model::Model, name::VarName, value)
+
+Return the value of the argument `name` that the model body sees: `value` itself, or a copy
+holding the conditioned and fixed values of `model` at `name` when any binding or removal
+touches it, so that evaluation never writes into the caller's argument. A `value` other than
+the model's own argument is already a copy, and is written into.
+"""
+function prepare_model_argument(model::Model, name::VarName, value)
+    vn = prefix(model.context, name)
+    b = model.bindings
+    _touches(b.observed, b.deconditioned, vn) ||
+        _touches(b.fixed, b.unfixed, vn) ||
+        return value
+    observed, fixed = _node_at(b.observed, vn), _node_at(b.fixed, vn)
+    _iswhole(observed) && return observed
+    _iswhole(fixed) && return fixed
+    base = if _isabsent(value)
+        something(_storage(observed), _storage(fixed), Some(value))
+    elseif value === arguments(model)[AbstractPPL.getsym(name)]
+        deepcopy(value)
+    else
+        value
+    end
+    # Without storage, the tilde-statements read the bindings themselves.
+    _isabsent(base) && return value
+    return _write_bound(_write_bound(base, observed), fixed)
+end
+
+function _node_at(values::VarNamedTuple, vn::VarName)
+    return overlaps(values, vn) ? VarNamedTuples._getindex_optic(values, vn) : nothing
+end
+# Only a plain bound value replaces the argument. Any node, even one for which `haskey`
+# holds, writes its positions into a copy, so the argument keeps the rest.
+_iswhole(node) = true
+function _iswhole(
+    ::Union{Nothing,VarNamedTuple,VarNamedTuples.PartialArray,VarNamedTuples.PartialTuple}
+)
+    return false
+end
+# Storage for an absent argument: `missing` wherever the binding leaves a position unbound.
+_storage(node) = nothing
+function _storage(node::VarNamedTuples.PartialArray)
+    node.data isa VarNamedTuples.GrowableArray && return nothing
+    return Some(fill!(similar(node.data, Union{Missing,eltype(node.data)}), missing))
+end
+
+# Write the set positions of a binding node into `dest`.
+_write_bound(dest, value) = value
+_write_bound(dest, ::Nothing) = dest
+function _write_bound(dest, node::VarNamedTuples.PartialArray)
+    for i in eachindex(node.mask)
+        node.mask[i] || continue
+        dest = BangBang.setindex!!(dest, _write_bound(dest[i], node.data[i]), i)
+    end
+    return dest
+end
+function _write_bound(dest, node::VarNamedTuples.PartialTuple)
+    for (i, slot) in enumerate(node.data)
+        slot.isset || continue
+        dest = BangBang.setindex!!(dest, _write_bound(dest[i], slot.value), i)
+    end
+    return dest
+end
+function _write_bound(dest, node::VarNamedTuple)
+    for k in keys(node.data)
+        dest = BangBang.setproperty!!(
+            dest, k, _write_bound(getproperty(dest, k), node.data[k])
+        )
+    end
+    return dest
+end
+_touches(::VarNamedTuple{()}, ::Tuple{}, ::VarName) = false
+function _touches(values::VarNamedTuple, markers::Tuple, vn::VarName)
+    return overlaps(values, vn) || any(m -> _reaches(m, vn), markers)
 end
 
 """
@@ -1012,13 +1379,6 @@ end
 Get a tuple of the argument names of the `model`.
 """
 getargnames(model::Model{_F,argnames}) where {argnames,_F} = argnames
-
-"""
-    getmissings(model::Model)
-
-Get a tuple of the names of the missing arguments of the `model`.
-"""
-getmissings(model::Model{_F,_a,_d,missings}) where {missings,_F,_a,_d} = missings
 
 """
     nameof(model::Model)
@@ -1233,3 +1593,14 @@ end
 function AbstractPPL.evaluate!!(model::Model, context::AbstractContext, vi::AbstractVarInfo)
     return evaluate_nowarn!!(setleafcontext(model, context), vi)
 end
+
+function _check_fixed_tilde_size(value::Union{Real,AbstractArray}, dist::Distribution, vn)
+    expected = size(dist)
+    size(value) == expected || throw(
+        ArgumentError(
+            "Fixed value at `$vn` has size $(size(value)), but the distribution has sample size $expected.",
+        ),
+    )
+    return value
+end
+_check_fixed_tilde_size(value, dist, vn) = value
