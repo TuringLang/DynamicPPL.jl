@@ -1,6 +1,6 @@
 # 0.43.0 (unreleased)
 
-Added `AbstractPPL.prepare(model, x; density, transform, adtype)`, which returns a `LogDensityFunction`. A `LogDensityFunction` is now callable on a parameter vector, and `AbstractPPL.value_and_gradient!!(ldf, x)` returns the log density and its gradient without copying the gradient.
+Added `AbstractPPL.prepare(model, x; density, transform, adtype)`, which returns a `LogDensityFunction`. A `LogDensityFunction` is now callable on a parameter vector, and `AbstractPPL.value_and_gradient!!(ldf, x)` returns the log density and its gradient without copying the gradient ([#1554](https://github.com/TuringLang/DynamicPPL.jl/pull/1554)).
 
 `check_model` no longer throws a `MethodError` for observations that are not numbers, such as `Symbol`s, and now reports `NaN` inside tuple observations ([#1546](https://github.com/TuringLang/DynamicPPL.jl/pull/1546)).
 

@@ -32,4 +32,5 @@
 #     callers copy what they keep.
 #
 # For a DynamicPPL `Model`, the AD form is `prepare(model, x; adtype)`, and the result is a
-# `LogDensityFunction`.
+# `LogDensityFunction`. The positional `prepare(adtype, model, x)` waits until AbstractPPL
+# stops dispatching AD backends on the first argument, which makes it ambiguous today.

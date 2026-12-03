@@ -529,8 +529,8 @@ end
 Return `LogDensityFunction(model, density, transform; adtype)` for repeated evaluation at
 parameter vectors.
 
-Only the length of `x` is used. Throw `ArgumentError` if it differs from the length of the
-model's parameter vector.
+Only the length of `x` is used. Throw `DimensionMismatch` if it differs from the length of
+the model's parameter vector.
 
 The result `ldf` is callable: `ldf(y)` equals `LogDensityProblems.logdensity(ldf, y)`.
 With `adtype`, `AbstractPPL.value_and_gradient!!(ldf, y)` returns the value and gradient;
@@ -541,17 +541,13 @@ the gradient may alias internal storage, so copy it to keep it. Without `adtype`
 function AbstractPPL.prepare(
     model::Model,
     x::AbstractVector{<:Real};
-    density=getlogjoint_internal,
+    # `::F` specialises `prepare` on `density`; untyped, construction is up to 11% slower.
+    density::F=getlogjoint_internal,
     transform::AbstractTransformStrategy=UnlinkAll(),
     adtype::Union{ADTypes.AbstractADType,Nothing}=nothing,
-)
+) where {F}
     ldf = LogDensityFunction(model, density, transform; adtype)
-    length(x) == ldf._dim || throw(
-        ArgumentError(
-            "The input vector has length $(length(x)), but the model's parameter vector " *
-            "has length $(ldf._dim).",
-        ),
-    )
+    _check_length(ldf, x)
     return ldf
 end
 
