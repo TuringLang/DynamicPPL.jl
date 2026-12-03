@@ -34,3 +34,7 @@
 # For a DynamicPPL `Model`, the AD form is `prepare(model, x; adtype)`, and the result is a
 # `LogDensityFunction`. The positional `prepare(adtype, model, x)` waits until AbstractPPL
 # stops dispatching AD backends on the first argument, which makes it ambiguous today.
+#
+# A package's `prepare` may build on AbstractPPL's generic `prepare` for an inner function:
+# `LogDensityFunction` prepares `logdensity_internal` with `adtype` and passes gradient
+# calls to it, so the model-specific and AD-specific work stay in separate layers.
