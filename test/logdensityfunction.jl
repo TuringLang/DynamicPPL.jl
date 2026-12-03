@@ -16,6 +16,7 @@ using StableRNGs: StableRNG
 using DifferentiationInterface: DifferentiationInterface
 using ForwardDiff: ForwardDiff
 using Mooncake: Mooncake
+using OffsetArrays: OffsetArray
 
 @model function issue_2844_nested_inner()
     p ~ Normal()
@@ -307,6 +308,16 @@ end
     @test_throws DimensionMismatch AbstractPPL.prepare(model, [x; 0.0])
     @test_throws ArgumentError AbstractPPL.value_and_gradient!!(ldf, x)
     @test_throws ArgumentError AbstractPPL.prepare(model, vals)
+
+    o = OffsetArray(x, 0:(length(x) - 1))
+    @test_throws DimensionMismatch AbstractPPL.prepare(model, o)
+    @test_throws DimensionMismatch ldf(o)
+
+    @model f32() = y ~ Normal(0.0f0, 1.0f0)
+    ldf32 = AbstractPPL.prepare(f32(), Float32[0]; adtype=AutoForwardDiff())
+    # 0.1 is not exact in Float32; 0.5 is.
+    @test_throws ArgumentError AbstractPPL.value_and_gradient!!(ldf32, [0.1])
+    @test first(AbstractPPL.value_and_gradient!!(ldf32, [0.5])) ≈ ldf32([0.5])
 end
 
 @testset "rand() on LogDensityFunction interface" begin

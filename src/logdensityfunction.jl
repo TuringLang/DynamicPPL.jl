@@ -529,14 +529,15 @@ end
 Return `LogDensityFunction(model, density, transform; adtype)` for repeated evaluation at
 parameter vectors.
 
-Only the length of `x` is used. Throw `DimensionMismatch` if it differs from the length of
-the model's parameter vector.
+Only the shape of `x` is used. Throw `DimensionMismatch` if `x` is not one-based or its
+length differs from that of the model's parameter vector.
 
 The result `ldf` is callable: `ldf(y)` equals `LogDensityProblems.logdensity(ldf, y)`.
 With `adtype`, `AbstractPPL.value_and_gradient!!(ldf, y)` returns the value and gradient;
-the gradient may alias internal storage, so copy it to keep it. Without `adtype`,
-`value_and_gradient!!` throws `ArgumentError`. Both calls throw `DimensionMismatch` for a
-`y` of the wrong length.
+the gradient may alias internal storage, so copy it to keep it. Without `adtype`, or if
+converting `y` to the prepared element type would change its values, `value_and_gradient!!`
+throws `ArgumentError`. Both calls throw `DimensionMismatch` for a `y` that `prepare` would
+reject.
 """
 function AbstractPPL.prepare(
     model::Model,
@@ -562,6 +563,8 @@ function AbstractPPL.prepare(::Model, ::NamedTuple; kwargs...)
 end
 
 function _check_length(ldf::LogDensityFunction, x::AbstractVector)
+    firstindex(x) == 1 ||
+        throw(DimensionMismatch("Expected a one-based vector, got axes $(axes(x))."))
     length(x) == ldf._dim || throw(
         DimensionMismatch("Expected a vector of length $(ldf._dim), got $(length(x)).")
     )
@@ -582,9 +585,16 @@ function AbstractPPL.value_and_gradient!!(
         ),
     )
     _check_length(ldf, x)
-    return AbstractPPL.value_and_gradient!!(
-        ldf._adprep, convert(get_input_vector_type(ldf), x)
-    )
+    y = convert(get_input_vector_type(ldf), x)
+    # `isequal`, not `==`, so that NaN entries do not count as changed.
+    x isa typeof(y) ||
+        isequal(y, x) ||
+        throw(
+            ArgumentError(
+                "Converting the input to $(eltype(y)) changes its values; pass $(eltype(y)).",
+            ),
+        )
+    return AbstractPPL.value_and_gradient!!(ldf._adprep, y)
 end
 
 """
