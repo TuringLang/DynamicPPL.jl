@@ -277,6 +277,55 @@ end
     end
 end
 
+@testset "AbstractPPL.prepare on a model" begin
+    @testset "$(model.f), $transform" for model in (
+            DynamicPPL.TestUtils.demo_dot_assume_observe(),
+            DynamicPPL.TestUtils.demo_assume_index_observe(),
+        ),
+        transform in (UnlinkAll(), LinkAll())
+
+        x = rand(LogDensityFunction(model, getlogjoint_internal, transform))
+        x32 = Float32.(x)
+        ldf = AbstractPPL.prepare(model, x; transform)
+        @test ldf isa LogDensityFunction
+        # P4: repeated calls agree.
+        @test @inferred(ldf(x)) == ldf(x)
+        @test ldf(x32) ≈ ldf(Float64.(x32)) rtol = sqrt(eps(Float32))
+        @testset "P2: $adtype" for adtype in (AutoForwardDiff(), AutoMooncake())
+            ldf = AbstractPPL.prepare(model, x; transform, adtype)
+            value, grad = @inferred AbstractPPL.value_and_gradient!!(ldf, x)
+            # P2 is approximate: Mooncake's primal differs in the last bit on Julia 1.12.
+            @test value ≈ ldf(x)
+            # P4: copy `grad` before the next call; it may alias internal storage.
+            grad = copy(grad)
+            @test AbstractPPL.value_and_gradient!!(ldf, x) == (value, grad)
+            @test (value, grad) == LogDensityProblems.logdensity_and_gradient(ldf, x)
+            @test_throws DimensionMismatch AbstractPPL.value_and_gradient!!(ldf, [x; 0.0])
+            value32 = first(AbstractPPL.value_and_gradient!!(ldf, x32))
+            @test value32 ≈ ldf(x32) rtol = sqrt(eps(Float32))
+        end
+    end
+
+    model = DynamicPPL.TestUtils.demo_dot_assume_observe()
+    vals = DynamicPPL.TestUtils.rand_prior_true(model)
+    # The unlinked vector holds `s` then `m`.
+    x = [vals.s; vals.m]
+    @testset "P1: $density" for (density, expected) in (
+        (getlogjoint_internal, logjoint),
+        (getlogprior_internal, logprior),
+        (getloglikelihood, loglikelihood),
+    )
+        @test AbstractPPL.prepare(model, x; density)(x) ≈ expected(model, vals)
+    end
+
+    ldf = AbstractPPL.prepare(model, rand(LogDensityFunction(model)))
+    x = rand(ldf)
+    @test_throws DimensionMismatch ldf(x[1:(end - 1)])
+    @test_throws ArgumentError AbstractPPL.prepare(model, [x; 0.0])
+    @test_throws ArgumentError AbstractPPL.value_and_gradient!!(ldf, x)
+    @test_throws ArgumentError AbstractPPL.prepare(model, vals)
+end
+
 @testset "rand() on LogDensityFunction interface" begin
     # Check that we can call rand
     @model function f()

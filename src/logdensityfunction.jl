@@ -518,6 +518,80 @@ function LogDensityProblems.dimension(ldf::LogDensityFunction)
 end
 
 """
+    AbstractPPL.prepare(
+        model::Model,
+        x::AbstractVector{<:Real};
+        density=getlogjoint_internal,
+        transform::AbstractTransformStrategy=UnlinkAll(),
+        adtype::Union{ADTypes.AbstractADType,Nothing}=nothing,
+    )
+
+Return `LogDensityFunction(model, density, transform; adtype)` for repeated evaluation at
+parameter vectors.
+
+Only the length of `x` is used. Throw `ArgumentError` if it differs from the length of the
+model's parameter vector.
+
+The result `ldf` is callable: `ldf(y)` equals `LogDensityProblems.logdensity(ldf, y)`.
+With `adtype`, `AbstractPPL.value_and_gradient!!(ldf, y)` returns the value and gradient;
+the gradient may alias internal storage, so copy it to keep it. Without `adtype`,
+`value_and_gradient!!` throws `ArgumentError`. Both calls throw `DimensionMismatch` for a
+`y` of the wrong length.
+"""
+function AbstractPPL.prepare(
+    model::Model,
+    x::AbstractVector{<:Real};
+    density=getlogjoint_internal,
+    transform::AbstractTransformStrategy=UnlinkAll(),
+    adtype::Union{ADTypes.AbstractADType,Nothing}=nothing,
+)
+    ldf = LogDensityFunction(model, density, transform; adtype)
+    length(x) == ldf._dim || throw(
+        ArgumentError(
+            "The input vector has length $(length(x)), but the model's parameter vector " *
+            "has length $(ldf._dim).",
+        ),
+    )
+    return ldf
+end
+
+# Must throw here: AbstractPPL's generic `NamedTuple` method would return an evaluator that
+# fails only when called.
+function AbstractPPL.prepare(::Model, ::NamedTuple; kwargs...)
+    throw(
+        ArgumentError(
+            "`prepare` does not yet support named input for a model; pass a parameter vector.",
+        ),
+    )
+end
+
+function _check_length(ldf::LogDensityFunction, x::AbstractVector)
+    length(x) == ldf._dim || throw(
+        DimensionMismatch("Expected a vector of length $(ldf._dim), got $(length(x)).")
+    )
+    return nothing
+end
+
+function (ldf::LogDensityFunction)(x::AbstractVector{<:Real})
+    _check_length(ldf, x)
+    return LogDensityProblems.logdensity(ldf, x)
+end
+
+function AbstractPPL.value_and_gradient!!(
+    ldf::LogDensityFunction, x::AbstractVector{<:Real}
+)
+    ldf.adtype === nothing && throw(
+        ArgumentError(
+            "This `LogDensityFunction` was prepared without an AD backend; pass `adtype` to `prepare`.",
+        ),
+    )
+    _check_length(ldf, x)
+    return AbstractPPL.value_and_gradient!!(
+        ldf._adprep, convert(get_input_vector_type(ldf), x)
+    )
+end
+
+"""
     tweak_adtype(
         adtype::ADTypes.AbstractADType,
         model::Model,

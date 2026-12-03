@@ -1,5 +1,7 @@
 # 0.43.0 (unreleased)
 
+Added `AbstractPPL.prepare(model, x; density, transform, adtype)`, which returns a `LogDensityFunction`. A `LogDensityFunction` is now callable on a parameter vector, and `AbstractPPL.value_and_gradient!!(ldf, x)` returns the log density and its gradient without copying the gradient.
+
 `check_model` no longer throws a `MethodError` for observations that are not numbers, such as `Symbol`s, and now reports `NaN` inside tuple observations ([#1546](https://github.com/TuringLang/DynamicPPL.jl/pull/1546)).
 
 Added `AbstractPPL.of(vnt::VarNamedTuple)`, which describes a `VarNamedTuple`'s storage as an AbstractPPL binding template. It supports numeric `Array`s, nested fields and scalars whose type `of` preserves; other storage, such as values set by index without a template or into a tuple, throws an `ArgumentError` ([#1547](https://github.com/TuringLang/DynamicPPL.jl/pull/1547), [#1549](https://github.com/TuringLang/DynamicPPL.jl/pull/1549)).

@@ -262,6 +262,7 @@ using .VarNamedTuples:
     skeleton
 
 include("transformed_values.jl")
+include("abstractppl.jl")
 include("contexts.jl")
 include("contexts/default.jl")
 include("contexts/init.jl")
