@@ -570,3 +570,124 @@ function Base.length(vnt::VarNamedTuple)
     end
     return len
 end
+
+# A fully set partial node holding a copy of the whole value `x`.
+_split(x::AbstractArray) = PartialArray(copy(x), fill!(similar(x, Bool), true))
+_split(x::Tuple) = PartialTuple(map(TupleSlot, x))
+
+_isempty_node(x) = false
+_isempty_node(vnt::VarNamedTuple) = isempty(vnt.data)
+_isempty_node(pa::PartialArray) = !any(pa.mask)
+_isempty_node(pt::PartialTuple) = !any(_isset, pt.data)
+
+"""
+    delete!!(vnt::VarNamedTuple, vn::VarName)
+
+Remove the value at `vn` and everything below it, pruning nodes left empty. An index or
+field below a whole array, tuple or `NamedTuple` value removes that part of a copy. An
+absent `vn` leaves `vnt` unchanged.
+"""
+function BangBang.delete!!(vnt::VarNamedTuple, vn::VarName)
+    result = _delete_optic(vnt, AbstractPPL.varname_to_optic(vn))
+    return result === nothing ? VarNamedTuple() : result
+end
+
+# Return the node without the address, or `nothing` if nothing remains.
+_delete_optic(x, ::AbstractPPL.Iden) = nothing
+function _delete_optic(x, optic::AbstractPPL.AbstractOptic)
+    throw(ArgumentError("Cannot remove part of a value of type $(typeof(x))."))
+end
+function _delete_optic(vnt::VarNamedTuple, optic::AbstractPPL.Property{S}) where {S}
+    haskey(vnt.data, S) || return vnt
+    child = _delete_optic(vnt.data[S], optic.child)
+    data = if child === nothing
+        Base.structdiff(vnt.data, NamedTuple{(S,)})
+    else
+        merge(vnt.data, NamedTuple{(S,)}((child,)))
+    end
+    return isempty(data) ? nothing : VarNamedTuple(data)
+end
+_delete_optic(::VarNamedTuple, ::AbstractPPL.Index) = nothing
+function _delete_optic(x::NamedTuple, optic::AbstractPPL.Property)
+    return _delete_optic(VarNamedTuple(x), optic)
+end
+_delete_optic(x::AbstractArray, optic::AbstractPPL.Index) = _delete_optic(_split(x), optic)
+_delete_optic(x::Tuple, optic::AbstractPPL.Index) = _delete_optic(_split(x), optic)
+function _delete_optic(pa::PartialArray, optic::AbstractPPL.Index)
+    coptic = AbstractPPL.concretize_top_level(optic, pa.data)
+    pa = copy(pa)
+    if coptic.child isa AbstractPPL.Iden
+        BangBang.delete!!(pa, coptic.ix...; coptic.kw...)
+    else
+        i = only(getindex(LinearIndices(pa.mask), coptic.ix...; coptic.kw...))
+        if pa.mask[i]
+            child = _delete_optic(pa.data[i], coptic.child)
+            child === nothing ? (pa.mask[i] = false) : (pa.data[i] = child)
+        end
+    end
+    return _isempty_node(pa) ? nothing : pa
+end
+function _delete_optic(pt::PartialTuple, optic::AbstractPPL.Index)
+    i = only(_tuple_index(optic, pt.data).ix)
+    slot = _slot(pt, i)
+    _isset(slot) || return pt
+    child = _delete_optic(slot.value, optic.child)
+    new_slot = child === nothing ? typeof(slot)() : typeof(slot)(child)
+    result = PartialTuple(Base.setindex(pt.data, new_slot, i))
+    return _isempty_node(result) ? nothing : result
+end
+
+"""
+    overlaps(vnt::VarNamedTuple, vn::VarName)
+
+Return `true` if `vnt` holds a value at, above or below `vn`. A whole value covers every
+address below it.
+"""
+overlaps(vnt::VarNamedTuple, vn::VarName) = _overlaps(vnt, AbstractPPL.varname_to_optic(vn))
+_overlaps(x, ::AbstractPPL.Iden) = !_isempty_node(x)
+_overlaps(x, ::AbstractPPL.AbstractOptic) = true
+_overlaps(::VarNamedTuple, ::AbstractPPL.Index) = false
+function _overlaps(vnt::VarNamedTuple, optic::AbstractPPL.Property{S}) where {S}
+    return haskey(vnt.data, S) && _overlaps(vnt.data[S], optic.child)
+end
+function _overlaps(pa::PartialArray, optic::AbstractPPL.Index)
+    coptic = AbstractPPL.concretize_top_level(optic, pa.data)
+    checkbounds(Bool, pa.mask, coptic.ix...) || return false
+    inds = getindex(LinearIndices(pa.mask), coptic.ix...; coptic.kw...)
+    return any(i -> pa.mask[i] && _overlaps(pa.data[i], coptic.child), inds)
+end
+function _overlaps(pt::PartialTuple, optic::AbstractPPL.Index)
+    slot = _slot(pt, only(_tuple_index(optic, pt.data).ix))
+    return _isset(slot) && _overlaps(slot.value, optic.child)
+end
+
+"""
+    covers(vnt::VarNamedTuple, vn::VarName)
+
+Return `true` if `vnt` holds a value at or above every address in `vn`.
+"""
+covers(vnt::VarNamedTuple, vn::VarName) = _covers(vnt, AbstractPPL.varname_to_optic(vn))
+_covers(x, ::AbstractPPL.AbstractOptic) = true
+# A record has no known extent and growable storage may lack positions, so neither is covered.
+_covers(::VarNamedTuple, ::AbstractPPL.Iden) = false
+function _covers(pa::PartialArray, optic::AbstractPPL.Iden)
+    pa.data isa GrowableArray && return false
+    return all(pa.mask) && all(x -> _covers(x, optic), pa.data)
+end
+function _covers(pt::PartialTuple, optic::AbstractPPL.Iden)
+    return all(s -> _isset(s) && _covers(s.value, optic), pt.data)
+end
+_covers(::VarNamedTuple, ::AbstractPPL.Index) = false
+function _covers(vnt::VarNamedTuple, optic::AbstractPPL.Property{S}) where {S}
+    return haskey(vnt.data, S) && _covers(vnt.data[S], optic.child)
+end
+function _covers(pa::PartialArray, optic::AbstractPPL.Index)
+    coptic = AbstractPPL.concretize_top_level(optic, pa.data)
+    checkbounds(Bool, pa.mask, coptic.ix...) || return false
+    inds = getindex(LinearIndices(pa.mask), coptic.ix...; coptic.kw...)
+    return all(i -> pa.mask[i] && _covers(pa.data[i], coptic.child), inds)
+end
+function _covers(pt::PartialTuple, optic::AbstractPPL.Index)
+    slot = _slot(pt, only(_tuple_index(optic, pt.data).ix))
+    return _isset(slot) && _covers(slot.value, optic.child)
+end
