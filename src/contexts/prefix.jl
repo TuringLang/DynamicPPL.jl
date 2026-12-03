@@ -72,15 +72,9 @@ optic_skip_length(c::AbstractPPL.Property) = 1 + optic_skip_length(c.child)
 Same as `prefix`, but additionally returns a new context stack that has all the
 `PrefixContext`s removed.
 
-NOTE: This does _not_ modify any variables in any `CondFixContext`s that may be present in
-the context stack. This is because this function is only used in `tilde_assume!!`, which is
-lower in the tilde-pipeline than `contextual_isassumption` and `contextual_isfixed` (the
-functions which actually use the `CondFixContext`'s values). Thus, by this time, any
-`CondFixContext`s present have already served their purpose.
-
-If you call this function, you must therefore be careful to ensure that you _do not_ need to
-modify any inner `CondFixContext`s. If you _do_ need to modify them, then you may need to
-use `prefix_cond_and_fixed_variables` instead.
+NOTE: This does _not_ prefix the values of any `CondFixContext` in the context stack; model
+evaluation reads bindings from the model, not from its context. If you need those values
+prefixed, use `prefix_cond_and_fixed_variables` instead.
 """
 function prefix_and_strip_contexts(ctx::PrefixContext, vn::VarName)
     child_context = childcontext(ctx)
@@ -124,16 +118,9 @@ julia> extract_prefixes(ctx)
 
 !!! warning
 
-    This does _not_ modify any variables in any `CondFixContext`s that may be present in the
-    context stack. This is because this function is only used in functions such as
-     `tilde_assume!!`, which are lower in the tilde-pipeline than `contextual_isassumption`
-    and `contextual_isfixed` (the functions which actually use the `CondFixContext`'s
-    values). Thus, by this time, any `CondFixContext`s present have already served their
-    purpose.
-
-    If you call this function, you must therefore be careful to ensure that you _do not_
-    need to modify any inner `CondFixContext`s. If you _do_ need to modify them, then you
-    may need to use `prefix_cond_and_fixed_variables` instead.
+    This does _not_ prefix the values of any `CondFixContext` in the context stack; model
+    evaluation reads bindings from the model, not from its context. If you need those values
+    prefixed, use `prefix_cond_and_fixed_variables` instead.
 """
 function extract_prefixes(ctx::AbstractContext)
     new_ctx, new_optic = _extract_prefixes(ctx, AbstractPPL.Iden())

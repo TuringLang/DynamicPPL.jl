@@ -128,6 +128,21 @@ end
         LogDensityProblems.logdensity(ldf_yx, vector_yx)
 end
 
+@model function missing_in_record(r)
+    for i in eachindex(r.a)
+        r.a[i] ~ Normal()
+    end
+end
+@model missing_covariate(c) = m ~ Normal(sum(skipmissing(c)))
+@testset "LogDensityFunction: ForwardDiff draws into a copied record" begin
+    model = missing_in_record((a=Union{Missing,Float64}[1.0, missing],))
+    ldf = LogDensityFunction(model; adtype=AutoForwardDiff())
+    @test LogDensityProblems.logdensity_and_gradient(ldf, [0.5])[2] ≈ [-0.5]
+    covariate_model = missing_covariate(Union{Missing,Float64}[1.0, missing])
+    ldf = LogDensityFunction(covariate_model; adtype=AutoForwardDiff())
+    @test LogDensityProblems.logdensity_and_gradient(ldf, [0.5])[2] ≈ [0.5]
+end
+
 @testset "LogDensityFunction: accessor functions" begin
     @model f() = x ~ Normal()
     ldf = LogDensityFunction(f(), getlogprior, UnlinkAll())
@@ -523,9 +538,16 @@ end
         mid ~ to_submodel(inner)
         return (m=mid.m, s=mid.s)
     end
+    @model submodel_conditioned(inner, s) = params ~ to_submodel(inner | (; s))
+    @model function submodel_fixed(inner)
+        m ~ Normal()
+        return outer ~ to_submodel(fix(inner, @varname(params.m) => m))
+    end
     @testset for model in (
         f(),
         submodel_inner() | (; s=0.0),
+        submodel_conditioned(submodel_inner(), 1.0),
+        submodel_fixed(submodel_conditioned(submodel_inner(), 1.0)),
         submodel_outer(submodel_inner()),
         submodel_outer(submodel_middle(submodel_inner())),
     )
@@ -579,6 +601,29 @@ end
             )
             @test logp == logp_view
             @test grad == grad_view
+        end
+    end
+
+    @testset "condition in the model body" begin
+        @model child(x) = (x[1] ~ Normal(); x[2] ~ Normal())
+        @model function body_condition(inner, v)
+            m ~ Normal()
+            return a ~ to_submodel(condition(inner, @varname(x[1]) => v))
+        end
+        inner = decondition(child(zeros(2)))
+        # An `Int` and a `Float64` written into `Float64` storage.
+        @testset "$v" for v in (1, 1.0)
+            model = body_condition(inner, v)
+            x = [0.3, -0.2]
+            ref = run_ad(model, ref_adtype; params=x, test=NoTest())
+            @testset "$adtype" for adtype in test_adtypes
+                @test run_ad(
+                    model,
+                    adtype;
+                    params=x,
+                    test=WithExpectedResult(ref.value_actual, ref.grad_actual),
+                ) isa Any
+            end
         end
     end
 
