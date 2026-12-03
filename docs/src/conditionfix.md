@@ -1,213 +1,454 @@
 # Conditioning and fixing
 
-DynamicPPL allows you to first *define* a model, and then *modify* it by either conditioning on observed data, or fixing variables to specific values.
-This is useful for defining models once and then using them in different ways.
+A model written with `@model` describes a joint distribution over all the variables in its tilde-statements.
+Before we can do inference with it, we usually need to say which of those variables we have data for, and sometimes we want to hold others at known values.
+DynamicPPL provides two operations for this.
+`condition` stores *observations* on a model; their distributions contribute to the likelihood.
+`fix` stores values whose distributions contribute no density.
+Both return a model with the requested *bindings* and leave the original model unchanged.
 
-As an example, one could define a linear regression model as follows:
+This page walks through a small linear regression, extending it step by step.
+The later sections set out the rules that the examples follow.
+The final section describes how to update code written for DynamicPPL 0.42.
 
-```@example 1
-using DynamicPPL, Distributions
+## Missing data at a glance
+
+In a model argument, `missing` marks a value you do not have: the model draws it instead of observing it. It is the only such marker. Draws go into a copy of each argument that can hold `missing`, so the data you pass in is not changed, except through a local alias such as `y = data.y` (see [Missing data](@ref)).
+
+**Arguments, scalar tilde-statements** such as `y ~ Normal()`, `y[i] ~ Normal()` or `r.a ~ Normal()`:
+
+  - If the value at the variable's address is `missing` when evaluation starts, the variable is drawn; otherwise it is observed. The address can be anywhere in an argument: the whole argument, an array or matrix entry, a tuple element, a record or struct field, a splat entry, a keyword default, or an argument passed to a submodel.
+  - Until its tilde-statement runs, the model body sees the value passed in: `missing`, or the original data if that entry was deconditioned.
+  - `nothing` has no special meaning. It is treated as data, so evaluating the density fails.
+
+**Arguments, multivariate tilde-statements** such as `y ~ MvNormal(...)`, a matrix-variate distribution, a slice `y[1:2] ~ MvNormal(...)` or a record `r ~ product_distribution(...)`:
+
+  - A value that is `missing`, or a non-empty array, tuple or record whose entries are all `missing`, is drawn jointly; this holds for a slice too. The check reaches into nested entries, so `(a = missing, b = [missing])` is drawn. A value with no `missing` entries is observed, and so is an empty array. A whole argument that is an empty tuple or record, `()` or `(;)`, counts as `missing`.
+  - A value that is only partly `missing` raises an `ArgumentError`, because one multivariate draw cannot keep some entries and replace others. Either give each entry to be imputed its own scalar tilde-statement, or `decondition` the whole argument so that it is drawn jointly.
+  - As with scalars, `nothing`, whole or as an entry, is treated as data, and evaluating the density fails.
+
+**`condition` and `fix`, scalar tilde-statements:**
+
+  - `condition` observes the value you bind, including at a `missing` entry of an argument: `condition(m, @varname(y[2]) => 5.0)` observes `y[2] = 5.0`.
+  - `fix` holds the value you bind, but it does not replace data passed as an argument. To fix such an entry, `decondition` it first.
+  - Bound values cannot contain `missing` or `nothing`. To make a variable latent again, use `decondition` or `unfix`; `decondition` also applies to data passed as arguments.
+
+**`condition` and `fix`, multivariate tilde-statements:**
+
+  - A multivariate tilde-statement observes, fixes or draws its variable as a whole. Binding the whole variable observes or fixes it; as with scalars, `fix` does not replace argument data.
+  - `condition` of some elements also works when the remaining elements are argument data: with `y = [1.0, missing]`, `condition(m, @varname(y[2]) => 5.0)` observes `y = [1.0, 5.0]`.
+  - Other partial bindings raise an error, and so does `decondition` or `unfix` of a single element that the model observes or fixes. Bind or remove the whole variable instead.
+  - As with scalars, bound values cannot contain `missing` or `nothing`.
+
+The [Missing data](@ref) section gives worked examples.
+
+## Observing data
+
+Let's start with a model of noisy measurements `y` of a line with slope `m` and intercept `c`, taken at points `x`:
+
+```@example conditionfix
+using DynamicPPL, Distributions, Random
+using DynamicPPL.AbstractPPL: @of, of
 
 @model function linear_regression(x)
-    m ~ Normal(0, 1)
-    c ~ Normal(0, 1)
-
-    y = Vector{Float64}(undef, length(x))
+    m ~ Normal()
+    c ~ Normal()
+    y = zeros(length(x))
     for i in eachindex(x)
-        y[i] ~ Normal(m * x[i] + c, 1.0)
+        y[i] ~ Normal(m * x[i] + c, 1)
     end
+    return y
 end
-```
 
-This model right now does not have any observed data: the variable `y` is not part of the model arguments, nor is it conditioned on any values, so all the `y[i]`'s are treated as latent variables.
-
-!!! note "Why do we need to define `y` in the model?"
-    
-    The definition of `y` in the model is needed so that there is somewhere to assign `y[i]` to after the tilde-statement runs. If we did not define `y`, we would get an error when trying to call `setindex!` on an undefined variable.
-    
-    The fact that we defined `y` within the model does not change this: all variables on the left-hand side of a tilde-statement are treated as latent variables unless explicitly conditioned on or provided as an argument to the model function.
-
-Let's create some synthetic data to work with:
-
-```@example 1
-true_m, true_c = 5.0, 3.0
-
-x = 0:0.1:0.5
-y_data = true_m .* x .+ true_c .+ randn(length(x))
-```
-
-If we run the model before conditioning on `y`, we will find that all of `m`, `c`, and `y` are drawn from the prior distribution.
-
-```@example 1
+x = [0.0, 0.5, 1.0]
+y_data = [3.0, 5.5, 8.0]
 model = linear_regression(x)
-
-# Here, `rand(model())` samples from the prior distribution and returns a
-# VarNamedTuple of latent variables.
-rand(model)
+nothing # hide
 ```
 
-We could, for example, do this many times, and compute the prior mean of `y`.
-This is analogous to using Turing's `Prior()` sampler.
+As written, every tilde-statement in this model is latent.
+The local allocation of `y` gives each `y[i] ~ ...` a destination to write into; it does not make `y` observed.
+To tell the model that we have measured `y`, we condition on it:
 
-```@example 1
-vnts = [rand(model) for _ in 1:1000]
-mean(vnt[@varname(y)] for vnt in vnts)
+```@example conditionfix
+observed = condition(model; y=y_data)
+conditioned(observed)
 ```
 
-This is useful for prior predictive checks, for example.
+`conditioned` lists the observations that the model now holds.
+We can draw the remaining latent variables and evaluate the log likelihood of the data at those values:
 
-## Conditioning
+```@example conditionfix
+parameters = rand(Xoshiro(1), observed)
+```
 
-To condition the model on observed data, we can use the `condition` function, or its alias `|`.
-The most robust way of conditioning is to provide a `VarNamedTuple` that holds the values to condition on.
+```@example conditionfix
+loglikelihood(observed, parameters)
+```
 
-```@example 1
-# Construct a `VarNamedTuple` that holds the conditioning values.
+The draw contains `m` and `c` but not `y`.
+`rand` draws the remaining latent variables from their prior distributions, not from the posterior: conditioning records the data, but it does not perform inference.
+
+We could instead have passed the data as an argument.
+A model argument that appears on the left-hand side of `~` supplies observations, so the following change gives the same observations:
+
+```diff
+-@model function linear_regression(x)
++@model function linear_regression_args(x, y)
+     m ~ Normal()
+     c ~ Normal()
+-    y = zeros(length(x))
+     for i in eachindex(x)
+         y[i] ~ Normal(m * x[i] + c, 1)
+     end
+     return y
+ end
+```
+
+```@example conditionfix
+@model function linear_regression_args(x, y)
+    m ~ Normal()
+    c ~ Normal()
+    for i in eachindex(x)
+        y[i] ~ Normal(m * x[i] + c, 1)
+    end
+    return y
+end
+
+@assert conditioned(linear_regression_args(x, y_data)) == conditioned(observed)
+conditioned(linear_regression_args(x, y_data))
+```
+
+[`with_arguments`](@ref) replaces argument values and keeps the model's bindings; argument observations follow the new values:
+
+```@example conditionfix
+new_data = with_arguments(linear_regression_args(x, y_data), (; y=[1.0, 2.0, 3.0]))
+conditioned(new_data)
+```
+
+The two forms differ when the body reassigns the argument; see [Common questions](@ref).
+
+## Fixing parameters
+
+Now suppose that we know the intercept is 3.
+It is a known constant rather than data, so we fix `c` instead of conditioning on it:
+
+```@example conditionfix
+fixed_model = fix(observed; c=3.0)
+@assert fixed(fixed_model)[@varname(c)] == 3.0
+@assert conditioned(fixed_model)[@varname(y)] == y_data
+rand(Xoshiro(1), fixed_model)
+```
+
+Only `m` remains to be drawn.
+`fixed_model` keeps the observations of `observed` and adds the fixed value of `c`; `fixed` and `conditioned` list the two roles separately.
+
+## Binding inputs and storage
+
+So far we have passed bindings as keyword arguments.
+`condition` and `fix` accept `NamedTuple`s, keyword arguments, `Symbol` or `VarName` pairs, dictionaries keyed by `Symbol` or `VarName`, `VarNamedTuple`s, and tuples of these inputs.
+`model | values` abbreviates `condition(model, values)`.
+
+```@example conditionfix
+@assert conditioned(model | (; y=y_data)) == conditioned(observed)
+@assert conditioned(model | (@varname(y) => y_data)) == conditioned(observed)
+@assert conditioned(model | Dict(@varname(y) => y_data)) == conditioned(observed)
+@assert conditioned(condition(model, :y => y_data)) == conditioned(observed)
+@assert conditioned(condition(model, ((y=y_data,), :c => 3.0)))[@varname(c)] == 3.0
+```
+
+The first four lines give the same observations as `observed`.
+The last passes a tuple of a `NamedTuple` and a pair, and binds both `y` and `c`.
+An address may appear only once in a single call; `condition(model, @varname(y) => y_data, @varname(y[1]) => 1.0)` throws.
+
+What if we have measured only the first point?
+We can bind `y[1]` on its own, but the binding should then know what `y` looks like: whether it is an array, and of what size.
+An indexed partial address takes this storage from the first of the following that applies:
+
+  - an `@of`/`of` *template*, passed as the last positional argument;
+  - an existing binding of the same root;
+  - the model argument of that name.
+
+An argument array that is passed in fixes the size: storage of another size throws, and [`with_arguments`](@ref) moves element bindings to the new argument's storage.
+
+In `linear_regression`, `y` is allocated in the body, which does not help: a future allocation in a model body does not supply storage to the binding call.
+We supply the storage with a template:
+
+```@example conditionfix
+partial = condition(model, @varname(y[1]) => y_data[1], @of(y = of(Array, 3)))
+@assert partial(Xoshiro(1))[1] == y_data[1]
+partial(Xoshiro(1))
+```
+
+Calling the model runs it and returns `y`.
+The first entry is the observation; the other two are drawn from the prior.
+A template describes storage, not observations: unbound positions remain latent.
+Template names are absolute, including any model prefix, and a template anywhere but last throws.
+
+A `VarNamedTuple` built with `@vnt` can carry its own template, and then needs no separate one:
+
+```@example conditionfix
 observations = @vnt begin
-    y := y_data
-end
-
-# Equivalently: conditioned_model = condition(model, observations).
-cond_model = model | observations
-```
-
-We can inspect the values that have been conditioned on, using the `conditioned` function:
-
-```@example 1
-conditioned(cond_model)
-```
-
-If we were to run this model, we would now find that `y` is an observed variable, and thus it is not sampled:
-
-```@example 1
-parameters = rand(cond_model)
-```
-
-We can't directly draw from the posterior using DynamicPPL (`rand` still draws from the prior).
-However, since this is now an observed variable, the log-likelihood associated with the newly provided `y` will be computed:
-
-```@example 1
-loglikelihood(cond_model, parameters)
-```
-
-and this quantity can be used by MCMC algorithms to draw samples from the posterior distribution.
-
-## Fixing
-
-Fixing is exactly the same as conditioning, except that instead of incrementing the log-likelihood, there is no log-probability contribution from the fixed variables.
-
-In essence, fixing a variable `x ~ dist` to a value `x_val` is equivalent to replacing the statement with `x = x_val`, which removes it from the model entirely.
-
-We can illustrate this by fixing the intercept `c` to its true value:
-
-```@example 1
-# Construct a `VarNamedTuple` that holds the fixed values.
-fix_values = VarNamedTuple(; c=true_c)
-
-fixed_model = fix(model, fix_values)
-```
-
-and sampling from the prior again:
-
-```@example 1
-parameters_fixed = rand(fixed_model)
-```
-
-If we were to repeat this many times, we would find that `y` is drawn from its prior, but because `c` is fixed, the samples will reflect that:
-
-```@example 1
-mean(vnt[@varname(y)] for vnt in [rand(fixed_model) for _ in 1:1000])
-```
-
-## Supplying parameters to condition or fix on
-
-In the above examples we have provided the conditioning and fixing values as `VarNamedTuple`s.
-Internally, DynamicPPL stores the values as `VarNamedTuple`s, and it is strongly recommended that you construct them this way.
-
-For convenience, both `condition` and `fix` also accept a variety of different input formats:
-
-```julia
-# NamedTuple
-model | (; y=y_data)
-
-# AbstractDict{VarName}
-model | Dict(@varname(y) => y_data)
-
-# Pair
-model | (@varname(y) => y_data)
-```
-
-**Note, however, that these alternative input formats are not necessarily rich enough to capture all the necessary information.
-We recommend using `VarNamedTuple`s directly in all cases.**
-
-For example, if you only wanted to condition `y[1]` but not the other `y[i]`'s, you cannot specify this via a `NamedTuple`, since `NamedTuple`s require `Symbol`s as keys.
-
-You can easily specify this via `VarNamedTuple` and its helper macro [`@vnt`](@ref):
-
-```@example 1
-vnt = @vnt begin
-    y[1] := y_data[1]
-end
-```
-
-Note that in this case since the `VarNamedTuple` has no knowledge of the length or shape of `y`, DynamicPPL will assume that `y` is a `Base.Vector` of unknown length (hence the `GrowableArray` above).
-
-This will work fine as long as `y` is indeed a `Base.Vector` and the model does not index it with `begin`, `end`, `:` or a Boolean mask.
-However, if you want to avoid this, you should provide the full shape of `y` when defining the `VarNamedTuple`:
-
-```@example 1
-vnt = @vnt begin
     @template y = y_data
     y[1] := y_data[1]
 end
+@assert (model | observations)(Xoshiro(1))[1] == y_data[1]
+conditioned(model | observations)
 ```
 
-Now, the variable `y` is known to have the same shape and type as `y_data`.
+Without any storage, DynamicPPL assumes that `y` is a `Base.Vector` of unknown length and stores the binding in a `GrowableArray`, with a warning.
+This works as long as `y` is indeed a `Base.Vector` and the model does not index it with `begin`, `end`, `:` or a Boolean mask.
 
 !!! warning
     
-    If you use custom array types in DynamicPPL that have different indexing semantics from `Base.Array`, then the templating shown here becomes mandatory. For example, `OffsetArray`s may behave incorrectly if templates are not supplied.
+    If you use custom array types that have different indexing semantics from `Base.Array`, such as `OffsetArray`s, supply a template; otherwise the binding may address the wrong element.
 
-If we run the model again, we should find that `y[1]` is no longer sampled:
+Typed templates also constrain conversion.
+A value must be exactly representable in the element type, and an inexact conversion throws.
+Here `0.5` is exact in `Float32`, so the binding is stored as `0.5f0`; `0.1` would throw:
 
-```@example 1
-cond_model_partial = model | vnt
-rand(cond_model_partial)
+```@example conditionfix
+half = condition(model, @varname(y[1]) => 0.5, @of(y = of(Array, Float32, 3)))
+@assert conditioned(half)[@varname(y[1])] === 0.5f0
 ```
+
+Storage also comes with values that a model run produces.
+`rand(rng, model)` records the latent variables it reaches, and a subset of that `VarNamedTuple` retains storage for its selected values.
+This supports blockwise conditioning without reconstructing bindings from bare pairs:
+
+```@example conditionfix
+run_values = rand(Xoshiro(2), model)
+block = subset(run_values, [@varname(y[1])])
+blocked = condition(model, block)
+@assert blocked(Xoshiro(1))[1] == run_values[@varname(y[1])]
+storage_only = condition(model, @varname(y[1]) => 0.5, of(block))
+@assert storage_only(Xoshiro(1))[1] == 0.5
+```
+
+The last two lines use `of(block)` only as a template, binding a different value.
+`of` supports plain numeric arrays, real scalars and nested named fields.
+Pass raw model-space values to `condition` and `fix`; a `TransformedValue` or a `VarInfo` throws.
+
+## Binding rules
+
+Each executed tilde-statement has one *role*: *latent*, *observed* or *fixed*.
+A single multivariate tilde-statement cannot be partly observed or fixed while its remaining positions are latent; with storage for `m`, binding `m[1]` of `m ~ MvNormal(...)` throws when the tilde-statement runs.
+
+A later binding in the same role replaces the selected values and keeps the rest.
+Overlap between roles throws, so to move a variable from one role to another, remove the old role first:
+
+```@example conditionfix
+replaced = condition(observed; y=[1.0, 2.0, 3.0])
+@assert replaced(Xoshiro(1)) == [1.0, 2.0, 3.0]
+changed_role = fix(decondition(observed, @varname(y)); y=y_data)
+@assert changed_role(Xoshiro(1)) == y_data
+```
+
+Here `replaced` swaps the observed values of `y`, and `changed_role` turns `y` from an observation into a fixed value.
+Calling `fix(observed; y=y_data)` directly would throw.
+A binding cannot hold `missing` or `nothing`: `condition` and `fix` throw.
+Use [`decondition`](@ref) and [`unfix`](@ref) to make bound variables latent again.
+
+*Covariates*, model arguments that the body only reads and never places on the left-hand side of `~`, cannot be bound; `x` in `linear_regression` is one.
+Names are not checked against the model otherwise: a binding of a name that no tilde-statement reaches, such as a misspelt variable, is kept and has no effect.
+
+Bindings of an argument apply before the model body runs: the body sees a copy of the argument with the bound values written in, and the caller's argument is not changed.
+A tilde-statement on an observed argument uses the value that the body holds at that point; one on a fixed argument restores its bound value.
+Local variables, such as `y` in `linear_regression`, obtain their bindings at the tilde-statement itself.
+Bound values are used in place, not copied, so the model body must not mutate a value supplied through `condition` or `fix`.
+
+## Submodels
+
+A prefixed submodel contributes the address on the left-hand side of `~`: in `a ~ to_submodel(child)`, a child variable `y` has address `a.y`.
+`a` receives the child's return value; it is not itself a bindable random variable, and it cannot be a model argument.
+
+A child observes its own arguments, as a top-level model does:
+
+```@example conditionfix
+@model inner(y, x) = (y ~ Normal(x, 1); y)
+@model outer(y, x) = a ~ to_submodel(inner(y, x))
+@assert loglikelihood(outer(1.0, 0.0), (;)) ≈ logpdf(Normal(), 1.0)
+outer(1.0, 0.0)(Xoshiro(1))
+```
+
+The parent returns the child's return value, which is the observation `1.0`.
+
+Parent bindings and removals reach the child at its address, including for a child constructed in the parent's body.
+A parent binding cannot replace a binding that the child holds, including an observation through its arguments, even in the same role.
+That throws when the child is reached; remove the child's binding first:
+
+```@example conditionfix
+rebound = condition(decondition(outer(1.0, 0.0), @varname(a.y)), @varname(a.y) => 2.0)
+@assert rebound(Xoshiro(1)) == 2.0
+latent_child = decondition(outer(1.0, 0.0), @varname(a.y))
+@assert haskey(rand(Xoshiro(1), latent_child), @varname(a.y))
+```
+
+Indexed addresses work the same way.
+Here three copies of a scalar child sit at `z[1]`, `z[2]` and `z[3]`, and the template gives the namespace `z` its length:
+
+```@example conditionfix
+@model scalar_child() = (x ~ Normal(); x)
+@model function indexed_parent()
+    z = zeros(3)
+    for i in eachindex(z)
+        z[i] ~ to_submodel(scalar_child())
+    end
+    return z
+end
+bound_child = condition(indexed_parent(), @varname(z[1].x) => 1.0, @of(z = of(Array, 3)))
+@assert bound_child(Xoshiro(1))[1] == 1.0
+```
+
+An *unprefixed submodel*, `a ~ to_submodel(child, false)`, contributes no address: its variable `x` has the parent's address `x`.
+The rules above apply with an empty prefix, so parent bindings and removals at `x` reach the child.
+A parent covariate named `x` blocks such a binding.
+
+```@example conditionfix
+@model unprefixed_parent() = a ~ to_submodel(scalar_child(), false)
+unprefixed_bound = condition(unprefixed_parent(); x=1.0)
+@assert unprefixed_bound(Xoshiro(1)) == 1.0
+@assert haskey(rand(Xoshiro(1), decondition(unprefixed_bound, :x)), @varname(x))
+```
+
+## Removing bindings
+
+We have already used `decondition` to change a variable's role.
+`decondition(model, names...)` and `unfix(model, names...)` remove the selected role from the model and from its submodels, including those it constructs during evaluation.
+With no names, they remove all bindings in that role.
+Removing a whole name covers its descendants; removing one indexed position does not remove its siblings.
+
+```@example conditionfix
+@assert isempty(conditioned(decondition(observed)))
+@assert isempty(fixed(unfix(changed_role)))
+```
+
+`decondition` also makes argument observations latent, whole or by element.
+On a single multivariate tilde-statement, such as `y ~ MvNormal(...)`, removing one observed element throws when the statement runs, since it would be partly observed.
+
+`conditioned` and `fixed` list the bindings held by the queried model, including its argument observations.
+They do not run the model, so they omit values that its body binds on the submodels it constructs.
 
 ## Missing data
 
-!!! warning
-    
-    The details in this section are tied closely to internal DynamicPPL details and we recommend that you use the above methods on conditioning on subsets of data. This is merely documented for completeness, and to avoid confusion since these details have been discussed in previous issues and Discourse threads.
+Returning to argument observations: what if some measurements are missing?
+A whole `missing` argument supplies no observation.
+A `missing` entry in an argument array is latent, so the model imputes it:
 
-Sometimes, in order to condition on a part of `y`, you can in fact condition on a vector `y` that has some of its entries missing.
-
-For this to work, it is mandatory that each `y[i]` is individually on the left-hand side of a tilde-statement, as in the linear regression example above.
-That means that you can write
-
-```julia
-for i in eachindex(x)
-    y[i] ~ Normal(m * x[i] + c, 1.0)
+```@example conditionfix
+@model function measurements(y)
+    for i in eachindex(y)
+        y[i] ~ Normal()
+    end
+    return y
 end
+imputation = measurements(Union{Missing,Float64}[missing, 2.0])
+@assert conditioned(imputation)[@varname(y[2])] == 2.0
+@assert keys(rand(Xoshiro(1), imputation)) == [@varname(y[1])]
+imputation(Xoshiro(1))
 ```
 
-but not
+`y[2]` is observed and `y[1]` is drawn.
+This applies only to arguments: `missing` in an explicit `condition` or `fix` value throws.
+Arguments are copied separately, so a draw into one argument does not show through another argument that shares its array.
+A variable assigned from argument data in the body, such as `y = data.y`, is a local variable, not an argument: its tilde-statements draw it, overwriting the data instead of observing it. Put the argument on the left-hand side directly, or `condition` the local.
 
-```julia
-y ~ MvNormal(m .* x .+ c, I)
+Each imputed entry must have its own tilde-statement.
+A multivariate tilde-statement, such as `y ~ MvNormal(...)`, draws an argument array jointly when all its entries are `missing`, and throws when only some are; `decondition` the whole argument to draw it jointly.
+
+An argument array with `missing` entries also provides storage for partial bindings:
+
+```@example conditionfix
+storage = Array{Union{Missing,Float64}}(missing, 3)
+partial_argument = condition(measurements(storage), @varname(y[2]) => 2.0)
+@assert partial_argument(Xoshiro(1))[2] == 2.0
+@assert all(ismissing, storage)
 ```
 
-The reason why this works is if DynamicPPL finds a conditioned value of `missing`, it will treat the variable as not _actually_ being conditioned.
-When each `y[i]` is individually on the left-hand side of a tilde-statement, this means that DynamicPPL can identify individual `y[i]`'s that are `missing`, and treat them as latent variables.
+A partial binding of a whole `missing` argument leaves the argument `missing`, and each tilde-statement on a bound element reads the binding; a body that allocates its own storage when the argument is `missing` therefore works unchanged.
+A template, as in `condition(measurements(missing), @varname(y[2]) => 2.0, @of(y = of(Array, 3)))`, instead gives the body storage holding the bound values and `missing` elsewhere.
 
-```@example 1
-vnt = @vnt begin
-    y := [missing, missing, 1.0, missing, 2.0, missing]
-end
-cond_model_missing = model | vnt
+## Common questions
 
-rand(cond_model_missing)
+**When are bindings resolved?** A model's bindings never change: `condition`, `fix` and their inverses return new models.
+Each `~` resolves its address when it runs, so data-dependent indices work.
+
+**Why are removals through a parent applied late?** A child may be constructed inside the parent's body, so the parent's removals are kept until the child is reached.
+
+**Does an argument observation see body transformations?** Yes.
+A tilde-statement on an observed argument uses its current value, so `y = 2 .* y` before `y[i] ~ ...` observes the doubled values.
+This also holds when `condition` binds the argument, because the binding replaces the argument before the body runs.
+A conditioned local variable, by contrast, takes its bound value at the tilde-statement.
+
+**Can a record be bound field by field?** Yes, when each field has its own tilde-statement: `condition(m, @varname(r.a) => 1.0)` binds one field and leaves the rest to the argument or to the model.
+A single tilde-statement over the whole record, such as `r ~ product_distribution((a=Normal(), b=Normal()))`, needs every field bound.
+For an argument made latent with `decondition`, rebinding the record field by field throws "partly bound" even then; bind the whole record instead.
+
+**Can a tuple slice be bound?** No: `@varname(y[1:2])` of a tuple throws. Bind the elements or the whole tuple.
+
+## Migration from 0.42
+
+From DynamicPPL 0.42 to 0.43, conditioned and fixed values move from contexts onto `Model`; the steps below update code written for 0.42.
+
+```@raw html
+<details><summary>Migration steps</summary>
 ```
 
-On the other hand, if the entire `y` vector is on the left-hand side of a single tilde-statement, DynamicPPL cannot separate it into its missing and non-missing parts.
+Use `condition`, `fix`, `decondition`, `unfix`, `conditioned` and `fixed` instead of constructing or inspecting `CondFixContext`, which model evaluation no longer reads.
+`conditioned(context)` and `fixed(context)` become `conditioned(model)` and `fixed(model)`.
+
+  - `condition` and `decondition` of a model argument now take effect: `condition(m; y=v)` replaces argument data, and `decondition(m, @varname(y))` makes it latent.
+    Code that relied on these calls being ignored should drop them.
+  - Argument bindings apply before the body runs: in `fix(f(missing); x=0.0)`, `ismissing(x)` before the tilde-statement returns `false`.
+    If a branch must depend on whether the caller passed `missing`, pass that as a separate argument.
+  - Replace explicit bindings containing `missing`, such as `condition(m; y=[missing, v])`, with bindings of the observed positions only, such as `condition(m, @varname(y[2]) => v)` with storage for `y`.
+    For argument imputation, use the form in [Missing data](@ref).
+  - Successive bindings in one role merge: `condition(condition(m; y=[5.0, 6.0, 7.0]), @varname(y[1]) => 1.5)` gives `y = [1.5, 6.0, 7.0]`.
+  - Overlapping observed and fixed bindings throw. Remove the old role first: `fix(condition(m; x=data); x=value)` becomes `fix(decondition(condition(m; x=data), @varname(x)); x=value)`, and `fix(f(data); x=value)` for an argument observation becomes `fix(decondition(f(data), @varname(x)); x=value)`.
+  - A parent binding over a child's own binding throws. Remove it at the child's address first, as in `condition(decondition(p, @varname(a.y)), @varname(a.y) => v)`.
+  - Use absolute names on a prefixed model: `condition(prefix(m, @varname(p)); y=v)` becomes `condition(prefix(m, @varname(p)), @varname(p.y) => v)`.
+  - For partial writes into `Float32` storage, pass `Float32(0.1)` instead of `0.1`.
+
+A splat on the left-hand side of `~` is bound as one argument: a positional splat `xs...` as a `Tuple`, a keyword splat `kw...` as a `NamedTuple`.
+Passed values observe it, an empty splat leaves it latent, and `condition` replaces it:
+
+```@example conditionfix
+@model splat_model(; kw...) = kw ~ product_distribution((y=Normal(),))
+@assert conditioned(splat_model(; y=2.0)) == VarNamedTuple(; kw=(y=2.0,))
+@assert haskey(rand(Xoshiro(1), splat_model()), @varname(kw))
+@assert logjoint(condition(splat_model(); kw=(; y=2.0)), (;)) ≈ logpdf(Normal(), 2.0)
+```
+
+`model.args` and `model.defaults` hold a splat under its name: for `@model f(xs...; kw...)`, `model.args.var"#splat#xs"` becomes `model.args.xs`, and `model.defaults.z` becomes `model.defaults.kw.z`.
+
+### Direct construction and context access
+
+`Model{Threaded,missings}` is gone; the model type no longer records which arguments are `missing`.
+Use `@model` with `decondition` for latent arguments, or construct a model directly with `args_on_lhs`, the names of the arguments that the evaluator places on the left-hand side of `~`:
+
+```@example conditionfix
+generated = measurements([1.0, 2.0])
+manual = Model{false}(generated.f, generated.args, generated.defaults; args_on_lhs=(:y,))
+@assert manual(Xoshiro(1)) == [1.0, 2.0]
+```
+
+A handwritten evaluator must also perform the role lookup that `@model` generates at each tilde-statement; prefer reusing an evaluator from `@model`.
+
+`contextualize(new, old.context)` no longer transfers bindings.
+Replay the model's listings when their addresses and storage fit the new model:
+
+```@example conditionfix
+old = fixed_model
+new = unfix(decondition(model))
+new = condition(new, conditioned(old))
+new = fix(new, fixed(old))
+@assert conditioned(new) == conditioned(old)
+@assert fixed(new) == fixed(old)
+```
+
+This does not transfer removals, or bindings that a model body applies to the submodels it constructs; reapply those separately.
+Argument observations in `conditioned(old)` become explicit bindings.
+
+```@raw html
+</details>
+```

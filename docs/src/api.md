@@ -34,6 +34,13 @@ The context of a model can be set using [`contextualize`](@ref):
 contextualize
 ```
 
+The arguments of a model can be read and replaced; replacing them keeps its conditioned and fixed values:
+
+```@docs
+DynamicPPL.arguments
+with_arguments
+```
+
 Some models require threadsafe evaluation (see [the Turing docs](https://turinglang.org/docs/usage/threadsafe-evaluation/) for more information on when this is necessary).
 If this is the case, one must enable threadsafe evaluation for a model:
 
@@ -268,6 +275,12 @@ And in the case where the model includes constrained variables, it can also be u
 ```@docs
 DynamicPPL.TestUtils.logprior_true_with_logabsdet_jacobian
 DynamicPPL.TestUtils.logjoint_true_with_logabsdet_jacobian
+```
+
+The laws that `condition`, `fix` and their inverses obey, listed under [`DynamicPPL.conditioned`](@ref), can be checked on any model:
+
+```@docs
+DynamicPPL.TestUtils.test_model_laws
 ```
 
 Finally, the following methods can also be of use:
@@ -507,7 +520,7 @@ tilde_observe!!
 ```
 
 **Parent contexts**: These essentially act as 'modifiers' for leaf contexts.
-For example, `PrefixContext` adds a prefix to all variable names during evaluation, while `CondFixContext` marks certain variables as being either conditioned or fixed.
+For example, `PrefixContext` adds a prefix to all variable names during evaluation.
 
 To implement a parent context, you have to subtype `DynamicPPL.AbstractParentContext`, and implement the `childcontext` and `setchildcontext` methods.
 If needed, you can also implement `tilde_assume!!` and `tilde_observe!!` for your context.
