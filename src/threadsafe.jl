@@ -87,6 +87,7 @@ end
 end
 
 function set_tilde_value!!(::ThreadSafeVarInfo, object, value, vn::VarName)
+    _check_storage(object, vn)
     return _set_tilde_path(object, value, AbstractPPL.getoptic(vn), vn)
 end
 
