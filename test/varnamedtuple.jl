@@ -7,7 +7,7 @@ __now__ = now()
 using Combinatorics: Combinatorics
 using OrderedCollections: OrderedDict
 using Test: @inferred, @test, @test_throws, @testset, @test_broken, @test_logs
-using DynamicPPL: DynamicPPL, @varname, VarNamedTuple, subset, @vnt
+using DynamicPPL: DynamicPPL, @varname, VarNamedTuple, subset, @vnt, overlaps
 using DynamicPPL.VarNamedTuples:
     PartialArray,
     ArrayLikeBlock,
@@ -2705,6 +2705,25 @@ end
     @test_throws "would widen it to Float64" AbstractPPL.of(VarNamedTuple(; x=1//2))
     tuple_node = templated_setindex!!(VarNamedTuple(), 1.0, @varname(x[1]), (0.0, 0.0))
     @test_throws "`x` of type" AbstractPPL.of(tuple_node)
+end
+
+@testset "delete!! and overlaps" begin
+    whole = VarNamedTuple(; x=[1.0, 2.0, 3.0], t=(1, 2.0), r=(a=1.0, b=2.0))
+    partial = templated_setindex!!(VarNamedTuple(), 9.0, @varname(x[2]), zeros(3))
+
+    deleted = DynamicPPL.BangBang.delete!!(whole, @varname(x[2]))
+    @test !haskey(deleted, @varname(x[2])) && deleted[@varname(x[3])] == 3.0
+    @test whole[@varname(x)] == [1.0, 2.0, 3.0]
+    @test deleted[@varname(t)] == (1, 2.0)
+    @test !haskey(DynamicPPL.BangBang.delete!!(whole, @varname(t[1])), @varname(t[1]))
+    @test !haskey(DynamicPPL.BangBang.delete!!(whole, @varname(r.a)), @varname(r.a))
+    @test DynamicPPL.BangBang.delete!!(whole, @varname(y)) == whole
+    pruned = DynamicPPL.BangBang.delete!!(partial, @varname(x[2]))
+    @test isempty(keys(pruned))
+
+    @test overlaps(partial, @varname(x)) && overlaps(partial, @varname(x[1:2]))
+    @test !overlaps(partial, @varname(x[1])) && !overlaps(partial, @varname(y))
+    @test overlaps(whole, @varname(x[5])) && overlaps(whole, @varname(r.a))
 end
 
 @info "Completed $(@__FILE__) in $(now() - __now__)."
