@@ -16,6 +16,7 @@ using StableRNGs: StableRNG
 using DifferentiationInterface: DifferentiationInterface
 using ForwardDiff: ForwardDiff
 using Mooncake: Mooncake
+using OffsetArrays: OffsetArray
 
 @model function issue_2844_nested_inner()
     p ~ Normal()
@@ -275,6 +276,48 @@ end
         )
         @test_throws ErrorAccumulatorException LogDensityProblems.logdensity(ldf, [0.0])
     end
+end
+
+@testset "AbstractPPL.prepare on a model" begin
+    model = DynamicPPL.TestUtils.demo_dot_assume_observe()
+    @testset "$transform" for transform in (UnlinkAll(), LinkAll())
+        x = rand(LogDensityFunction(model, getlogjoint_internal, transform))
+        ldf = AbstractPPL.prepare(model, x; transform)
+        @test ldf isa LogDensityFunction
+        @test ldf.transform_strategy == transform
+        @test @inferred(ldf(x)) == LogDensityProblems.logdensity(ldf, x)
+        @testset "$adtype" for adtype in (AutoForwardDiff(), AutoMooncake())
+            ldf = AbstractPPL.prepare(model, x; transform, adtype)
+            value, grad = @inferred AbstractPPL.value_and_gradient!!(ldf, x)
+            # P4: copy `grad` before the next call; it may alias internal storage.
+            grad = copy(grad)
+            @test AbstractPPL.value_and_gradient!!(ldf, x) == (value, grad)
+            @test (value, grad) == LogDensityProblems.logdensity_and_gradient(ldf, x)
+            @test_throws DimensionMismatch AbstractPPL.value_and_gradient!!(ldf, [x; 0.0])
+            value32 = first(AbstractPPL.value_and_gradient!!(ldf, Float32.(x)))
+            @test value32 ≈ value rtol = sqrt(eps(Float32))
+        end
+    end
+
+    vals = DynamicPPL.TestUtils.rand_prior_true(model)
+    # The unlinked vector holds `s` then `m`.
+    x = [vals.s; vals.m]
+    ldf = AbstractPPL.prepare(model, x; density=getloglikelihood)
+    @test ldf(x) ≈ loglikelihood(model, vals)
+    @test_throws DimensionMismatch ldf(x[1:(end - 1)])
+    @test_throws DimensionMismatch AbstractPPL.prepare(model, [x; 0.0])
+    @test_throws ArgumentError AbstractPPL.value_and_gradient!!(ldf, x)
+    @test_throws ArgumentError AbstractPPL.prepare(model, vals)
+
+    o = OffsetArray(x, 0:(length(x) - 1))
+    @test_throws DimensionMismatch AbstractPPL.prepare(model, o)
+    @test_throws DimensionMismatch ldf(o)
+
+    @model f32() = y ~ Normal(0.0f0, 1.0f0)
+    ldf32 = AbstractPPL.prepare(f32(), Float32[0]; adtype=AutoForwardDiff())
+    # 0.1 is not exact in Float32; 0.5 is.
+    @test_throws ArgumentError AbstractPPL.value_and_gradient!!(ldf32, [0.1])
+    @test first(AbstractPPL.value_and_gradient!!(ldf32, [0.5])) ≈ ldf32([0.5])
 end
 
 @testset "rand() on LogDensityFunction interface" begin
