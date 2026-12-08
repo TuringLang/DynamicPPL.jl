@@ -1050,7 +1050,8 @@ log joint of the data in `varinfo` if provided.
 
 `params` is wrapped in `InitFromParams(params, nothing)`, so every random variable must be
 given. To control how missing values are filled, pass an `AbstractInitStrategy` instead, such
-as `InitFromParams(params, InitFromPrior())`.
+as `InitFromParams(params, InitFromPrior())`. With a random fallback, each call draws the
+missing values afresh and scores that draw; it does not marginalise them out.
 
 Note that this probability always refers to the parameters in unlinked space, i.e., the
 return value of `logjoint` does not depend on whether `VarInfo` has been linked or not.
@@ -1196,9 +1197,10 @@ parameters must be provided in a format that can be wrapped in an `InitFromParam
 `InitFromParams(parameters..., nothing)` must be a valid `AbstractInitStrategy` (where
 `nothing` is the fallback strategy to use if parameters are not provided).
 
-As far as DynamicPPL is concerned, `parameters` can be either a singular `NamedTuple` or an
-`AbstractDict{<:VarName}`; however this method is left flexible to allow for other packages
-that wish to extend `InitFromParams`.
+As far as DynamicPPL is concerned, `parameters` can be a singular `NamedTuple`,
+`VarNamedTuple`, `ParamsWithStats` or `AbstractDict{<:VarName}`; however this method is left
+flexible to allow for other packages that wish to extend `InitFromParams`. With a random
+fallback in `init_strategy`, each call draws the missing values afresh.
 
 # Example
 ```jldoctest
@@ -1225,16 +1227,7 @@ end
 function returned(model::Model, parameters...)
     # Note: we can't use `fix(model, parameters)` because
     # https://github.com/TuringLang/DynamicPPL.jl/issues/1097
-    return first(
-        init!!(
-            model,
-            DynamicPPL.VarInfo(DynamicPPL.AccumulatorTuple()),
-            # Use `nothing` as the fallback to ensure that any missing parameters cause an
-            # error
-            InitFromParams(parameters..., nothing),
-            UnlinkAll(),
-        ),
-    )
+    return returned(model, InitFromParams(parameters..., nothing))
 end
 
 function AbstractPPL.evaluate!!(model::Model, context::AbstractContext, vi::AbstractVarInfo)

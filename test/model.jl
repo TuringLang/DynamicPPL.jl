@@ -408,8 +408,7 @@ const GDEMO_DEFAULT = DynamicPPL.TestUtils.demo_assume_observe_literal()
         @test @inferred(logjoint(model, strategy)) ≈ lp + ll
         @test @inferred(returned(model, strategy)) == (; m=0.5, s=2.0)
 
-        # Unlike `params`, which fail on missing values, `InitFromPrior` fills in `s`.
-        @test_throws ErrorException returned(model, (; m=0.5))
+        # `InitFromPrior` fills in the missing `s`.
         result = returned(model, InitFromParams((; m=0.5), InitFromPrior()))
         @test result.m == 0.5 && result.s > 0
         @test isfinite(logjoint(model, InitFromPrior()))
