@@ -390,6 +390,31 @@ const GDEMO_DEFAULT = DynamicPPL.TestUtils.demo_assume_observe_literal()
         end
     end
 
+    @testset "log densities and returned() with an AbstractInitStrategy" begin
+        @model function demo_strategy(x)
+            m ~ Normal()
+            s ~ Exponential()
+            x ~ Normal(m, s)
+            return (; m, s)
+        end
+        model = demo_strategy(1.5)
+        lp = logpdf(Normal(), 0.5) + logpdf(Exponential(), 2.0)
+        ll = logpdf(Normal(0.5, 2.0), 1.5)
+
+        # The strategy is used as given, so its fallback supplies `s`.
+        strategy = InitFromParams((; m=0.5), InitFromParams((; s=2.0), nothing))
+        @test @inferred(logprior(model, strategy)) ≈ lp
+        @test @inferred(loglikelihood(model, strategy)) ≈ ll
+        @test @inferred(logjoint(model, strategy)) ≈ lp + ll
+        @test @inferred(returned(model, strategy)) == (; m=0.5, s=2.0)
+
+        # Unlike `params`, which fail on missing values, `InitFromPrior` fills in `s`.
+        @test_throws ErrorException returned(model, (; m=0.5))
+        result = returned(model, InitFromParams((; m=0.5), InitFromPrior()))
+        @test result.m == 0.5 && result.s > 0
+        @test isfinite(logjoint(model, InitFromPrior()))
+    end
+
     @testset "Type stability of models" begin
         models_to_test = [
             DynamicPPL.TestUtils.DEMO_MODELS..., DynamicPPL.TestUtils.demo_lkjchol(2)
