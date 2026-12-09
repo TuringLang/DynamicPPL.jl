@@ -106,9 +106,11 @@ function arguments end
 Return `model` with the arguments named in `new` replaced. Conditioned and fixed values are
 kept; argument observations follow the new values, and `missing` releases one. A
 `decondition` of an argument element carries over by position if the new value holds that
-element and lapses otherwise: `x[end]` keeps naming the element that was last when it was
-deconditioned. The result is the model that the same `condition`, `fix`, `decondition` and
-`unfix` calls give on the new arguments, so a call that would throw there throws here. A
-splat is replaced as one argument, as [`arguments`](@ref) lists it. Throw `ArgumentError` for a name that is not an argument of `model`.
+element: `x[end]` keeps naming the element that was last when it was deconditioned. It
+lapses where the new value lacks the element or holds `missing` there, so a later
+replacement observes that element again. The result is the model that the same `condition`,
+`fix`, `decondition` and `unfix` calls give on the new arguments, so a call that would throw
+there throws here. A splat is replaced as one argument, as [`arguments`](@ref) lists it.
+Throw `ArgumentError` for a name that is not an argument of `model`.
 """
 function with_arguments end
