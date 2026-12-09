@@ -364,6 +364,13 @@ end
             return @allocations logjoint(model, (;))
         end
         @test allocations(40) <= 2.5 * allocations(20)
+        # A removal reaches every child, including those beyond the extent of its index.
+        for (vn, latent) in
+            ((@varname(x[2].b), 2:2), (@varname(x[2:3]), 2:3), (@varname(x[:]), 1:3))
+            released = decondition(many_outer(3), vn)
+            @test Set(keys(rand(released))) ==
+                Set([[@varname(x[i].a) for i in 1:3]; [@varname(x[i].b) for i in latent]])
+        end
     end
 
     @testset "(nested) submodels with arrays inside" begin
