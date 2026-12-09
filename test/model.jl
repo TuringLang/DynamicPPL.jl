@@ -1174,6 +1174,11 @@ end
         x[i] ~ Normal()
     end
 end
+@model function entry_overwritten(x)
+    m ~ Normal()
+    x[2] = missing
+    return x[2] ~ Normal(m)
+end
 @testset "argument roles follow the argument at evaluation entry" begin
     # A draw or a write in the body does not make a `missing` entry observed.
     repeated = entry_repeated(Union{Missing,Float64}[missing])
@@ -1181,6 +1186,9 @@ end
     @test keys(rand(entry_written(Union{Missing,Float64}[missing]))) == [@varname(x[1])]
     # A position the argument did not hold at entry follows the body's value.
     @test keys(rand(entry_extended([1.0]))) == [@varname(x[2])]
+    # A `missing` written in the body is drawn.
+    overwritten = entry_overwritten(Union{Missing,Float64}[1.0, 2.0])
+    @test keys(rand(overwritten)) == [@varname(m), @varname(x[2])]
 end
 
 @model binding_leaf(x=missing) = (x ~ Normal(); x)
