@@ -585,7 +585,8 @@ _isempty_node(pt::PartialTuple) = !any(_isset, pt.data)
 
 Remove the value at `vn` and everything below it, pruning nodes left empty. An index or
 field below a whole array, tuple or `NamedTuple` value removes that part of a copy. An
-absent `vn` leaves `vnt` unchanged.
+absent `vn` leaves the values unchanged; per-dimension indices skip positions beyond the
+stored extent.
 """
 function BangBang.delete!!(vnt::VarNamedTuple, vn::VarName)
     result = _delete_optic(vnt, AbstractPPL.varname_to_optic(vn))
@@ -614,18 +615,29 @@ end
 _delete_optic(x::AbstractArray, optic::AbstractPPL.Index) = _delete_optic(_split(x), optic)
 _delete_optic(x::Tuple, optic::AbstractPPL.Index) = _delete_optic(_split(x), optic)
 function _delete_optic(pa::PartialArray, optic::AbstractPPL.Index)
+    _check_index_form(pa, optic.ix, nothing; removal=true)
     coptic = AbstractPPL.concretize_top_level(optic, pa.data)
+    ix = _within_extent(pa.mask, coptic.ix)
+    ix === nothing && return pa
     pa = copy(pa)
     if coptic.child isa AbstractPPL.Iden
-        BangBang.delete!!(pa, coptic.ix...; coptic.kw...)
+        BangBang.delete!!(pa, ix...; coptic.kw...)
     else
-        i = only(getindex(LinearIndices(pa.mask), coptic.ix...; coptic.kw...))
+        i = only(getindex(LinearIndices(pa.mask), ix...; coptic.kw...))
         if pa.mask[i]
             child = _delete_optic(pa.data[i], coptic.child)
             child === nothing ? (pa.mask[i] = false) : (pa.data[i] = child)
         end
     end
     return _isempty_node(pa) ? nothing : pa
+end
+# The positions of `ix` within `mask`, or `nothing` if none; indexing checks other forms.
+function _within_extent(mask::AbstractArray, ix::Tuple)
+    checkbounds(Bool, mask, ix...) && return ix
+    inds = Base.to_indices(mask, ix)
+    length(inds) == ndims(mask) && !any(i -> i isa Base.LogicalIndex, inds) || return ix
+    kept = map((i, ax) -> filter(in(ax), vcat(i)), inds, axes(mask))
+    return any(isempty, kept) ? nothing : kept
 end
 function _delete_optic(pt::PartialTuple, optic::AbstractPPL.Index)
     i = only(_tuple_index(optic, pt.data).ix)

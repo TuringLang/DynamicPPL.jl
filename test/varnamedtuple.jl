@@ -2720,6 +2720,12 @@ end
     @test DynamicPPL.BangBang.delete!!(whole, @varname(y)) == whole
     pruned = DynamicPPL.BangBang.delete!!(partial, @varname(x[2]))
     @test isempty(keys(pruned))
+    # Positions outside the stored extent are absent; a malformed mask is not.
+    grown = setindex!!(VarNamedTuple(), 1.0, @varname(y[1]))
+    grown = setindex!!(grown, 2.0, @varname(y[2]))
+    @test keys(DynamicPPL.BangBang.delete!!(grown, @varname(y[2:3]))) == [@varname(y[1])]
+    mask = @varname(x[[true, true]])
+    @test_throws BoundsError DynamicPPL.BangBang.delete!!(partial, mask)
 
     @test overlaps(partial, @varname(x)) && overlaps(partial, @varname(x[1:2]))
     @test !overlaps(partial, @varname(x[1])) && !overlaps(partial, @varname(y))

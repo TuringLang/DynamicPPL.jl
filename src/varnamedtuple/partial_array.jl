@@ -373,8 +373,8 @@ end
 # Must throw, not report a miss, for an index that is resolved against the shape of storage
 # built without a template (`begin`, `end`, `:`), a Boolean mask whose axes differ from the
 # storage's, or an index with another number of dimensions: the element it names depends
-# on the unknown shape.
-function _check_index_form(pa::PartialArray, inds, vn)
+# on the unknown shape. A removal accepts `:`, which removes every stored position.
+function _check_index_form(pa::PartialArray, inds, vn; removal=false)
     pa.data isa GrowableArray || return nothing
     n = 0
     masks_fit = true
@@ -388,7 +388,16 @@ function _check_index_form(pa::PartialArray, inds, vn)
         end
     end
     resolved = !_has_colon_or_dynamicindex(inds)
-    resolved && masks_fit && n == ndims(pa) && return nothing
+    known = removal ? !any(i -> i isa AbstractPPL.DynamicIndex, inds) : resolved
+    known && masks_fit && n == ndims(pa) && return nothing
+    removal && throw(
+        ArgumentError(
+            "Cannot remove an index from values set with $(ndims(pa))-dimensional " *
+            "indices without a template: the elements it names depend on the array's " *
+            "unknown shape. Set the values with a template or as a whole array, or " *
+            "remove them with `:` or matching indices.",
+        ),
+    )
     throw(
         ArgumentError(
             "Cannot look up `$vn` in values set with $(ndims(pa))-dimensional indices " *
