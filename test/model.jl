@@ -1042,6 +1042,14 @@ end
         resized = with_arguments(partial, (; x=[10.0, missing, 30.0], datapoints=1:3))
         @test logjoint(resized, (; m=0.0)) ≈ lp(0.0, 2.0, xs)
     end
+    # A new element type must hold an element binding exactly, as `condition` requires.
+    inexact = condition(model, @varname(x[1]) => 0.1)
+    @test_throws "not exactly representable" with_arguments(inexact, (; x=Float32[1, 2]))
+    scalar = condition(with_arguments_demo(1.0f0; datapoints=1:1), @varname(x[1]) => 0.1)
+    @test_throws "not exactly representable" with_arguments(scalar, (; x=Float32[1]))
+    # Unchanged arguments leave the bindings as they are, in their order.
+    bound = condition(with_arguments_demo([missing, 2.0]), @varname(x[1]) => 0.5, :m => 1.0)
+    @test with_arguments(bound, DynamicPPL.arguments(bound)) == bound
 end
 
 @model deconditioned_mv(x) = x ~ MvNormal(zeros(2), I)

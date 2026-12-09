@@ -1010,15 +1010,21 @@ function with_arguments(model::Model, new::NamedTuple)
     rebuilt = foldl(Iterators.flatten(map(keys, sets)); init=rebuilt) do m, vn
         _in_arguments(m, vn) ? _unbind(Condition, m, vn) : m
     end
-    rebuilt = _bind(Condition, rebuilt, _retemplate(rebuilt, b.observed))
-    return _bind(Fix, rebuilt, _retemplate(rebuilt, b.fixed))
+    old = arguments(model)
+    rebuilt = _bind(Condition, rebuilt, _retemplate(rebuilt, old, b.observed))
+    return _bind(Fix, rebuilt, _retemplate(rebuilt, old, b.fixed))
 end
 
-# Element bindings of a resized argument array take its new storage, as new bindings would.
-function _retemplate(model::Model, values::VarNamedTuple)
+# Element bindings of an argument array whose size or type changes take its new storage, as
+# new bindings would.
+function _retemplate(model::Model, old::NamedTuple, values::VarNamedTuple)
     for sym in args_on_lhs(model)
-        _resized_argument(model, values, Val(sym)) || continue
         root = prefix(model.context, VarName{sym}())
+        arg = arguments(model)[sym]
+        node = _node_at(values, root)
+        arg isa AbstractArray &&
+            node isa VarNamedTuples.PartialArray &&
+            (size(node.data) != size(arg) || typeof(old[sym]) != typeof(arg)) || continue
         vns = filter(vn -> subsumes(root, vn), keys(values))
         bound = _make_condfix_values(model, map(vn -> vn => values[vn], vns)...)
         values = merge(BangBang.delete!!(values, root), bound)
