@@ -40,7 +40,7 @@ Let `expr` be `:(x[1])`. It is an assumption in the following cases:
     1. `x` is not among the input data to the model,
     2. `x` is among the input data to the model but with a value `missing`, or
     3. `x` is among the input data to the model with a value other than missing,
-       but `x[1]` was `missing` when evaluation started.
+       but `x[1]` was `missing` when evaluation started or is `missing` at the tilde.
 
 A non-empty array, tuple or `NamedTuple` whose entries are all `missing` counts as `missing`,
 unless `condition` binds any of it.
@@ -71,16 +71,17 @@ function isassumption(expr::Union{Expr,Symbol}, vn=make_varname_expression(expr)
 end
 
 # Evaluation writes draws into a copy of an argument that can hold `missing`, so `model.args`
-# holds it as evaluation found it: neither an earlier draw nor a write in the body changes the
-# role of an argument tilde.
+# holds it as evaluation found it: an earlier draw does not change the role of an argument
+# tilde, and a write in the body changes it only by leaving `missing` on the left.
 function _missing_at_entry(model::Model, vn::VarName, live)
+    # A live `missing` is drawn even where the argument held a value at entry. Users must
+    # not shadow an argument with a tilde variable: bindings still address the argument.
+    live === missing && return true
     arg = arguments(model)[AbstractPPL.getsym(vn)]
-    if arg isa AbstractArray && _missing_in_type(typeof(arg)) === false
-        return live === missing
-    end
+    arg isa AbstractArray && _missing_in_type(typeof(arg)) === false && return false
     entry = _entry_value(arg, AbstractPPL.concretize(AbstractPPL.getoptic(vn), arg))
     # `nothing`: the body extended the argument beyond what it held at entry.
-    entry === nothing && return live === missing
+    entry === nothing && return false
     return _allmissing(entry) &&
            !overlaps(model.bindings.observed, prefix(model.context, vn))
 end
