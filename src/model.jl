@@ -1042,10 +1042,16 @@ Base.rand(model::Model) = rand(Random.default_rng(), model)
 
 """
     logjoint(model::Model, params)
+    logjoint(model::Model, init_strategy::AbstractInitStrategy)
     logjoint(model::Model, varinfo::AbstractVarInfo)
 
 Return the log joint probability of variables `params` for the probabilistic `model`, or the
 log joint of the data in `varinfo` if provided.
+
+`params` is wrapped in `InitFromParams(params, nothing)`, so every random variable must be
+given. To control how missing values are filled, pass an `AbstractInitStrategy` instead, such
+as `InitFromParams(params, InitFromPrior())`. With a random fallback, each call draws the
+missing values afresh and scores that draw; it does not marginalise them out.
 
 Note that this probability always refers to the parameters in unlinked space, i.e., the
 return value of `logjoint` does not depend on whether `VarInfo` has been linked or not.
@@ -1075,10 +1081,12 @@ julia> # Truth.
 -9902.33787706641
 ```
 """
-function logjoint(model::Model, params)
+function logjoint(model::Model, init_strategy::AbstractInitStrategy)
     vi = VarInfo(AccumulatorTuple(LogPriorAccumulator(), LogLikelihoodAccumulator()))
-    init_strategy = InitFromParams(params, nothing)
     return getlogjoint(last(init!!(model, vi, init_strategy, UnlinkAll())))
+end
+function logjoint(model::Model, params)
+    return logjoint(model, InitFromParams(params, nothing))
 end
 function logjoint(model::Model, varinfo::AbstractVarInfo)
     return logjoint(model, get_values(varinfo))
@@ -1086,10 +1094,12 @@ end
 
 """
     logprior(model::Model, params)
+    logprior(model::Model, init_strategy::AbstractInitStrategy)
     logprior(model::Model, varinfo::AbstractVarInfo)
 
 Return the log prior probability of variables `params` for the probabilistic `model`, or the
-log prior of the data in `varinfo` if provided.
+log prior of the data in `varinfo` if provided. As with [`logjoint`](@ref), an
+`AbstractInitStrategy` can be passed in place of `params`.
 
 Note that this probability always refers to the parameters in unlinked space, i.e., the
 return value of `logprior` does not depend on whether `VarInfo` has been linked or not.
@@ -1119,10 +1129,12 @@ julia> # Truth.
 -5000.918938533205
 ```
 """
-function logprior(model::Model, params)
+function logprior(model::Model, init_strategy::AbstractInitStrategy)
     vi = VarInfo(AccumulatorTuple(LogPriorAccumulator()))
-    init_strategy = InitFromParams(params, nothing)
     return getlogprior(last(init!!(model, vi, init_strategy, UnlinkAll())))
+end
+function logprior(model::Model, params)
+    return logprior(model, InitFromParams(params, nothing))
 end
 function logprior(model::Model, varinfo::AbstractVarInfo)
     return logprior(model, get_values(varinfo))
@@ -1130,10 +1142,12 @@ end
 
 """
     loglikelihood(model::Model, params)
+    loglikelihood(model::Model, init_strategy::AbstractInitStrategy)
     loglikelihood(model::Model, varinfo::AbstractVarInfo)
 
 Return the log likelihood of variables `params` for the probabilistic `model`, or the log
-likelihood of the data in `varinfo` if provided.
+likelihood of the data in `varinfo` if provided. As with [`logjoint`](@ref), an
+`AbstractInitStrategy` can be passed in place of `params`.
 
 See also [`logjoint`](@ref) and [`logprior`](@ref).
 
@@ -1159,10 +1173,12 @@ julia> # Truth.
        logpdf(Normal(100.0, 1.0), 1.0)
 -4901.418938533205
 """
-function Distributions.loglikelihood(model::Model, params)
+function Distributions.loglikelihood(model::Model, init_strategy::AbstractInitStrategy)
     vi = VarInfo(AccumulatorTuple(LogLikelihoodAccumulator()))
-    init_strategy = InitFromParams(params, nothing)
     return getloglikelihood(last(init!!(model, vi, init_strategy, UnlinkAll())))
+end
+function Distributions.loglikelihood(model::Model, params)
+    return loglikelihood(model, InitFromParams(params, nothing))
 end
 function Distributions.loglikelihood(model::Model, varinfo::AbstractVarInfo)
     return loglikelihood(model, get_values(varinfo))
@@ -1173,15 +1189,18 @@ function predict end
 
 """
     returned(model::Model, parameters...)
+    returned(model::Model, init_strategy::AbstractInitStrategy)
 
-Initialise a `model` using the given `parameters` and return the model's return value. The
+Initialise a `model` using the given `parameters`, or the given `init_strategy`, and return
+the model's return value. The
 parameters must be provided in a format that can be wrapped in an `InitFromParams`, i.e.,
 `InitFromParams(parameters..., nothing)` must be a valid `AbstractInitStrategy` (where
 `nothing` is the fallback strategy to use if parameters are not provided).
 
-As far as DynamicPPL is concerned, `parameters` can be either a singular `NamedTuple` or an
-`AbstractDict{<:VarName}`; however this method is left flexible to allow for other packages
-that wish to extend `InitFromParams`.
+As far as DynamicPPL is concerned, `parameters` can be a singular `NamedTuple`,
+`VarNamedTuple`, `ParamsWithStats` or `AbstractDict{<:VarName}`; however this method is left
+flexible to allow for other packages that wish to extend `InitFromParams`. With a random
+fallback in `init_strategy`, each call draws the missing values afresh.
 
 # Example
 ```jldoctest
@@ -1202,19 +1221,13 @@ julia> returned(model, Dict{VarName,Float64}(@varname(m) => 2.0))
 (mp1 = 3.0,)
 ```
 """
+function returned(model::Model, init_strategy::AbstractInitStrategy)
+    return first(init!!(model, VarInfo(AccumulatorTuple()), init_strategy, UnlinkAll()))
+end
 function returned(model::Model, parameters...)
     # Note: we can't use `fix(model, parameters)` because
     # https://github.com/TuringLang/DynamicPPL.jl/issues/1097
-    return first(
-        init!!(
-            model,
-            DynamicPPL.VarInfo(DynamicPPL.AccumulatorTuple()),
-            # Use `nothing` as the fallback to ensure that any missing parameters cause an
-            # error
-            InitFromParams(parameters..., nothing),
-            UnlinkAll(),
-        ),
-    )
+    return returned(model, InitFromParams(parameters..., nothing))
 end
 
 function AbstractPPL.evaluate!!(model::Model, context::AbstractContext, vi::AbstractVarInfo)
