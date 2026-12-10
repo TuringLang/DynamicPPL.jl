@@ -45,6 +45,12 @@ macro mymodel2(ex)
     end
 end
 
+const EXPANSIONS = Ref(0)
+macro count_expansions(ex)
+    EXPANSIONS[] += 1
+    return esc(ex)
+end
+
 # Used to test sampling of immutable types.
 struct MyCoolStruct{T}
     a::T
@@ -505,6 +511,19 @@ end
             return $(@mymodel2(y ~ Uniform()))
         end
         @test demo2()() == 42
+    end
+
+    @testset "tilde roots come from the generated body" begin
+        @model interpolated_lhs(x) = ($x[1] ~ Normal(); x)
+        data = Union{Missing,Float64}[missing]
+        interpolated_lhs(data)()
+        @test ismissing(only(data))
+        @model interpolated_tilde(x, y) = ($(y ~ Normal()); x ~ Normal())
+        @test DynamicPPL.args_on_lhs(interpolated_tilde(1.0, 2.0)) == (:x,)
+
+        before = EXPANSIONS[]
+        macroexpand(@__MODULE__, :(@model counted() = @count_expansions x ~ Normal()))
+        @test EXPANSIONS[] == before + 1
     end
 
     @testset "to_submodel" begin
