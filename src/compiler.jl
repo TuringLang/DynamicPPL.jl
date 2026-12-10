@@ -63,6 +63,39 @@ function isassumption(expr::Union{Expr,Symbol}, vn=make_varname_expression(expr)
     end
 end
 
+# failsafe: a literal is never an assumption
+isassumption(expr, vn) = :(false)
+isassumption(expr) = :(false)
+
+"""
+    isdeconditioned(model::Model, vn)
+
+Return `true` if `decondition` has removed the argument observation at `vn` and no later
+`condition` has bound it again.
+"""
+function isdeconditioned(model::Model, vn::VarName)
+    vn = prefix(model.context, vn)
+    (; observed, deconditioned) = model.bindings
+    if any(m -> _covers(m, vn), deconditioned)
+        node = _node_at(observed, vn)
+        node === nothing && return true
+        _iscomplete(node) || throw(_partly_bound(vn))
+        return false
+    end
+    incomplete(m) = !_iscomplete(_node_at(observed, m))
+    any(m -> _reaches(m, vn) && any(incomplete, _marked_below(m, vn)), deconditioned) &&
+        throw(
+            ArgumentError(
+                "`$vn` is partly deconditioned: one tilde-statement cannot mix observed and latent positions",
+            ),
+        )
+    return false
+end
+
+# A record bound field by field or a growable array has no known extent, so it is never
+# complete: the argument may hold positions it lacks.
+_iscomplete(node) = node !== nothing && VarNamedTuples._covers(node, AbstractPPL.Iden())
+
 # Evaluation writes draws into a copy of an argument that can hold `missing`, so `model.args`
 # holds it as evaluation found it: an earlier draw does not change the role of an argument
 # tilde, and a write in the body changes it only by leaving `missing` on the left.
@@ -102,11 +135,7 @@ function _entry_value(x, optic::AbstractPPL.Index)
     return AbstractPPL.canview(here, x) ? _entry_value(here(x), child) : nothing
 end
 
-# failsafe: a literal is never an assumption
-isassumption(expr, vn) = :(false)
-isassumption(expr) = :(false)
-
-# The names below are those of the tilde-statement; bindings are keyed by prefixed names.
+# `vn` is the name at the tilde-statement; bindings are keyed by its prefixed form.
 hasconditioned(model::Model, vn::VarName) = _isbound(model.bindings.observed, model, vn)
 hasfixed(model::Model, vn::VarName) = _isbound(model.bindings.fixed, model, vn)
 function getconditioned(model::Model, vn::VarName)
@@ -140,35 +169,6 @@ _bound_value(value) = value
 _bound_value(value::VarNamedTuple) = map(_bound_value, NamedTuple(value))
 _bound_value(value::AbstractArray{<:Number}) = value
 _bound_value(value::AbstractArray) = map(_bound_value, value)
-
-"""
-    isdeconditioned(model::Model, vn)
-
-Return `true` if `decondition` has removed the argument observation at `vn` and no later
-`condition` has bound it again.
-"""
-function isdeconditioned(model::Model, vn::VarName)
-    vn = prefix(model.context, vn)
-    (; observed, deconditioned) = model.bindings
-    if any(m -> _covers(m, vn), deconditioned)
-        node = _node_at(observed, vn)
-        node === nothing && return true
-        _iscomplete(node) || throw(_partly_bound(vn))
-        return false
-    end
-    incomplete(m) = !_iscomplete(_node_at(observed, m))
-    any(m -> _reaches(m, vn) && any(incomplete, _marked_below(m, vn)), deconditioned) &&
-        throw(
-            ArgumentError(
-                "`$vn` is partly deconditioned: one tilde-statement cannot mix observed and latent positions",
-            ),
-        )
-    return false
-end
-
-# A record bound field by field or a growable array has no known extent, so it is never
-# complete: the argument may hold positions it lacks.
-_iscomplete(node) = node !== nothing && VarNamedTuples._covers(node, AbstractPPL.Iden())
 
 # If we're working with, say, a `Symbol`, then we're not going to `view`.
 maybe_view(x) = x
@@ -320,7 +320,7 @@ function tilde_lhs_roots!(roots, mod, expr::Expr)
     args = something(getargs_tilde(expr), getargs_dottilde(expr), Some(nothing))
     if args !== nothing
         root = first(args)
-        while Meta.isexpr(root, :ref) || Meta.isexpr(root, :.)
+        while Meta.isexpr(root, (:ref, :.))
             root = root.args[1]
         end
         root isa Symbol && push!(roots, root)
@@ -821,13 +821,8 @@ function _missing_in_type(T, depth)
     depth > 8 && return true
     T <: AbstractArray && return _missing_in_type(eltype(T), depth + 1)
     decided = map(F -> _missing_in_type(F, depth + 1), fieldtypes(T))
-    return if any(isequal(true), decided)
-        true
-    elseif any(isnothing, decided)
-        nothing
-    else
-        false
-    end
+    true in decided && return true
+    return nothing in decided ? nothing : false
 end
 @generated _missing_in_type(::Type{T}) where {T} = _missing_in_type(T, 0)
 
@@ -889,11 +884,12 @@ function transform_args(args)
 end
 
 """
-    build_output(modeldef, linenumbernode)
+    build_output(modeldef, linenumbernode, lhs_roots)
 
-Builds the output expression.
+Builds the output expression. `lhs_roots` holds the root symbols of the left-hand sides of the
+model's tilde-statements.
 """
-function build_output(modeldef, linenumbernode, lhs_roots=Symbol[])
+function build_output(modeldef, linenumbernode, lhs_roots)
     args = transform_args(modeldef[:args])
     kwargs = transform_args(modeldef[:kwargs])
 
