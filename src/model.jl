@@ -503,19 +503,17 @@ function _make_condfix_values(model::Model, values...)
         template = zero(last(values))
         values = Base.front(values)
     end
-    vnt = VarNamedTuple()
-    for v in values
-        vnt = _add_values(model, vnt, v, template)
-    end
-    return vnt
+    return _add_values(model, VarNamedTuple(), values, template)
 end
 function _add_values(model, vnt, values, template)
-    values isa Type{<:AbstractPPL.OfType} && throw(
+    return _add_values(model, vnt, VarNamedTuple(values), template)
+end
+function _add_values(model, vnt, ::Type{<:AbstractPPL.OfType}, template)
+    throw(
         ArgumentError(
             "pass at most one `@of`/`of` template, as the last positional argument"
         ),
     )
-    return _add_values(model, vnt, VarNamedTuple(values), template)
 end
 function _add_values(model, vnt, values::Union{TransformedValue,AbstractVarInfo}, template)
     throw(
@@ -565,27 +563,20 @@ end
 # Storage of element type `T` must hold `value` unchanged.
 _convert_exact(::Type, value, vn) = value
 function _convert_exact(::Type{T}, value::Number, vn) where {T<:Number}
-    _converts(T, value) || _throw_inexact(T, value, vn)
-    converted = convert(T, value)
-    isequal(converted, value) || _throw_inexact(T, value, vn)
-    return converted
+    _converts(T, value) && isequal(convert(T, value), value) ||
+        throw(ArgumentError("`$vn`: $(repr(value)) is not exactly representable as $T"))
+    return convert(T, value)
 end
 function _convert_exact(::Type{T}, value::AbstractArray, vn) where {T<:Number}
     return map(v -> _convert_exact(T, v, vn), value)
 end
-@noinline function _throw_inexact(::Type{T}, value, vn) where {T}
-    throw(ArgumentError("`$vn`: $(repr(value)) is not exactly representable as $T"))
-end
 # Whether `convert(T, value)` succeeds; Mooncake on Julia 1.10 rejects a `try` around it.
 _converts(::Type, value) = true
 function _converts(::Type{T}, value::Real) where {T<:Integer}
-    return isinteger(value) && _inrange(T, value)
+    return isinteger(value) && (!Base.hastypemax(T) || typemin(T) <= value <= typemax(T))
 end
 function _converts(::Type{T}, value::Complex) where {T<:Real}
     return isreal(value) && _converts(T, real(value))
-end
-function _inrange(::Type{T}, value) where {T}
-    return !Base.hastypemax(T) || typemin(T) <= value <= typemax(T)
 end
 
 # Storage converts written values; a conversion that changes a number is an error.
