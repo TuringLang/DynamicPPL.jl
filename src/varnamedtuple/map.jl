@@ -576,7 +576,6 @@ _split(x::AbstractArray) = PartialArray(copy(x), fill!(similar(x, Bool), true))
 _split(x::Tuple) = PartialTuple(map(TupleSlot, x))
 
 _isempty_node(x) = false
-_isempty_node(vnt::VarNamedTuple) = isempty(vnt.data)
 _isempty_node(pa::PartialArray) = !any(pa.mask)
 _isempty_node(pt::PartialTuple) = !any(_isset, pt.data)
 
@@ -615,7 +614,7 @@ end
 _delete_optic(x::AbstractArray, optic::AbstractPPL.Index) = _delete_optic(_split(x), optic)
 _delete_optic(x::Tuple, optic::AbstractPPL.Index) = _delete_optic(_split(x), optic)
 function _delete_optic(pa::PartialArray, optic::AbstractPPL.Index)
-    _check_index_form(pa, optic.ix, nothing; removal=true)
+    _check_index_form(pa, optic.ix, nothing; colon=true)
     coptic = AbstractPPL.concretize_top_level(optic, pa.data)
     ix = _within_extent(pa.mask, coptic.ix)
     ix === nothing && return pa
@@ -630,14 +629,6 @@ function _delete_optic(pa::PartialArray, optic::AbstractPPL.Index)
         end
     end
     return _isempty_node(pa) ? nothing : pa
-end
-# The positions of `ix` within `mask`, or `nothing` if none; indexing checks other forms.
-function _within_extent(mask::AbstractArray, ix::Tuple)
-    checkbounds(Bool, mask, ix...) && return ix
-    inds = Base.to_indices(mask, ix)
-    length(inds) == ndims(mask) && !any(i -> i isa Base.LogicalIndex, inds) || return ix
-    kept = map((i, ax) -> filter(in(ax), vcat(i)), inds, axes(mask))
-    return any(isempty, kept) ? nothing : kept
 end
 function _delete_optic(pt::PartialTuple, optic::AbstractPPL.Index)
     i = only(_tuple_index(optic, pt.data).ix)
@@ -659,18 +650,35 @@ overlaps(vnt::VarNamedTuple, vn::VarName) = _overlaps(vnt, AbstractPPL.varname_t
 _overlaps(x, ::AbstractPPL.Iden) = !_isempty_node(x)
 _overlaps(x, ::AbstractPPL.AbstractOptic) = true
 _overlaps(::VarNamedTuple, ::AbstractPPL.Index) = false
+# Extensions resolve fields of arrays that have them, such as `ComponentArray`s.
+_overlaps(::PartialArray, ::AbstractPPL.Property) = false
 function _overlaps(vnt::VarNamedTuple, optic::AbstractPPL.Property{S}) where {S}
     return haskey(vnt.data, S) && _overlaps(vnt.data[S], optic.child)
 end
 function _overlaps(pa::PartialArray, optic::AbstractPPL.Index)
+    _check_index_form(pa, optic.ix, nothing; colon=true)
     coptic = AbstractPPL.concretize_top_level(optic, pa.data)
-    checkbounds(Bool, pa.mask, coptic.ix...) || return false
-    inds = getindex(LinearIndices(pa.mask), coptic.ix...; coptic.kw...)
-    return any(i -> pa.mask[i] && _overlaps(pa.data[i], coptic.child), inds)
+    ix = _within_extent(pa.mask, coptic.ix)
+    ix === nothing && return false
+    # Views resolve selectors and component ranges, which `LinearIndices` does not.
+    mask = view(pa.mask, ix...; coptic.kw...)
+    data = view(pa.data, ix...; coptic.kw...)
+    return any(i -> mask[i] && _overlaps(data[i], coptic.child), eachindex(mask, data))
+end
+# The positions of `ix` within `mask`, or `nothing` if none; indexing checks other forms. A
+# range may extend past growable storage, whose extent is the largest index bound so far.
+function _within_extent(mask::AbstractArray, ix::Tuple)
+    checkbounds(Bool, mask, ix...) && return ix
+    inds = Base.to_indices(mask, ix)
+    all(i -> i isa Integer, inds) && return nothing
+    length(inds) == ndims(mask) && !any(i -> i isa Base.LogicalIndex, inds) || return ix
+    kept = map((i, ax) -> filter(in(ax), vcat(i)), inds, axes(mask))
+    return any(isempty, kept) ? nothing : kept
 end
 function _overlaps(pt::PartialTuple, optic::AbstractPPL.Index)
-    slot = _slot(pt, only(_tuple_index(optic, pt.data).ix))
-    return _isset(slot) && _overlaps(slot.value, optic.child)
+    i = only(_tuple_index(optic, pt.data).ix)
+    checkbounds(Bool, keys(pt.data), i) || return false
+    return _isset(pt.data[i]) && _overlaps(pt.data[i].value, optic.child)
 end
 
 """
@@ -690,16 +698,20 @@ function _covers(pt::PartialTuple, optic::AbstractPPL.Iden)
     return all(s -> _isset(s) && _covers(s.value, optic), pt.data)
 end
 _covers(::VarNamedTuple, ::AbstractPPL.Index) = false
+# As for `_overlaps`, extensions resolve fields of arrays.
+_covers(::PartialArray, ::AbstractPPL.Property) = false
 function _covers(vnt::VarNamedTuple, optic::AbstractPPL.Property{S}) where {S}
     return haskey(vnt.data, S) && _covers(vnt.data[S], optic.child)
 end
 function _covers(pa::PartialArray, optic::AbstractPPL.Index)
     coptic = AbstractPPL.concretize_top_level(optic, pa.data)
     checkbounds(Bool, pa.mask, coptic.ix...) || return false
-    inds = getindex(LinearIndices(pa.mask), coptic.ix...; coptic.kw...)
-    return all(i -> pa.mask[i] && _covers(pa.data[i], coptic.child), inds)
+    mask = view(pa.mask, coptic.ix...; coptic.kw...)
+    data = view(pa.data, coptic.ix...; coptic.kw...)
+    return all(i -> mask[i] && _covers(data[i], coptic.child), eachindex(mask, data))
 end
 function _covers(pt::PartialTuple, optic::AbstractPPL.Index)
-    slot = _slot(pt, only(_tuple_index(optic, pt.data).ix))
-    return _isset(slot) && _covers(slot.value, optic.child)
+    i = only(_tuple_index(optic, pt.data).ix)
+    checkbounds(Bool, keys(pt.data), i) || return false
+    return _isset(pt.data[i]) && _covers(pt.data[i].value, optic.child)
 end
