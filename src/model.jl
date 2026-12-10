@@ -349,32 +349,25 @@ false
 function AbstractPPL.condition(model::Model, values...)
     return _bind(Condition, model, _make_condfix_values(model, values...))
 end
-function AbstractPPL.condition(model::Model; values...)
-    return _bind(Condition, model, VarNamedTuple(NamedTuple(values)))
-end
+AbstractPPL.condition(model::Model; values...) = condition(model, NamedTuple(values))
 
 # ── Bindings ──────────────────────────────────────────────────────────────────
 
-# Conditioned and fixed values, one `VarNamedTuple` per role, keyed by the names that
-# `prefix(model.context, vn)` gives at the tilde-statement. Removal markers are absolute
-# names, `nothing` for all, or a `VarNamedTuple` holding `true` at removed addresses of the
-# model's own arguments; they make argument observations latent and reach the bindings of
-# submodels when the submodel is entered.
+# Each role has a `VarNamedTuple` of bound values and a tuple of removal markers. Values are
+# keyed by the names that `prefix(model.context, vn)` gives at the tilde-statement. A marker
+# is `nothing` for every name, an absolute name, or the one `VarNamedTuple` that holds `true`
+# at removed addresses of the model's own arguments. Markers make argument observations
+# latent and reach the bindings of submodels when the submodel is entered.
 const NO_BINDINGS = (;
     observed=VarNamedTuple(), fixed=VarNamedTuple(), deconditioned=(), unfixed=()
 )
 
-_values(b::NamedTuple, ::Type{Condition}) = b.observed
-_values(b::NamedTuple, ::Type{Fix}) = b.fixed
-_removals(b::NamedTuple, ::Type{Condition}) = b.deconditioned
-_removals(b::NamedTuple, ::Type{Fix}) = b.unfixed
-_other(::Type{Condition}) = Fix
-_other(::Type{Fix}) = Condition
-function _set_role(b::NamedTuple, ::Type{Condition}, values, removals)
-    return merge(b, (; observed=values, deconditioned=removals))
-end
-function _set_role(b::NamedTuple, ::Type{Fix}, values, removals)
-    return merge(b, (; fixed=values, unfixed=removals))
+# The fields that hold a role's values and its markers.
+_fields(::Type{Condition}) = (:observed, :deconditioned)
+_fields(::Type{Fix}) = (:fixed, :unfixed)
+function _with_role(model::Model, ::Type{CF}, values, markers) where {CF}
+    role = NamedTuple{_fields(CF)}((values, markers))
+    return _rebuild(model; bindings=merge(model.bindings, role))
 end
 
 _covers(marker::Nothing, ::VarName) = true
@@ -390,30 +383,50 @@ function _marked_below(markers::VarNamedTuple, vn::VarName)
     return filter(m -> subsumes(vn, m), keys(markers))
 end
 
-# The single writer of a role: `new` replaces the selected values of the same role.
+# The single writer of a role's values: `new` replaces the values it selects.
+_bind(::Type{<:ConditionOrFix}, model::Model, ::VarNamedTuple{()}) = model
 function _bind(::Type{CF}, model::Model, new::VarNamedTuple) where {CF<:ConditionOrFix}
     _check_binding(CF, model, new)
-    b = model.bindings
-    values = merge(_values(b, CF), new)
+    old, markers = model.bindings[_fields(CF)]
+    values = merge(old, new)
     map(Val.(args_on_lhs(model))) do arg
         _resized_argument(model, values, arg) && _throw_resized(model, arg)
     end
-    removals = _drop_superseded(_removals(b, CF), new)
-    return _rebuild(model; bindings=_set_role(b, CF, values, removals))
+    return _with_role(model, CF, values, _unmark(markers, new))
 end
-_bind(::Type{<:ConditionOrFix}, model::Model, ::VarNamedTuple{()}) = model
 
-# A binding at or above a marker in the marker set drops it; other markers also reach
+# A binding at or above a marked argument address unmarks it. Other markers also reach
 # submodels, so they stay.
-_drop_superseded(::Tuple{}, ::VarNamedTuple) = ()
-function _drop_superseded(markers::Tuple, new::VarNamedTuple)
+_unmark(::Tuple{}, ::VarNamedTuple) = ()
+function _unmark(markers::Tuple, new::VarNamedTuple)
     vns = keys(new)
-    superseded(k) = any(vn -> subsumes(vn, k), vns)
+    bound(k) = any(vn -> subsumes(vn, k), vns)
     markers = map(markers) do m
         m isa VarNamedTuple || return m
-        return foldl((s, k) -> superseded(k) ? BangBang.delete!!(s, k) : s, keys(m); init=m)
+        return foldl((s, k) -> bound(k) ? BangBang.delete!!(s, k) : s, keys(m); init=m)
     end
     return filter(m -> !(m isa VarNamedTuple && isempty(m)), markers)
+end
+
+# Mark `vn` as removed, unless a marker covers it. An address in the model's own arguments is
+# marked only where it removes an argument observation; any other name may reach a
+# submodel's bindings.
+function _mark(::Type{CF}, markers::Tuple, model::Model, vn::VarName) where {CF}
+    own = _is_own_argument(model, vn)
+    if own && !(CF === Condition && overlaps(_argument_observations(model), vn))
+        return markers
+    end
+    any(m -> _covers(m, vn), markers) && return markers
+    # The new marker replaces the names below it.
+    markers = filter(m -> !(m isa VarName && subsumes(vn, m)), markers)
+    own || return (markers..., vn)
+    # Marked argument addresses share one `VarNamedTuple`, so removing many elements of an
+    # argument keeps one marker type. It is copied: other models share it.
+    i = findfirst(m -> m isa VarNamedTuple, markers)
+    set = i === nothing ? VarNamedTuple() : copy(markers[i])
+    overlaps(set, vn) && (set = BangBang.delete!!(set, vn))
+    set = templated_setindex!!(set, true, vn, _binding_template(model, vn, (;)))
+    return i === nothing ? (set, markers...) : Base.setindex(markers, set, i)
 end
 
 # Only the model's own tilde-statements address an argument on the left-hand side of `~`:
@@ -422,15 +435,8 @@ function _is_own_argument(model::Model, vn::VarName)
     return AbstractPPL.getsym(_unprefixed(model, vn)) in args_on_lhs(model)
 end
 
-# A marker either removes an argument observation or may reach a submodel's bindings.
-function _needs_marker(::Type{CF}, model::Model, vn::VarName) where {CF}
-    _is_own_argument(model, vn) || return true
-    return CF === Condition && overlaps(_argument_observations(model), vn)
-end
-
-_check_binding(::Type{<:ConditionOrFix}, ::Model, ::VarNamedTuple{()}) = nothing
 function _check_binding(::Type{CF}, model::Model, new::VarNamedTuple) where {CF}
-    other = _values(model.bindings, _other(CF))
+    other = CF === Fix ? model.bindings.observed : model.bindings.fixed
     arguments = CF === Fix ? _argument_observations(model) : VarNamedTuple()
     mapreduce(&, new; init=true) do (vn, value)
         _hasmissing(value) && _throw_binding(
@@ -741,33 +747,20 @@ function AbstractPPL.decondition(model::Model, syms::Union{Symbol,VarName}...)
     return _unbind(Condition, model, syms...)
 end
 
+# Removing everything leaves the one marker that covers every name.
+function _unbind(::Type{CF}, model::Model) where {CF<:ConditionOrFix}
+    return _with_role(model, CF, VarNamedTuple(), (nothing,))
+end
 function _unbind(::Type{CF}, model::Model, syms...) where {CF<:ConditionOrFix}
-    b = model.bindings
     vns = map(s -> s isa Symbol ? VarName{s}() : s, syms)
-    if isempty(vns)
-        return _rebuild(model; bindings=_set_role(b, CF, VarNamedTuple(), (nothing,)))
-    end
-    values, markers = _values(b, CF), _removals(b, CF)
     foreach(vn -> _unprefixed(model, vn), vns)
+    values, markers = old = Tuple(model.bindings[_fields(CF)])
     for vn in vns
         overlaps(values, vn) && (values = BangBang.delete!!(values, vn))
-        _needs_marker(CF, model, vn) && !any(m -> _covers(m, vn), markers) || continue
-        names = filter(m -> !(m isa VarName && subsumes(vn, m)), markers)
-        set = something(findfirst(m -> m isa VarNamedTuple, names), 0)
-        if _is_own_argument(model, vn)
-            # One `VarNamedTuple` holds these markers, so removing many elements of an
-            # argument keeps one marker type. It is copied: other models share it.
-            old = set == 0 ? VarNamedTuple() : copy(names[set])
-            overlaps(old, vn) && (old = BangBang.delete!!(old, vn))
-            new = templated_setindex!!(old, true, vn, _binding_template(model, vn, (;)))
-            names = set == 0 ? (new, names...) : Base.setindex(names, new, set)
-        else
-            names = (names..., vn)
-        end
-        markers = names
+        markers = _mark(CF, markers, model, vn)
     end
-    values === _values(b, CF) && markers === _removals(b, CF) && return model
-    return _rebuild(model; bindings=_set_role(b, CF, values, markers))
+    (values, markers) === old && return model
+    return _with_role(model, CF, values, markers)
 end
 
 """
@@ -897,9 +890,7 @@ julia> # The difference is the missing log-probability of `m`:
 function AbstractPPL.fix(model::Model, values...)
     return _bind(Fix, model, _make_condfix_values(model, values...))
 end
-function AbstractPPL.fix(model::Model; values...)
-    return _bind(Fix, model, VarNamedTuple(NamedTuple(values)))
-end
+AbstractPPL.fix(model::Model; values...) = fix(model, NamedTuple(values))
 
 """
     unfix(model::Model)
