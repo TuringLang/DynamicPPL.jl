@@ -389,9 +389,7 @@ function _bind(::Type{CF}, model::Model, new::VarNamedTuple) where {CF<:Conditio
     _check_binding(CF, model, new)
     old, markers = model.bindings[_fields(CF)]
     values = merge(old, new)
-    map(Val.(args_on_lhs(model))) do arg
-        _resized_argument(model, values, arg) && _throw_resized(model, arg)
-    end
+    map(arg -> _check_argument_size(model, values, arg), Val.(args_on_lhs(model)))
     return _with_role(model, CF, values, _unmark(markers, new))
 end
 
@@ -437,7 +435,7 @@ end
 
 function _check_binding(::Type{CF}, model::Model, new::VarNamedTuple) where {CF}
     other = CF === Fix ? model.bindings.observed : model.bindings.fixed
-    arguments = CF === Fix ? _argument_observations(model) : VarNamedTuple()
+    observations = CF === Fix ? _argument_observations(model) : VarNamedTuple()
     mapreduce(&, new; init=true) do (vn, value)
         _hasmissing(value) && _throw_binding(
             vn,
@@ -448,34 +446,32 @@ function _check_binding(::Type{CF}, model::Model, new::VarNamedTuple) where {CF}
         overlaps(other, vn) && _throw_binding(
             vn, " is already bound in the other role; remove that binding first"
         )
-        overlaps(arguments, vn) && _throw_binding(
+        overlaps(observations, vn) && _throw_binding(
             vn, " is an argument observation; `decondition` it before fixing it"
         )
-        local_vn = _unprefixed(model, vn)
-        inargnames(local_vn, model) &&
-            !(AbstractPPL.getsym(local_vn) in args_on_lhs(model)) &&
+        inargnames(_unprefixed(model, vn), model) &&
+            !_is_own_argument(model, vn) &&
             _throw_binding(vn, " is a covariate; covariates cannot be bound")
         return true
     end
     return nothing
 end
 @noinline _throw_binding(vn, msg...) = throw(ArgumentError(string("`", vn, "`", msg...)))
-@noinline function _throw_resized(model::Model, ::Val{sym}) where {sym}
-    throw(
-        ArgumentError(
-            "a partial binding of argument `$sym` must have its size $(size(arguments(model)[sym]))",
-        ),
-    )
-end
 
 # Evaluation writes a partial binding of an argument array into a copy of the argument, so
 # the binding must have the argument's shape.
-function _resized_argument(model::Model, values::VarNamedTuple, ::Val{sym}) where {sym}
+function _check_argument_size(model::Model, values::VarNamedTuple, ::Val{sym}) where {sym}
     arg = arguments(model)[sym]
     node = _node_at(values, prefix(model.context, VarName{sym}()))
-    return arg isa AbstractArray &&
-           node isa VarNamedTuples.PartialArray &&
-           size(node.data) != size(arg)
+    arg isa AbstractArray &&
+        node isa VarNamedTuples.PartialArray &&
+        size(node.data) != size(arg) &&
+        throw(
+            ArgumentError(
+                "a partial binding of argument `$sym` must have its size $(size(arg))"
+            ),
+        )
+    return nothing
 end
 
 # `vn` relative to the model's prefix, below which every binding and removal lies.
@@ -610,17 +606,10 @@ function _binding_template(model::Model, vn::VarName, template::NamedTuple)
         node isa VarNamedTuples.PartialArray &&
             node.data isa VarNamedTuples.GrowableArray || return node
     end
-    own_prefix = last(extract_prefixes(model.context))
-    local_vn = _unprefixed(model, vn)
-    inargnames(local_vn, model) || return NoTemplate()
-    arg = merge(model.args, model.defaults)[AbstractPPL.getsym(local_vn)]
+    name = AbstractPPL.getsym(_unprefixed(model, vn))
+    arg = get(arguments(model), name, nothing)
     arg isa Union{AbstractArray,Tuple,NamedTuple} && !_isabsent(arg) || return NoTemplate()
-    local_template = NamedTuple{(AbstractPPL.getsym(local_vn),)}((arg,))
-    return if own_prefix === nothing
-        arg
-    else
-        _nest(AbstractPPL.getoptic(own_prefix), local_template)
-    end
+    return _nest(AbstractPPL.getoptic(prefix(model.context, VarName{name}())), arg)
 end
 _nest(::AbstractPPL.Iden, x) = x
 function _nest(optic::AbstractPPL.Property{S}, x) where {S}
@@ -630,10 +619,9 @@ end
 # Argument observations as listed by `conditioned`: the entries of each argument on the
 # left-hand side of `~` that a tilde observes, under the model's prefix, less removed addresses.
 function _argument_observations(model::Model)
-    values = merge(model.args, model.defaults)
     vnt = VarNamedTuple()
     for sym in args_on_lhs(model)
-        value = values[sym]
+        value = arguments(model)[sym]
         _isabsent(value) && continue
         vnt = _set_observed!!(vnt, value, VarName{sym}(), value)
     end
@@ -1341,7 +1329,6 @@ function _write_bound(dest, node::VarNamedTuple)
     end
     return dest
 end
-_touches(::VarNamedTuple{()}, ::Tuple{}, ::VarName) = false
 function _touches(values::VarNamedTuple, markers::Tuple, vn::VarName)
     return overlaps(values, vn) || any(m -> _reaches(m, vn), markers)
 end
