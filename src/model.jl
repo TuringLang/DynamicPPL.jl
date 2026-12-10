@@ -647,11 +647,12 @@ arguments(model::Model) = merge(model.args, model.defaults)
 
 # ── Bindings ──────────────────────────────────────────────────────────────────
 
-# Each role has a `VarNamedTuple` of bound values and a tuple of removal markers. Values are
-# keyed by the names that `prefix(model.context, vn)` gives at the tilde-statement. A marker
-# is `nothing` for every name, an absolute name, or the one `VarNamedTuple` that holds `true`
-# at removed addresses of the model's own arguments. Markers make argument observations
-# latent and reach the bindings of submodels when the submodel is entered.
+# Each role, `Condition` and `Fix`, has a `VarNamedTuple` of bound values and a tuple of
+# removal markers; no name is bound in both roles. Values are keyed by the names that
+# `prefix(model.context, vn)` gives at the tilde-statement. A marker is `nothing` for every
+# name, an absolute name, or the one `VarNamedTuple` that holds `true` at removed addresses
+# of the model's own arguments. Markers make argument observations latent and reach the
+# bindings of submodels when the submodel is entered.
 const NO_BINDINGS = (;
     observed=VarNamedTuple(), fixed=VarNamedTuple(), deconditioned=(), unfixed=()
 )
@@ -664,7 +665,7 @@ function _with_role(model::Model, ::Type{CF}, values, markers) where {CF}
     return _rebuild(model; bindings=merge(model.bindings, role))
 end
 
-# The single writer of a role's values: `new` replaces the values it selects.
+# Values enter a role only here, where every input is checked.
 _bind(::Type{<:ConditionOrFix}, model::Model, ::VarNamedTuple{()}) = model
 function _bind(::Type{CF}, model::Model, new::VarNamedTuple) where {CF<:ConditionOrFix}
     _check_binding(CF, model, new)
@@ -708,14 +709,12 @@ _hasmissing(::AbstractArray{<:Number}) = false
 function _check_argument_size(model::Model, values::VarNamedTuple, ::Val{sym}) where {sym}
     arg = arguments(model)[sym]
     node = _node_at(values, prefix(model.context, VarName{sym}()))
-    arg isa AbstractArray &&
-        node isa VarNamedTuples.PartialArray &&
-        size(node.data) != size(arg) &&
-        throw(
-            ArgumentError(
-                "a partial binding of argument `$sym` must have its size $(size(arg))"
-            ),
-        )
+    arg isa AbstractArray && node isa VarNamedTuples.PartialArray || return nothing
+    size(node.data) == size(arg) || throw(
+        ArgumentError(
+            "a partial binding of argument `$sym` must have its size $(size(arg))"
+        ),
+    )
     return nothing
 end
 
@@ -735,6 +734,7 @@ function _unbind(::Type{CF}, model::Model, syms...) where {CF<:ConditionOrFix}
     return _with_role(model, CF, values, markers)
 end
 
+# A marker covers `vn` when it removes all of it, and reaches `vn` when it removes any part.
 _covers(marker::Nothing, ::VarName) = true
 _covers(marker::VarName, vn::VarName) = subsumes(marker, vn)
 _covers(markers::VarNamedTuple, vn::VarName) = VarNamedTuples.covers(markers, vn)
@@ -1270,7 +1270,7 @@ function prepare_model_argument(model::Model, name::VarName, value)
     _iswhole(observed) && return observed
     _iswhole(fixed) && return fixed
     base = if _isabsent(value)
-        something(_storage(observed), _storage(fixed), Some(value))
+        something(_storage(observed), _storage(fixed), value)
     elseif value === arguments(model)[AbstractPPL.getsym(name)]
         deepcopy(value)
     else
@@ -1296,7 +1296,7 @@ end
 _storage(node) = nothing
 function _storage(node::VarNamedTuples.PartialArray)
     node.data isa VarNamedTuples.GrowableArray && return nothing
-    return Some(fill!(similar(node.data, Union{Missing,eltype(node.data)}), missing))
+    return fill!(similar(node.data, Union{Missing,eltype(node.data)}), missing)
 end
 
 # Write the set positions of a binding node into `dest`.
