@@ -60,6 +60,8 @@ that `m` leaves unbound, and `names(o)` are their `VarName`s.
   - C4: `condition` returns a new model and leaves `m` unchanged.
   - F1: `fixed(fix(m, p))` contains `p`.
   - F2: `unfix(fix(m, p), names(p)...) ≃ m`.
+  - R1: `decondition(m, vn)` either throws `ArgumentError` or leaves nothing at or below
+    `vn` conditioned and the bindings outside `vn` unchanged; likewise `unfix`.
   - D1: a fixed variable contributes no density; an observed one contributes its log
     likelihood at the bound value.
   - X1, X2: `fix` of an observed address and `condition` of a fixed one throw
@@ -79,8 +81,8 @@ that `m` leaves unbound, and `names(o)` are their `VarName`s.
 
 Provisional: this interface may change when it moves to AbstractPPL. DynamicPPL's `Model`
 does not yet satisfy C3 for a binding inside an earlier one, D1 for a variable passed as
-`missing`, X1, X2, A1–A4 or U1, and has no methods for [`arguments`](@ref) or
-[`with_arguments`](@ref).
+`missing`, R1 for an address inside a bound value, X1, X2, A1–A4 or U1, and has no methods
+for [`arguments`](@ref) or [`with_arguments`](@ref).
 """
 function conditioned end
 
