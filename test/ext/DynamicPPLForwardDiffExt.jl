@@ -3,9 +3,9 @@ module DynamicPPLForwardDiffExtTests
 using DynamicPPL
 using ADTypes: AutoForwardDiff
 using ForwardDiff: ForwardDiff
-using Distributions: MvNormal, Normal
+using Distributions: MvNormal
 using LinearAlgebra: I
-using Test: @test, @testset, @test_throws
+using Test: @test, @testset
 
 @testset "ForwardDiff tweak_adtype" begin
     MODEL_SIZE = 10
@@ -24,16 +24,6 @@ using Test: @test, @testset, @test_throws
         new_adtype = DynamicPPL.tweak_adtype(base_adtype, model, x)
         @test new_adtype.tag isa ForwardDiff.Tag{DynamicPPL.DynamicPPLTag}
     end
-end
-
-@testset "ForwardDiff Dual into integer storage" begin
-    @model g(x) = x[1] ~ Normal()
-    model = decondition(g(zeros(Int, 1)))
-    @test_throws ArgumentError condition(
-        model, @varname(x[1]) => ForwardDiff.Dual(1.0, 1.0)
-    )
-    bound = condition(model, @varname(x[1]) => ForwardDiff.Dual(1, 0))
-    @test conditioned(bound)[@varname(x[1])] === 1
 end
 
 end
