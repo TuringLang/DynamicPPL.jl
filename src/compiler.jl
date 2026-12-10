@@ -888,13 +888,6 @@ function transform_args(args)
     return map(Base.splat(MacroTools.combinearg), splitargs)
 end
 
-function namedtuple_from_splitargs(splitargs)
-    names = map(first, splitargs)
-    names_expr = Expr(:tuple, map(QuoteNode, names)...)
-    vals = Expr(:tuple, map(first, splitargs)...)
-    return :(NamedTuple{$names_expr}($vals))
-end
-
 """
     build_output(modeldef, linenumbernode)
 
@@ -917,9 +910,8 @@ function build_output(modeldef, linenumbernode, lhs_roots=Symbol[])
         map(evaluator_arg, args),
     )
     # The evaluator takes a keyword splat as one keyword; the body still sees `Base.Pairs`.
-    kwargs_split = map(MacroTools.splitarg, kwargs)
-    kwsplats = [name for (name, _, is_splat, _) in kwargs_split if is_splat]
-    evaluatordef[:kwargs] = [s[3] ? s[1] : arg for (arg, s) in zip(kwargs, kwargs_split)]
+    kwsplats = [arg.args[1] for arg in kwargs if Meta.isexpr(arg, :...)]
+    evaluatordef[:kwargs] = [Meta.isexpr(arg, :...) ? arg.args[1] : arg for arg in kwargs]
 
     # Replace the user-provided function body with the version created by DynamicPPL.
     # We use `MacroTools.@q begin ... end` instead of regular `quote ... end` to ensure
@@ -947,11 +939,10 @@ function build_output(modeldef, linenumbernode, lhs_roots=Symbol[])
         throw(ArgumentError("unsupported format of model function"))
     end
 
-    args_split = map(MacroTools.splitarg, args)
-    args_nt = namedtuple_from_splitargs(args_split)
+    arg_names = map(first ∘ MacroTools.splitarg, args)
+    kwargs_split = map(MacroTools.splitarg, kwargs)
     kwargs_inclusion = map(splitarg_to_expr, kwargs_split)
-    arg_names = vcat(map(first, args_split), map(first, kwargs_split))
-    args_on_lhs = Tuple(unique(filter(in(lhs_roots), arg_names)))
+    args_on_lhs = Tuple(intersect(vcat(arg_names, map(first, kwargs_split)), lhs_roots))
 
     # Update the function body of the user-specified model.
     # We use `MacroTools.@q begin ... end` instead of regular `quote ... end` to ensure
@@ -961,9 +952,8 @@ function build_output(modeldef, linenumbernode, lhs_roots=Symbol[])
         $(linenumbernode)
         return $(DynamicPPL.Model){false}(
             $name,
-            $args_nt,
-            (; $(kwargs_inclusion...)),
-            $(DynamicPPL.DefaultContext)();
+            (; $(arg_names...)),
+            (; $(kwargs_inclusion...));
             args_on_lhs=$(Val(args_on_lhs)),
         )
     end
