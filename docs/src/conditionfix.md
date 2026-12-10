@@ -274,6 +274,7 @@ outer(1.0, 0.0)(Xoshiro(1))
 The parent returns the child's return value, which is the observation `1.0`.
 
 Parent bindings and removals reach the child at its address, including for a child constructed in the parent's body.
+A child constructed in the parent's body takes its bindings and removals anew on every evaluation, whether the parent or the body applies them; to derive them once, build the child outside and pass it in, as in `@model outer(sub) = a ~ to_submodel(sub)` with `outer(decondition(g(x), @varname(x[2])))`.
 A parent binding cannot replace a binding that the child holds, including an observation through its arguments, even in the same role.
 That throws when the child is reached; remove the child's binding first:
 
@@ -317,6 +318,8 @@ We have already used `decondition` to change a variable's role.
 `decondition(model, names...)` and `unfix(model, names...)` remove the selected role from the model and from its submodels, including those it constructs during evaluation.
 With no names, they remove all bindings in that role.
 Removing a whole name covers its descendants; removing one indexed position does not remove its siblings.
+A bound value is removed whole: after `condition(m; y=y_data)`, removing `@varname(y[1])` throws an `ArgumentError`.
+To remove elements one by one, bind them separately.
 
 ```@example conditionfix
 @assert isempty(conditioned(decondition(observed)))

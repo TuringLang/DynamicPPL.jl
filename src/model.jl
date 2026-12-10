@@ -401,8 +401,9 @@ julia> # `decondition` without any symbols will `decondition` all variables.
 true
 ```
 
-Deconditioning part of a conditioned variable makes that part latent and keeps the rest
-observed:
+Removing a name removes every value bound at or below it. Removing part of a value bound
+whole, such as `m[1]` of `m`, throws an `ArgumentError`; bind the elements by index, as
+below, to remove them one by one. Argument observations can be made latent in part.
 
 ```jldoctest decondition
 julia> @model function demo_mv(::Type{TV}=Float64) where {TV}
@@ -413,7 +414,11 @@ julia> @model function demo_mv(::Type{TV}=Float64) where {TV}
        end
 demo_mv (generic function with 3 methods)
 
-julia> conditioned_model = condition(demo_mv(), @varname(m) => [1.0, 2.0]);
+julia> using DynamicPPL.AbstractPPL: @of, of
+
+julia> conditioned_model = condition(
+           demo_mv(), @varname(m[1:2]) => [1.0, 2.0], @of(m = of(Array, 2))
+       );
 
 julia> deconditioned_model = decondition(conditioned_model, @varname(m[1]));
 
@@ -723,15 +728,95 @@ function _unbind(::Type{CF}, model::Model) where {CF<:ConditionOrFix}
     return _with_role(model, CF, VarNamedTuple(), (nothing,))
 end
 function _unbind(::Type{CF}, model::Model, syms...) where {CF<:ConditionOrFix}
-    vns = map(s -> s isa Symbol ? VarName{s}() : s, syms)
-    foreach(vn -> _unprefixed(model, vn), vns)
+    vns = Iterators.flatten(
+        map(s -> _removal_addresses(model, s isa Symbol ? VarName{s}() : s), syms)
+    )
     values, markers = old = Tuple(model.bindings[_fields(CF)])
     for vn in vns
-        overlaps(values, vn) && (values = BangBang.delete!!(values, vn))
+        values = _remove(values, vn)
         markers = _mark(CF, markers, model, vn)
     end
     (values, markers) === old && return model
     return _with_role(model, CF, values, markers)
+end
+
+# Names compare by `subsumes`, which cannot resolve `begin` and `end` and reads a Boolean mask
+# as integers. Both resolve against the model argument they index, the only value of known
+# shape, and a mask becomes an address for each position it selects. Elsewhere the name stays
+# as given: it may name a submodel's argument, against which the submodel resolves it.
+function _removal_addresses(model::Model, vn::VarName)
+    vn = _resolved(model, vn)
+    local_vn = _unprefixed(model, vn)
+    _needs_shape(AbstractPPL.getoptic(local_vn)) || return (vn,)
+    arg = get(arguments(model), AbstractPPL.getsym(local_vn), missing)
+    _isabsent(arg) && return (vn,)
+    # Indexing the argument checks a mask's shape, as Julia does.
+    part = AbstractPPL.getoptic(local_vn)(arg)
+    mark = part isa AbstractArray ? map(Returns(true), part) : true
+    local_vns = keys(templated_setindex!!(VarNamedTuple(), mark, local_vn, arg))
+    return map(v -> _with_own_prefix(model, v), local_vns)
+end
+# `vn` with `begin` and `end` resolved against the model argument it indexes, if any.
+function _resolved(model::Model, vn::VarName)
+    local_vn = _unprefixed(model, vn)
+    _needs_shape(AbstractPPL.getoptic(local_vn)) || return vn
+    arg = get(arguments(model), AbstractPPL.getsym(local_vn), missing)
+    _isabsent(arg) && return vn
+    return _with_own_prefix(model, AbstractPPL.concretize(local_vn, arg))
+end
+function _with_own_prefix(model::Model, vn::VarName)
+    own_prefix = last(extract_prefixes(model.context))
+    return own_prefix === nothing ? vn : AbstractPPL.prefix(vn, own_prefix)
+end
+_needs_shape(::AbstractPPL.Iden) = false
+_needs_shape(optic::AbstractPPL.Property) = _needs_shape(optic.child)
+function _needs_shape(optic::AbstractPPL.Index)
+    shaped(i) = i isa AbstractPPL.DynamicIndex || i isa AbstractArray{Bool}
+    return any(shaped, optic.ix) || _needs_shape(optic.child)
+end
+
+# Remove the values bound at or below `vn`.
+function _remove(values::VarNamedTuple, vn::VarName)
+    optic = AbstractPPL.Property{AbstractPPL.getsym(vn)}(AbstractPPL.getoptic(vn))
+    _indexes_record(values, optic) && throw(
+        ArgumentError(
+            "`$vn` indexes a value bound field by field; remove its fields by name"
+        ),
+    )
+    overlaps(values, vn) || return values
+    _needs_shape(AbstractPPL.getoptic(vn)) && throw(
+        ArgumentError(
+            "`$vn`: `begin`, `end` and Boolean masks resolve only against the value of a " *
+            "model argument; name the positions instead",
+        ),
+    )
+    kept = _without(values, k -> subsumes(vn, k))
+    # Throw rather than split a stored value: splitting blocks, records or values of unknown
+    # extent can remove more or less than `vn` names.
+    overlaps(kept, vn) && _throw_part_of_binding(vn, kept)
+    return kept
+end
+# A record bound field by field has no positions, so an index into it, such as `x[1]` of a
+# `ComponentVector` bound as `x.a` and `x.b`, would otherwise match nothing.
+_indexes_record(node, optic) = false
+_indexes_record(::VarNamedTuple, ::AbstractPPL.Index) = true
+function _indexes_record(node::VarNamedTuple, optic::AbstractPPL.Property{S}) where {S}
+    return haskey(node.data, S) && _indexes_record(node.data[S], optic.child)
+end
+# `values` itself when nothing is dropped: models compare their bindings by identity.
+function _without(values::VarNamedTuple, drop)
+    ks = keys(values)
+    return any(drop, ks) ? subset(values, filter(!drop, ks)) : values
+end
+@noinline function _throw_part_of_binding(vn, values)
+    reached = filter(k -> overlaps(subset(values, (k,)), vn), keys(values))
+    throw(
+        ArgumentError(
+            "`$vn` reaches the value bound at `$(join(reached, "`, `"))` without naming " *
+            "that address or one above it; remove that value by its address, or bind its " *
+            "parts separately to remove them one by one",
+        ),
+    )
 end
 
 # A marker covers `vn` when it removes all of it, and reaches `vn` when it removes any part.
@@ -741,11 +826,12 @@ _covers(markers::VarNamedTuple, vn::VarName) = VarNamedTuples.covers(markers, vn
 _reaches(::Nothing, ::VarName) = true
 _reaches(marker::VarName, vn::VarName) = subsumes(marker, vn) || subsumes(vn, marker)
 _reaches(markers::VarNamedTuple, vn::VarName) = overlaps(markers, vn)
-# The marked addresses at or below `vn`.
+# The marked addresses within `vn`. Marked argument addresses are compared by storage, as
+# `_reaches` compares them: a field of a `ComponentVector` is stored by index.
 _marked_below(::Nothing, ::VarName) = ()
 _marked_below(marker::VarName, vn::VarName) = subsumes(vn, marker) ? (marker,) : ()
 function _marked_below(markers::VarNamedTuple, vn::VarName)
-    return filter(m -> subsumes(vn, m), keys(markers))
+    return filter(k -> overlaps(subset(markers, (k,)), vn), keys(markers))
 end
 
 # A binding at or above a marked argument address unmarks it. Other markers also reach
@@ -754,10 +840,7 @@ _unmark(::Tuple{}, ::VarNamedTuple) = ()
 function _unmark(markers::Tuple, new::VarNamedTuple)
     vns = keys(new)
     bound(k) = any(vn -> subsumes(vn, k), vns)
-    markers = map(markers) do m
-        m isa VarNamedTuple || return m
-        return foldl((s, k) -> bound(k) ? BangBang.delete!!(s, k) : s, keys(m); init=m)
-    end
+    markers = map(m -> m isa VarNamedTuple ? _without(m, bound) : m, markers)
     return filter(m -> !(m isa VarNamedTuple && isempty(m)), markers)
 end
 
@@ -772,13 +855,18 @@ function _mark(::Type{CF}, markers::Tuple, model::Model, vn::VarName) where {CF}
     any(m -> _covers(m, vn), markers) && return markers
     # The new marker replaces the names below it.
     markers = filter(m -> !(m isa VarName && subsumes(vn, m)), markers)
-    own || return (markers..., vn)
-    # Marked argument addresses share one `VarNamedTuple`, so removing many elements of an
-    # argument keeps one marker type. It is copied: other models share it.
+    return own ? _mark_argument(markers, model, vn) : (markers..., vn)
+end
+# Marked argument addresses share one `VarNamedTuple`, so removing many elements of an
+# argument keeps one marker type. It is copied: other models share it. A range is marked
+# element by element: a later mark that overlaps a block would replace all of it.
+function _mark_argument(markers::Tuple, model::Model, vn::VarName)
     i = findfirst(m -> m isa VarNamedTuple, markers)
     set = i === nothing ? VarNamedTuple() : copy(markers[i])
-    overlaps(set, vn) && (set = BangBang.delete!!(set, vn))
-    set = templated_setindex!!(set, true, vn, _binding_template(model, vn, (;)))
+    local_vn = _unprefixed(model, vn)
+    part = AbstractPPL.getoptic(local_vn)(arguments(model)[AbstractPPL.getsym(local_vn)])
+    mark = part isa AbstractArray ? map(Returns(true), part) : true
+    set = templated_setindex!!(set, mark, vn, _argument_template(model, vn))
     return i === nothing ? (set, markers...) : Base.setindex(markers, set, i)
 end
 
@@ -806,27 +894,56 @@ function _argument_observations(model::Model)
     for sym in args_on_lhs(model)
         value = arguments(model)[sym]
         _isabsent(value) && continue
-        vnt = _set_observed!!(vnt, value, VarName{sym}(), value)
+        vnt = _set_observed!!(vnt, value, VarName{sym}(), value, model)
     end
-    vnt = _prefix_values(vnt, last(extract_prefixes(model.context)))
-    return _remove_all(vnt, model.bindings.deconditioned)
+    return _prefix_values(vnt, last(extract_prefixes(model.context)))
 end
-# Set `x` at `vn`, less its entries that `_missing_at_entry` treats as `missing`.
-function _set_observed!!(vnt, x, vn, template)
-    _allmissing(x) && return vnt
-    _anymissing(x) || return templated_setindex!!(vnt, x, vn, template)
-    if x isa AbstractArray && !any(e -> _anymissing(e) && !_allmissing(e), x)
-        mask = map(!_allmissing, x)
-        return templated_setindex!!(
-            vnt, VarNamedTuples.PartialArray(copy(x), mask), vn, template
-        )
+# Set `x` at `vn`, less its entries that `_missing_at_entry` treats as `missing` and the
+# addresses that `decondition` removed.
+function _set_observed!!(vnt, x, vn, template, model)
+    pvn, markers = prefix(model.context, vn), model.bindings.deconditioned
+    (_allmissing(x) || any(m -> _covers(m, pvn), markers)) && return vnt
+    removed = any(m -> _reaches(m, pvn), markers)
+    _anymissing(x) || removed || return templated_setindex!!(vnt, x, vn, template)
+    # An array whose entries are each kept or dropped whole is set in one step.
+    cut = x isa AbstractArray ? _removed_entries(markers, pvn, x) : nothing
+    if cut !== nothing
+        keep = map((e, c) -> !c && !_allmissing(e), x, cut)
+        if !any(i -> keep[i] && _anymissing(x[i]), eachindex(x))
+            return templated_setindex!!(
+                vnt, VarNamedTuples.PartialArray(copy(x), keep), vn, template
+            )
+        end
     end
     for (k, e) in _entries(x)
         vnt = _set_observed!!(
-            vnt, e, AbstractPPL.append_optic(vn, _child_optic(k)), template
+            vnt, e, AbstractPPL.append_optic(vn, _child_optic(k)), template, model
         )
     end
     return vnt
+end
+# The entries of the array `x` at `vn` that markers remove whole, or `nothing` if a marker
+# removes part of an entry.
+function _removed_entries(markers::Tuple, vn::VarName, x::AbstractArray)
+    cut = fill!(similar(x, Bool), false)
+    for m in markers
+        _reaches(m, vn) && !_cut!(cut, m, vn) && return nothing
+    end
+    return cut
+end
+# Set the entries of `cut` that an argument marker removes whole; `false` if it removes part
+# of an entry. A name marker never reaches an argument in part: `inherit_bindings` turns a
+# parent's name within a submodel argument into the submodel's argument marker.
+_cut!(cut, marker, vn) = false
+function _cut!(cut::AbstractArray{Bool}, markers::VarNamedTuple, vn::VarName)
+    node = _node_at(markers, vn)
+    node isa VarNamedTuples.PartialArray && axes(node.mask) == axes(cut) || return false
+    for i in eachindex(cut)
+        node.mask[i] || continue
+        VarNamedTuples._covers(node.data[i], AbstractPPL.Iden()) || return false
+        cut[i] = true
+    end
+    return true
 end
 function _anymissing(x)
     x === missing && return true
@@ -880,7 +997,7 @@ function _retemplate(model::Model, old::NamedTuple, values::VarNamedTuple)
             (size(node.data) != size(arg) || typeof(old[sym]) != typeof(arg)) || continue
         vns = filter(vn -> subsumes(root, vn), keys(values))
         bound = _make_condfix_values(model, map(vn -> vn => values[vn], vns)...)
-        values = merge(BangBang.delete!!(values, root), bound)
+        values = merge(_without(values, k -> subsumes(root, k)), bound)
     end
     return values
 end
@@ -966,6 +1083,9 @@ function _binding_template(model::Model, vn::VarName, template::NamedTuple)
         node isa VarNamedTuples.PartialArray &&
             node.data isa VarNamedTuples.GrowableArray || return node
     end
+    return _argument_template(model, vn)
+end
+function _argument_template(model::Model, vn::VarName)
     name = AbstractPPL.getsym(_unprefixed(model, vn))
     arg = get(arguments(model), name, nothing)
     arg isa Union{AbstractArray,Tuple,NamedTuple} && !_isabsent(arg) || return NoTemplate()
