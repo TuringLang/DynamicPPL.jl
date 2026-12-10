@@ -55,17 +55,10 @@ function isassumption(expr::Union{Expr,Symbol}, vn=make_varname_expression(expr)
     return quote
         if $(DynamicPPL.inargnames)($vn, __model__) &&
             !$(DynamicPPL.inmissings)($vn, __model__)
-            $(DynamicPPL.isdeconditioned)(
-                __model__, $(DynamicPPL.prefix)(__model__.context, $vn)
-            ) || $(DynamicPPL._missing_at_entry)(__model__, $vn, $(maybe_view(expr)))
-        elseif $(DynamicPPL.inargnames)($vn, __model__)
-            !$(DynamicPPL.isconditioned_argument)(
-                __model__, $(DynamicPPL.prefix)(__model__.context, $vn)
-            )
+            $(DynamicPPL.isdeconditioned)(__model__, $vn) ||
+                $(DynamicPPL._missing_at_entry)(__model__, $vn, $(maybe_view(expr)))
         else
-            !$(DynamicPPL.hasconditioned)(
-                __model__, $(DynamicPPL.prefix)(__model__.context, $vn)
-            )
+            !$(DynamicPPL.hasconditioned)(__model__, $vn)
         end
     end
 end
@@ -113,33 +106,28 @@ end
 isassumption(expr, vn) = :(false)
 isassumption(expr) = :(false)
 
-isfixed(expr, vn) = false
-function isfixed(::Union{Symbol,Expr}, vn)
-    return quote
-        if $(DynamicPPL.inargnames)($vn, __model__)
-            $(DynamicPPL.isfixed_argument)(
-                __model__, $(DynamicPPL.prefix)(__model__.context, $vn)
-            )
-        else
-            $(DynamicPPL.hasfixed)(__model__, $(DynamicPPL.prefix)(__model__.context, $vn))
-        end
-    end
+# The names below are those of the tilde-statement; bindings are keyed by prefixed names.
+hasconditioned(model::Model, vn::VarName) = _isbound(model.bindings.observed, model, vn)
+hasfixed(model::Model, vn::VarName) = _isbound(model.bindings.fixed, model, vn)
+function getconditioned(model::Model, vn::VarName)
+    return _bound_value(model.bindings.observed[prefix(model.context, vn)])
+end
+function getfixed(model::Model, vn::VarName)
+    return _bound_value(model.bindings.fixed[prefix(model.context, vn)])
 end
 
-# The argument supplies whatever its binding leaves unbound, so only a complete binding binds
+# An argument supplies whatever its binding leaves unbound, so only a complete binding binds
 # it; a local record bound field by field is instead the whole record.
-function isfixed_argument(model::Model, vn::VarName)
-    _check_complete(model.bindings.fixed, vn)
-    return hasfixed(model, vn)
-end
-function isconditioned_argument(model::Model, vn::VarName)
-    _check_complete(model.bindings.observed, vn)
-    return hasconditioned(model, vn)
-end
-function _check_complete(values::VarNamedTuple, vn::VarName)
-    node = _node_at(values, vn)
-    node === nothing || _iscomplete(node) || throw(_partly_bound(vn))
-    return nothing
+_isbound(::VarNamedTuple{()}, ::Model, ::VarName) = false
+function _isbound(values::VarNamedTuple, model::Model, vn::VarName)
+    pvn = prefix(model.context, vn)
+    if inargnames(vn, model)
+        node = _node_at(values, pvn)
+        node === nothing || _iscomplete(node) || throw(_partly_bound(pvn))
+    end
+    haskey(values, pvn) && return true
+    overlaps(values, pvn) && throw(_partly_bound(pvn))
+    return false
 end
 function _partly_bound(vn::VarName)
     return ArgumentError(
@@ -147,23 +135,11 @@ function _partly_bound(vn::VarName)
     )
 end
 
-hasconditioned(model::Model, vn::VarName) = _hasbinding(model.bindings.observed, vn)
-getconditioned(model::Model, vn::VarName) = _bound_value(model.bindings.observed[vn])
-hasfixed(model::Model, vn::VarName) = _hasbinding(model.bindings.fixed, vn)
-getfixed(model::Model, vn::VarName) = _bound_value(model.bindings.fixed[vn])
-
 # A record bound field by field is stored as a namespace; the tilde needs the record.
 _bound_value(value) = value
 _bound_value(value::VarNamedTuple) = map(_bound_value, NamedTuple(value))
 _bound_value(value::AbstractArray{<:Number}) = value
 _bound_value(value::AbstractArray) = map(_bound_value, value)
-
-_hasbinding(::VarNamedTuple{()}, ::VarName) = false
-function _hasbinding(values::VarNamedTuple, vn::VarName)
-    haskey(values, vn) && return true
-    overlaps(values, vn) && throw(_partly_bound(vn))
-    return false
-end
 
 """
     isdeconditioned(model::Model, vn)
@@ -172,6 +148,7 @@ Return `true` if `decondition` has removed the argument observation at `vn` and 
 `condition` has bound it again.
 """
 function isdeconditioned(model::Model, vn::VarName)
+    vn = prefix(model.context, vn)
     (; observed, deconditioned) = model.bindings
     if any(m -> _covers(m, vn), deconditioned)
         node = _node_at(observed, vn)
@@ -605,17 +582,13 @@ function generate_tilde(left, right)
         $dist = $right
         $vn = $(make_varname_expression(left))
         # A fixed variable never reaches the assumption checks, which can reject its removals.
-        if !($dist isa $(DynamicPPL.Submodel)) && $(DynamicPPL.isfixed(left, vn))
+        if !($dist isa $(DynamicPPL.Submodel)) && $(DynamicPPL.hasfixed)(__model__, $vn)
             # $left may not be a simple varname, it might be x.a or x[1], in which case we
             # need to use the tilde setter to safely set it.
             $(assign_or_set!!(
                 left,
                 :($(DynamicPPL._check_fixed_tilde_size)(
-                    $(DynamicPPL.getfixed)(
-                        __model__, $(DynamicPPL.prefix)(__model__.context, $vn)
-                    ),
-                    $dist,
-                    $vn,
+                    $(DynamicPPL.getfixed)(__model__, $vn), $dist, $vn
                 )),
                 vn,
             ))
@@ -640,9 +613,7 @@ function generate_tilde(left, right)
                     !$(DynamicPPL.inmissings)($vn, __model__)
                     $(DynamicPPL._observed_argument)($(maybe_view(left)), __model__, $vn)
                 else
-                    $(DynamicPPL.getconditioned)(
-                        __model__, $(DynamicPPL.prefix)(__model__.context, $vn)
-                    )
+                    $(DynamicPPL.getconditioned)(__model__, $vn)
                 end
 
             $value, __varinfo__ = $(DynamicPPL.tilde_observe!!)(
@@ -672,11 +643,8 @@ function _observed_argument(
             "`$(prefix(model.context, vn))`: a tilde-statement over a whole container cannot impute `missing` argument entries; write one tilde-statement per imputed entry, or `decondition` the whole argument",
         ),
     )
-    return _nonmissing(value)
-end
-# Densities reject a `Missing` element type even when no entry is `missing`.
-_nonmissing(value) = value
-function _nonmissing(value::AbstractArray)
+    # Densities reject a `Missing` element type even when no entry is `missing`.
+    value isa AbstractArray || return value
     return convert(AbstractArray{nonmissingtype(eltype(value))}, value)
 end
 
