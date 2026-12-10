@@ -206,14 +206,15 @@ function inherit_bindings(
     _check_disjoint(pb.observed, fixed)
     _check_disjoint(pb.fixed, observed)
     _check_disjoint(pb.fixed, fixed)
-    _check_child_arguments(pb, child, vn_prefix)
     model = _with_bindings(
         child,
         _merge_below(pb.observed, observed, vn_prefix),
         _merge_below(pb.fixed, fixed, vn_prefix),
-        (pb.deconditioned..., own.deconditioned...),
+        own.deconditioned,
         (pb.unfixed..., own.unfixed...),
     )
+    model = _inherit_removals(pb.deconditioned, model, vn_prefix)
+    _check_child_arguments(pb, model, vn_prefix)
     return to_submodel(model, AutoPrefix)
 end
 # A function barrier: Julia 1.10 splits the small `Union` that `_merge_below` returns only
@@ -274,9 +275,9 @@ function _remove_all(values::VarNamedTuple, markers::Tuple)
         values = if marker === nothing
             VarNamedTuple()
         elseif marker isa VarNamedTuple
-            foldl(BangBang.delete!!, keys(marker); init=values)
+            foldl(_remove, keys(marker); init=values)
         else
-            BangBang.delete!!(values, marker)
+            _remove(values, marker)
         end
     end
     return values
@@ -304,11 +305,59 @@ end
 _check_child_arguments(::NamedTuple, ::Model{F,A,D,()}, vn_prefix) where {F,A,D} = nothing
 function _check_child_arguments(pb::NamedTuple, child::Model, vn_prefix)
     pb.observed isa VarNamedTuple{()} && pb.fixed isa VarNamedTuple{()} && return nothing
-    arguments = _prefix_values(_argument_observations(child), vn_prefix)
-    arguments = _remove_all(arguments, pb.deconditioned)
+    # Only parent bindings below the child's prefix can name its argument observations.
+    vn_prefix === nothing ||
+        overlaps(pb.observed, vn_prefix) ||
+        overlaps(pb.fixed, vn_prefix) ||
+        return nothing
+    # The child holds the parent's removals, which name its arguments with `vn_prefix`.
+    prefixed = if vn_prefix === nothing
+        child
+    else
+        contextualize(child, PrefixContext(vn_prefix, child.context))
+    end
+    arguments = _argument_observations(prefixed)
     _check_disjoint(pb.observed, arguments)
     _check_disjoint(pb.fixed, arguments)
     return nothing
+end
+
+# A parent's removal within a submodel argument becomes the submodel's argument marker, so it
+# resolves against the argument as the submodel's own `decondition` would; other removals
+# stay names.
+_inherit_removals(::Tuple{}, model::Model, vn_prefix) = model
+function _inherit_removals(parent::Tuple, model::Model, vn_prefix)
+    prefixed = if vn_prefix === nothing
+        model
+    else
+        contextualize(model, PrefixContext(vn_prefix, model.context))
+    end
+    observations = _argument_observations(prefixed)
+    markers = _inherit_markers(parent, model.bindings.deconditioned, prefixed, observations)
+    (; observed, fixed, unfixed) = model.bindings
+    return _with_bindings(model, observed, fixed, markers, unfixed)
+end
+# Recursion over the tuple keeps the markers' types inferable. As in `_mark`, an address that
+# removes no argument observation leaves the markers unchanged. A mask stays one address,
+# which the argument marker resolves.
+_inherit_markers(::Tuple{}, markers::Tuple, ::Model, observations) = markers
+function _inherit_markers(parent::Tuple, markers::Tuple, model::Model, observations)
+    m = first(parent)
+    if !_within_argument(model, m)
+        markers = (m, markers...)
+    else
+        vn = _resolved(model, m)
+        if overlaps(observations, vn) && !any(k -> _covers(k, vn), markers)
+            markers = _mark_argument(markers, model, vn)
+        end
+    end
+    return _inherit_markers(Base.tail(parent), markers, model, observations)
+end
+_within_argument(::Model, ::Union{Nothing,VarNamedTuple}) = false
+function _within_argument(model::Model, vn::VarName)
+    own_prefix = last(extract_prefixes(model.context))
+    own_prefix === nothing || vn != own_prefix && subsumes(own_prefix, vn) || return false
+    return _is_own_argument(model, vn)
 end
 
 # When automatic prefixing is used, the submodel itself doesn't carry the

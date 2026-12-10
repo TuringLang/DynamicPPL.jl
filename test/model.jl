@@ -9,6 +9,7 @@ using AbstractPPL: AbstractPPL
 using Distributions
 using DynamicPPL
 using LinearAlgebra: I, Cholesky
+using ComponentArrays: ComponentVector
 using MCMCChains: MCMCChains
 using Random: Random, Xoshiro
 using StableRNGs: StableRNG
@@ -258,6 +259,128 @@ const GDEMO_DEFAULT = DynamicPPL.TestUtils.demo_assume_observe_literal()
             @test decondition(each, @varname(x)) === each
             range = decondition(whole_argument([1.0, 2.0]), @varname(x[1:2]))
             @test keys(rand(range)) == [@varname(x)]
+            # A mask removes the argument positions it selects, after Julia's shape check.
+            three_argument = demo_argument([1.0, 2.0, 3.0])
+            masked = decondition(three_argument, @varname(x[[true, false, true]]))
+            @test Set(keys(rand(masked))) ==
+                Set([@varname(m), @varname(x[1]), @varname(x[3])])
+            @test_throws BoundsError decondition(three_argument, @varname(x[[true, false]]))
+            @model function matrix_argument(x)
+                for i in axes(x, 1), j in axes(x, 2)
+                    x[i, j] ~ Normal()
+                end
+            end
+            diagonal = decondition(
+                matrix_argument([1.0 2.0; 3.0 4.0]), @varname(x[[true false; false true]])
+            )
+            @test Set(keys(rand(diagonal))) == Set([@varname(x[1, 1]), @varname(x[2, 2])])
+            # A parent's removal within a child's argument resolves as the child's own does.
+            @model linear_argument(x) =
+                for i in eachindex(x)
+                    x[i] ~ Normal()
+                end
+            @model nested_argument(x) =
+                for i in eachindex(x), j in eachindex(x[i])
+                    x[i][j] ~ Normal()
+                end
+            @model outer_argument(f, x) = a ~ to_submodel(f(x))
+            M = [1.0 2.0; 3.0 4.0]
+            forms = [
+                (demo_argument, [1.0, 2.0, 3.0], @varname(x[end])),
+                (demo_argument, [1.0, 2.0, 3.0], @varname(x[[true, false, true]])),
+                (matrix_argument, M, @varname(x[3])),
+                (matrix_argument, M, @varname(x[:, 2])),
+                (linear_argument, M, @varname(x[1, 2])),
+                (nested_argument, [[1.0, 2.0], [3.0, 4.0]], @varname(x[1:2][1])),
+            ]
+            for (f, x, vn) in forms
+                own = keys(rand(decondition(f(x), vn)))
+                vn_a = AbstractPPL.prefix(vn, @varname(a))
+                parent = keys(rand(decondition(outer_argument(f, x), vn_a)))
+                @test Set(parent) == Set(map(k -> AbstractPPL.prefix(k, @varname(a)), own))
+            end
+            @test_throws BoundsError rand(
+                decondition(outer_argument(matrix_argument, M), @varname(a.x[2:5]))
+            )
+            masked_parent = decondition(
+                outer_argument(demo_argument, [1.0, 2.0, 3.0]),
+                @varname(a.x[[true, false, true]])
+            )
+            @inferred DynamicPPL.inherit_bindings(
+                masked_parent, to_submodel(demo_argument([1.0, 2.0, 3.0])), @varname(a)
+            )
+            # A removal within an argument that holds no observation is a no-op.
+            @model mv_argument(x) = x ~ MvNormal(zeros(2), I)
+            absent = decondition(outer_argument(mv_argument, missing), @varname(a.x[1]))
+            @test keys(rand(absent)) == [@varname(a.x)]
+            # A removal that lapses where new arguments lack an element keeps the others.
+            two = with_arguments(
+                decondition(demo_argument([1.0, 2.0, 3.0]), @varname(x[2:3])),
+                (; x=[1.0, 2.0]),
+            )
+            @test Set(keys(rand(two))) == Set([@varname(m), @varname(x[2])])
+            # Tuple elements are addressed by a single integer.
+            @model tuple_argument(x) = (x[1] ~ Normal(); x[2] ~ Normal())
+            @test keys(rand(decondition(tuple_argument((1.0, 2.0)), @varname(x[2])))) ==
+                [@varname(x[2])]
+            @test_throws "single integer" decondition(
+                tuple_argument((1.0, 2.0)), @varname(x[1:2])
+            )
+            # A field of a `ComponentVector` and its index name the same storage.
+            @model function component_argument(x)
+                x.a ~ Normal()
+                return x.b ~ MvNormal(zeros(2), I)
+            end
+            component = component_argument(ComponentVector(; a=1.0, b=[2.0, 3.0]))
+            for vn in (@varname(x.b[1]), @varname(x[2]))
+                @test_throws "partly deconditioned" rand(decondition(component, vn))
+            end
+        end
+
+        @testset "removal of bound values" begin
+            @model function three()
+                x = zeros(3)
+                for i in eachindex(x)
+                    x[i] ~ Normal()
+                end
+            end
+            listed(m) = keys(DynamicPPL.conditioned(m))
+            of3 = AbstractPPL.@of(x = AbstractPPL.of(Array, 3))
+            # A value is removed whole, never in part.
+            whole = condition(three(), @varname(x) => [1.0, 2.0, 3.0])
+            @test_throws "without naming" decondition(whole, @varname(x[2]))
+            @test isempty(listed(decondition(whole, @varname(x))))
+            fixed_whole = fix(three(), @varname(x) => [1.0, 2.0, 3.0])
+            @test_throws "without naming" unfix(fixed_whole, @varname(x[2]))
+            block = condition(three(), @varname(x[1:2]) => (1.0, 2.0), of3)
+            @test_throws "without naming" decondition(block, @varname(x[1]))
+            @test_throws "without naming" decondition(block, @varname(x[2:3]))
+            @test isempty(listed(decondition(block, @varname(x[1:2]))))
+            # Values bound separately are removed by any name at or above them.
+            each = condition(three(), (@varname(x[i]) => Float64(i) for i in 1:3)..., of3)
+            @test listed(decondition(each, @varname(x[2]))) ==
+                [@varname(x[1]), @varname(x[3])]
+            @test listed(decondition(each, @varname(x[2:3]))) == [@varname(x[1])]
+            # Only an argument resolves `begin`, `end` and masks; elsewhere names say where.
+            @test_throws "resolve only against" decondition(each, @varname(x[end]))
+            @test_throws "resolve only against" decondition(
+                each, @varname(x[[true, false, true]])
+            )
+            @test_throws "without naming" decondition(whole, @varname(x[1:3]))
+            # A record bound field by field has no positions to remove.
+            @model function record()
+                x = ComponentVector(; a=0.0, b=[0.0, 0.0])
+                x.a ~ Normal()
+                return x.b ~ MvNormal(zeros(2), I)
+            end
+            fields = condition(record(), @varname(x.a) => 1.0, @varname(x.b) => [2.0, 3.0])
+            @test_throws "field by field" decondition(fields, @varname(x[1]))
+            @test listed(decondition(fields, @varname(x.a))) == [@varname(x.b)]
+            # A parent's removal reaches a submodel's binding on the same terms.
+            @model outer() =
+                a ~ to_submodel(condition(three(), @varname(x) => [1.0, 2.0, 3.0]))
+            @test_throws "without naming" rand(decondition(outer(), @varname(a.x[2])))
+            @test length(rand(decondition(outer(), @varname(a.x)))) == 3
         end
     end
 

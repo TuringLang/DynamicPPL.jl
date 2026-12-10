@@ -491,11 +491,6 @@ function Base.haskey(pa::PartialArray, inds::Vararg{Any}; kw...)
     end
 end
 
-function BangBang.delete!!(pa::PartialArray, inds::Vararg{Any}; kw...)
-    fill!(view(pa.mask, inds...; kw...), false)
-    return pa
-end
-
 """
     _remove_partial_blocks!!(pa::PartialArray, inds::Vararg{Any}; kw...)
 

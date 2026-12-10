@@ -571,74 +571,9 @@ function Base.length(vnt::VarNamedTuple)
     return len
 end
 
-# A fully set partial node holding a copy of the whole value `x`.
-_split(x::AbstractArray) = PartialArray(copy(x), fill!(similar(x, Bool), true))
-_split(x::Tuple) = PartialTuple(map(TupleSlot, x))
-
 _isempty_node(x) = false
 _isempty_node(pa::PartialArray) = !any(pa.mask)
 _isempty_node(pt::PartialTuple) = !any(_isset, pt.data)
-
-"""
-    delete!!(vnt::VarNamedTuple, vn::VarName)
-
-Remove the value at `vn` and everything below it, pruning nodes left empty. An index or
-field below a whole array, tuple or `NamedTuple` value removes that part of a copy. An
-absent `vn` leaves the values unchanged; per-dimension indices skip positions beyond the
-stored extent.
-"""
-function BangBang.delete!!(vnt::VarNamedTuple, vn::VarName)
-    result = _delete_optic(vnt, AbstractPPL.varname_to_optic(vn))
-    return result === nothing ? VarNamedTuple() : result
-end
-
-# Return the node without the address, or `nothing` if nothing remains.
-_delete_optic(x, ::AbstractPPL.Iden) = nothing
-function _delete_optic(x, optic::AbstractPPL.AbstractOptic)
-    throw(ArgumentError("Cannot remove part of a value of type $(typeof(x))."))
-end
-function _delete_optic(vnt::VarNamedTuple, optic::AbstractPPL.Property{S}) where {S}
-    haskey(vnt.data, S) || return vnt
-    child = _delete_optic(vnt.data[S], optic.child)
-    data = if child === nothing
-        Base.structdiff(vnt.data, NamedTuple{(S,)})
-    else
-        merge(vnt.data, NamedTuple{(S,)}((child,)))
-    end
-    return isempty(data) ? nothing : VarNamedTuple(data)
-end
-_delete_optic(::VarNamedTuple, ::AbstractPPL.Index) = nothing
-function _delete_optic(x::NamedTuple, optic::AbstractPPL.Property)
-    return _delete_optic(VarNamedTuple(x), optic)
-end
-_delete_optic(x::AbstractArray, optic::AbstractPPL.Index) = _delete_optic(_split(x), optic)
-_delete_optic(x::Tuple, optic::AbstractPPL.Index) = _delete_optic(_split(x), optic)
-function _delete_optic(pa::PartialArray, optic::AbstractPPL.Index)
-    _check_index_form(pa, optic.ix, nothing; colon=true)
-    coptic = AbstractPPL.concretize_top_level(optic, pa.data)
-    ix = _within_extent(pa.mask, coptic.ix)
-    ix === nothing && return pa
-    pa = copy(pa)
-    if coptic.child isa AbstractPPL.Iden
-        BangBang.delete!!(pa, ix...; coptic.kw...)
-    else
-        i = only(getindex(LinearIndices(pa.mask), ix...; coptic.kw...))
-        if pa.mask[i]
-            child = _delete_optic(pa.data[i], coptic.child)
-            child === nothing ? (pa.mask[i] = false) : (pa.data[i] = child)
-        end
-    end
-    return _isempty_node(pa) ? nothing : pa
-end
-function _delete_optic(pt::PartialTuple, optic::AbstractPPL.Index)
-    i = only(_tuple_index(optic, pt.data).ix)
-    slot = _slot(pt, i)
-    _isset(slot) || return pt
-    child = _delete_optic(slot.value, optic.child)
-    new_slot = child === nothing ? typeof(slot)() : typeof(slot)(child)
-    result = PartialTuple(Base.setindex(pt.data, new_slot, i))
-    return _isempty_node(result) ? nothing : result
-end
 
 """
     overlaps(vnt::VarNamedTuple, vn::VarName)

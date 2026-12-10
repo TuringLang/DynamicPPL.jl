@@ -2708,7 +2708,7 @@ end
     @test_throws "`x` of type" AbstractPPL.of(tuple_node)
 end
 
-@testset "delete!!, overlaps, covers and partial merges" begin
+@testset "overlaps, covers and partial merges" begin
     whole = VarNamedTuple(; x=[1.0, 2.0, 3.0], t=(1, 2.0), r=(a=1.0, b=2.0))
     partial = templated_setindex!!(VarNamedTuple(), 9.0, @varname(x[2]), zeros(3))
     tuple_part = templated_setindex!!(VarNamedTuple(), 9, @varname(t[1]), (0, 0.0))
@@ -2719,22 +2719,6 @@ end
     @test_throws "different axes; set values within the axes" merge(
         matrix_part, setindex!!(VarNamedTuple(), 9.0, @varname(x[3, 1]))
     )
-
-    deleted = DynamicPPL.BangBang.delete!!(whole, @varname(x[2]))
-    @test !haskey(deleted, @varname(x[2])) && deleted[@varname(x[3])] == 3.0
-    @test whole[@varname(x)] == [1.0, 2.0, 3.0]
-    @test deleted[@varname(t)] == (1, 2.0)
-    @test !haskey(DynamicPPL.BangBang.delete!!(whole, @varname(t[1])), @varname(t[1]))
-    @test !haskey(DynamicPPL.BangBang.delete!!(whole, @varname(r.a)), @varname(r.a))
-    @test DynamicPPL.BangBang.delete!!(whole, @varname(y)) == whole
-    pruned = DynamicPPL.BangBang.delete!!(partial, @varname(x[2]))
-    @test isempty(keys(pruned))
-    # Positions outside the stored extent are absent; a malformed mask is not.
-    grown = setindex!!(VarNamedTuple(), 1.0, @varname(y[1]))
-    grown = setindex!!(grown, 2.0, @varname(y[2]))
-    @test keys(DynamicPPL.BangBang.delete!!(grown, @varname(y[2:3]))) == [@varname(y[1])]
-    mask = @varname(x[[true, true]])
-    @test_throws BoundsError DynamicPPL.BangBang.delete!!(partial, mask)
 
     @test overlaps(partial, @varname(x)) && overlaps(partial, @varname(x[1:2]))
     @test !overlaps(partial, @varname(x[1])) && !overlaps(partial, @varname(y))
