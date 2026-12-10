@@ -7,6 +7,8 @@ using DynamicPPL.VarNamedTuples:
     _setindex_optic!!,
     _getindex_optic,
     _haskey_optic,
+    _overlaps,
+    _covers,
     make_leaf
 using ComponentArrays: ComponentArrays, ComponentVector
 using AbstractPPL
@@ -57,14 +59,32 @@ function DynamicPPL.VarNamedTuples._getindex_optic(
     return _getindex_optic(pa, index_optic, orig_vn)
 end
 
-function DynamicPPL.VarNamedTuples._haskey_optic(
-    pa::PartialArray{<:Any,<:Any,<:ComponentVector}, optic::AbstractPPL.Property{S}
-) where {S}
+function _hasfield(pa::PartialArray, optic::AbstractPPL.Property)
     indices = ComponentVector(
         LinearIndices(ComponentArrays.getdata(pa.data)), ComponentArrays.getaxes(pa.data)
     )
-    AbstractPPL.canview(optic, indices) || return false
+    return AbstractPPL.canview(optic, indices)
+end
+
+function DynamicPPL.VarNamedTuples._haskey_optic(
+    pa::PartialArray{<:Any,<:Any,<:ComponentVector}, optic::AbstractPPL.Property{S}
+) where {S}
+    _hasfield(pa, optic) || return false
     return _haskey_optic(pa, _property_to_index(pa.data, optic))
+end
+
+function DynamicPPL.VarNamedTuples._overlaps(
+    pa::PartialArray{<:Any,<:Any,<:ComponentVector}, optic::AbstractPPL.Property{S}
+) where {S}
+    _hasfield(pa, optic) || return false
+    return _overlaps(pa, _property_to_index(pa.data, optic))
+end
+
+function DynamicPPL.VarNamedTuples._covers(
+    pa::PartialArray{<:Any,<:Any,<:ComponentVector}, optic::AbstractPPL.Property{S}
+) where {S}
+    _hasfield(pa, optic) || return false
+    return _covers(pa, _property_to_index(pa.data, optic))
 end
 
 end

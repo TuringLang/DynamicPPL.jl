@@ -77,12 +77,11 @@ function isdeconditioned(model::Model, vn::VarName)
     vn = prefix(model.context, vn)
     (; observed, deconditioned) = model.bindings
     if any(m -> _covers(m, vn), deconditioned)
-        node = _node_at(observed, vn)
-        node === nothing && return true
-        _iscomplete(node) || throw(_partly_bound(vn))
+        overlaps(observed, vn) || return true
+        VarNamedTuples.covers(observed, vn) || throw(_partly_bound(vn))
         return false
     end
-    incomplete(m) = !_iscomplete(_node_at(observed, m))
+    incomplete(m) = !VarNamedTuples.covers(observed, m)
     any(m -> _reaches(m, vn) && any(incomplete, _marked_below(m, vn)), deconditioned) &&
         throw(
             ArgumentError(
@@ -91,10 +90,6 @@ function isdeconditioned(model::Model, vn::VarName)
         )
     return false
 end
-
-# A record bound field by field or a growable array has no known extent, so it is never
-# complete: the argument may hold positions it lacks.
-_iscomplete(node) = node !== nothing && VarNamedTuples._covers(node, AbstractPPL.Iden())
 
 # Evaluation writes draws into a copy of an argument that can hold `missing`, so `model.args`
 # holds it as evaluation found it: an earlier draw does not change the role of an argument
@@ -151,8 +146,11 @@ _isbound(::VarNamedTuple{()}, ::Model, ::VarName) = false
 function _isbound(values::VarNamedTuple, model::Model, vn::VarName)
     pvn = prefix(model.context, vn)
     if inargnames(vn, model)
-        node = _node_at(values, pvn)
-        node === nothing || _iscomplete(node) || throw(_partly_bound(pvn))
+        # A record bound field by field or a growable array has no known extent, so it never
+        # covers an argument, which may hold positions it lacks.
+        overlaps(values, pvn) &&
+            !VarNamedTuples.covers(values, pvn) &&
+            throw(_partly_bound(pvn))
     end
     haskey(values, pvn) && return true
     overlaps(values, pvn) && throw(_partly_bound(pvn))
