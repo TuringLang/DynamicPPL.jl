@@ -34,6 +34,13 @@ The context of a model can be set using [`contextualize`](@ref):
 contextualize
 ```
 
+The interface for reading and replacing model arguments is provisional, and `Model` has no methods for it yet:
+
+```@docs
+DynamicPPL.arguments
+DynamicPPL.with_arguments
+```
+
 Some models require threadsafe evaluation (see [the Turing docs](https://turinglang.org/docs/usage/threadsafe-evaluation/) for more information on when this is necessary).
 If this is the case, one must enable threadsafe evaluation for a model:
 
@@ -102,6 +109,8 @@ A [`Model`](@ref) can be conditioned on a set of observations with [`AbstractPPL
 |(::Model, ::Union{Tuple,NamedTuple,AbstractDict{<:VarName}})
 condition
 DynamicPPL.conditioned
+DynamicPPL.conditioned(::Model)
+DynamicPPL.conditioned(::AbstractContext)
 ```
 
 Similarly, one can specify with [`AbstractPPL.decondition`](@ref) that certain, or all, random variables are not observed.
@@ -128,6 +137,8 @@ The differences are more clearly spelled out in the docstring of [`DynamicPPL.fi
 ```@docs
 DynamicPPL.fix
 DynamicPPL.fixed
+DynamicPPL.fixed(::Model)
+DynamicPPL.fixed(::AbstractContext)
 ```
 
 The difference between [`DynamicPPL.fix`](@ref) and [`DynamicPPL.condition`](@ref) is described in the docstring of [`DynamicPPL.fix`](@ref) above.
