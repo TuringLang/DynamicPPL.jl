@@ -313,12 +313,6 @@ const GDEMO_DEFAULT = DynamicPPL.TestUtils.demo_assume_observe_literal()
             @model mv_argument(x) = x ~ MvNormal(zeros(2), I)
             absent = decondition(outer_argument(mv_argument, missing), @varname(a.x[1]))
             @test keys(rand(absent)) == [@varname(a.x)]
-            # A removal that lapses where new arguments lack an element keeps the others.
-            two = with_arguments(
-                decondition(demo_argument([1.0, 2.0, 3.0]), @varname(x[2:3])),
-                (; x=[1.0, 2.0]),
-            )
-            @test Set(keys(rand(two))) == Set([@varname(m), @varname(x[2])])
             # Tuple elements are addressed by a single integer.
             @model tuple_argument(x) = (x[1] ~ Normal(); x[2] ~ Normal())
             @test keys(rand(decondition(tuple_argument((1.0, 2.0)), @varname(x[2])))) ==
@@ -986,23 +980,20 @@ end
     parents = [
         @varname(x[1]) => @varname(m),
         @varname(x[2]) => @varname(m),
-        @varname(x[3]) => @varname(m),
         @varname(z[1]) => @varname(m),
         @varname(z[2]) => @varname(m),
         @varname(r.b) => @varname(r.a),
     ]
     all_vns = [@varname(m); first.(parents); @varname(r.a); @varname(a.y)]
-    # `x` has two or three elements.
-    isx(vn) = AbstractPPL.getsym(vn) === :x
-    present(ref) = filter(vn -> !isx(vn) || haskey(ref.x, vn), all_vns)
+    xdata = Dict(@varname(x[1]) => 1.0, @varname(x[2]) => 2.0)
     parent = Dict(parents)
     # Each address takes its value from a fixed binding, an observed binding or argument
     # data that `decondition` has not removed, in that order; otherwise it is drawn.
-    argdata(ref, vn) = vn == @varname(a.y) ? 1.0 : get(ref.x, vn, nothing)
+    argdata(vn) = vn == @varname(a.y) ? 1.0 : get(xdata, vn, nothing)
     function role(ref, vn)
         haskey(ref.fixed, vn) && return (:fixed, ref.fixed[vn])
         haskey(ref.observed, vn) && return (:observed, ref.observed[vn])
-        data = vn in ref.removed ? nothing : argdata(ref, vn)
+        data = vn in ref.removed ? nothing : argdata(vn)
         return data === nothing ? (:latent, nothing) : (:observed, data)
     end
     # A parent binding cannot replace a child's own argument observation.
@@ -1011,22 +1002,20 @@ end
         (ref.observed, ref.fixed),
     )
     function check(model, ref)
-        vns = present(ref)
-        latent = Set(vn for vn in vns if role(ref, vn)[1] === :latent)
+        latent = Set(vn for vn in all_vns if role(ref, vn)[1] === :latent)
         params = rand(StableRNG(0), model)
         @test Set(keys(params)) == latent
         value(vn) = vn in latent ? params[vn] : role(ref, vn)[2]
         dist(vn) = haskey(parent, vn) ? Normal(value(parent[vn])) : Normal()
         function lp(kind)
             return sum(
-                vn -> role(ref, vn)[1] === kind ? logpdf(dist(vn), value(vn)) : 0.0, vns
+                vn -> role(ref, vn)[1] === kind ? logpdf(dist(vn), value(vn)) : 0.0, all_vns
             )
         end
         @test logprior(model, params) ≈ lp(:latent)
         @test loglikelihood(model, params) ≈ lp(:observed)
-        @test with_arguments(model, DynamicPPL.arguments(model)).bindings == model.bindings
         cond, fixd = conditioned(model), fixed(model)
-        for vn in vns
+        for vn in all_vns
             r, v = role(ref, vn)
             own = vn != @varname(a.y) || haskey(ref.observed, vn)
             @test haskey(cond, vn) == (r === :observed && own)
@@ -1038,36 +1027,22 @@ end
         rng = StableRNG(seed)
         model = history_model([1.0, 2.0])
         ref = (;
-            x=Dict(@varname(x[1]) => 1.0, @varname(x[2]) => 2.0),
             observed=Dict{VarName,Float64}(),
             fixed=Dict{VarName,Float64}(),
             removed=Set{VarName}(),
         )
         for step in 1:12
-            op = rand(rng, (:condition, :fix, :decondition, :unfix, :with_arguments))
-            vn, v = rand(rng, present(ref)), round(randn(rng); digits=2)
+            op = rand(rng, (:condition, :fix, :decondition, :unfix))
+            vn, v = rand(rng, all_vns), round(randn(rng); digits=2)
             new = deepcopy(ref)
             before = deepcopy(model.bindings)
-            if op === :with_arguments
-                x = round.(randn(rng, rand(rng, 2:3)); digits=2)
-                # Bindings are made again on `x`, so one outside it throws.
-                if length(x) == 2 &&
-                    any(d -> haskey(d, @varname(x[3])), (ref.observed, ref.fixed))
-                    @test_throws BoundsError with_arguments(model, (; x))
-                    continue
-                end
-                next = with_arguments(model, (; x))
-                empty!(new.x)
-                foreach(i -> new.x[@varname(x[i])] = x[i], eachindex(x))
-                # Removals of elements that `x` lacks lapse.
-                filter!(vn -> !isx(vn) || haskey(new.x, vn), new.removed)
-            elseif op in (:condition, :fix)
+            if op in (:condition, :fix)
                 bind = op === :condition ? condition : fix
                 roles = (new.observed, new.fixed)
                 mine, other = op === :condition ? roles : reverse(roles)
                 # Cross-role overlap, and fixing argument data, throw at the call.
                 if haskey(other, vn) ||
-                    (op === :fix && haskey(ref.x, vn) && !(vn in ref.removed))
+                    (op === :fix && haskey(xdata, vn) && !(vn in ref.removed))
                     @test_throws ArgumentError bind(model, vn => v)
                     continue
                 end
@@ -1076,7 +1051,7 @@ end
             else
                 next = (op === :decondition ? decondition : unfix)(model, vn)
                 delete!(op === :decondition ? new.observed : new.fixed, vn)
-                removes = op === :decondition && argdata(ref, vn) !== nothing
+                removes = op === :decondition && argdata(vn) !== nothing
                 removes && push!(new.removed, vn)
             end
             @test model.bindings == before
@@ -1113,66 +1088,6 @@ end
     DynamicPPL.TestUtils.test_model_laws(
         model, (a=0.3,), (b=-0.2,); arguments=(y=2.0,), covariate=@varname(z)
     )
-end
-
-@model function with_arguments_demo(x; datapoints=1:2)
-    m ~ Normal()
-    s ~ Exponential()
-    for i in datapoints
-        x[i] ~ Normal(m, s)
-    end
-end
-@testset "with_arguments" begin
-    lp(m, s, xs) =
-        logpdf(Normal(), m) +
-        logpdf(Exponential(), s) +
-        sum(x -> logpdf(Normal(m, s), x), xs)
-    model = condition(with_arguments_demo([1.0, 2.0]); s=2.0)
-    # Replacing a covariate keeps the conditions and the argument observations.
-    sub = with_arguments(model, (; datapoints=1:1))
-    @test logjoint(sub, (; m=0.0)) ≈ lp(0.0, 2.0, [1.0])
-    @test Set(keys(rand(sub))) == Set([@varname(m)])
-    # Argument observations follow the new values; `missing` releases one.
-    replaced = with_arguments(model, (; x=[10.0, 20.0]))
-    @test logjoint(replaced, (; m=0.0)) ≈ lp(0.0, 2.0, [10.0, 20.0])
-    @test conditioned(replaced)[@varname(x)] == [10.0, 20.0]
-    released = with_arguments(model, (; x=[missing, 20.0]))
-    @test Set(keys(rand(released))) == Set([@varname(m), @varname(x[1])])
-    @test DynamicPPL.arguments(replaced) == (x=[10.0, 20.0], datapoints=1:2)
-    @test_throws ArgumentError with_arguments(model, (; nope=1))
-    # Element removals carry over to the elements that the new values hold.
-    grown = with_arguments(
-        decondition(model, @varname(x[1])), (; x=[1.0, 2.0, 3.0], datapoints=1:3)
-    )
-    @test Set(keys(rand(decondition(grown, @varname(x[3]))))) ==
-        Set([@varname(m), @varname(x[1]), @varname(x[3])])
-    shrunk = with_arguments(decondition(model, @varname(x[2])), (; x=[1.0], datapoints=1:1))
-    @test conditioned(shrunk)[@varname(x)] == [1.0]
-    @test Set(keys(rand(decondition(shrunk, @varname(x[1]))))) ==
-        Set([@varname(m), @varname(x[1])])
-    # A binding made after a whole-argument removal stays.
-    rebound = condition(decondition(model, @varname(x)), @varname(x[1]) => 5.0)
-    kept = with_arguments(rebound, (; x=[10.0, 20.0]))
-    @test conditioned(kept)[@varname(x[1])] == 5.0
-    @test Set(keys(rand(kept))) == Set([@varname(m), @varname(x[2])])
-    # Fixing an entry that the new values observe throws, as `fix` does.
-    unobserved = with_arguments(model, (; x=Union{Missing,Float64}[missing, missing]))
-    fixed_entry = fix(unobserved, @varname(x[2]) => 0.0)
-    @test_throws "argument observation" with_arguments(fixed_entry, (; x=[1.0, 2.0]))
-    # An element binding moves to the storage of a resized argument.
-    for (bind, xs) in ((condition, [10.0, 5.0, 30.0]), (fix, [10.0, 30.0]))
-        partial = bind(with_arguments(model, (; x=[1.0, missing])), @varname(x[2]) => 5.0)
-        resized = with_arguments(partial, (; x=[10.0, missing, 30.0], datapoints=1:3))
-        @test logjoint(resized, (; m=0.0)) ≈ lp(0.0, 2.0, xs)
-    end
-    # A new element type must hold an element binding exactly, as `condition` requires.
-    inexact = condition(model, @varname(x[1]) => 0.1)
-    @test_throws "not exactly representable" with_arguments(inexact, (; x=Float32[1, 2]))
-    scalar = condition(with_arguments_demo(1.0f0; datapoints=1:1), @varname(x[1]) => 0.1)
-    @test_throws "not exactly representable" with_arguments(scalar, (; x=Float32[1]))
-    # Unchanged arguments leave the bindings as they are, in their order.
-    bound = condition(with_arguments_demo([missing, 2.0]), @varname(x[1]) => 0.5, :m => 1.0)
-    @test with_arguments(bound, DynamicPPL.arguments(bound)) == bound
 end
 
 @model deconditioned_mv(x) = x ~ MvNormal(zeros(2), I)
@@ -1405,6 +1320,10 @@ end
     @test_throws "not a `TransformedValue`" fix(binding_leaf(), transformed)
     @test_throws "use `decondition`" condition(binding_leaf(); x=missing)
     @test_throws "use `unfix`" fix(binding_leaf(), @varname(x) => [1.0, nothing])
+    # Typed argument storage must hold an element binding exactly.
+    @test_throws "not exactly representable" condition(
+        binding_seen(Float32[1, 2]), @varname(x[1]) => 0.1
+    )
     # A present argument supplies the storage, so a template must have its size.
     @test_throws "must have its size (3,)" condition(
         binding_alloc([1.0, 2.0, 3.0]), @varname(x[1]) => 5.0, template

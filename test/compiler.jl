@@ -830,10 +830,6 @@ end
         @test Set(keys(rand(decondition(splat_pos(10.0, 20.0), @varname(xs))))) ==
             Set([@varname(xs[1]), @varname(xs[2])])
         @test condition(splat_pos(1.0, 2.0), @varname(xs[1]) => 5.0)() == (5.0, 2.0)
-        # An empty splat passed to `with_arguments` is latent, as at construction.
-        @test isempty(keys(rand(with_arguments(splat_pos(1.0), (; xs=())))))
-        @test collect(keys(rand(with_arguments(splat_lhs(; y=1.0), (; kw=(;)))))) ==
-            [@varname(kw)]
         # Splats alongside other, default and keyword arguments.
         @model function splat_mixed(a, b=2.0, xs::Real...; k=1.0, kw...)
             a ~ Normal(b)

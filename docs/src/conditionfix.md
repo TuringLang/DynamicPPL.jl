@@ -119,14 +119,15 @@ end
 conditioned(linear_regression_args(x, y_data))
 ```
 
-[`with_arguments`](@ref) replaces argument values and keeps the model's bindings; argument observations follow the new values:
+The two forms differ when the body reassigns the argument; see [Common questions](@ref).
+
+New data means a new model: call the model function again and repeat any `condition` and `fix` calls on the result.
+Applying `conditioned` of the old model to the new one would observe the old data again, because it lists argument observations.
 
 ```@example conditionfix
-new_data = with_arguments(linear_regression_args(x, y_data), (; y=[1.0, 2.0, 3.0]))
+new_data = linear_regression_args(x, [1.0, 2.0, 3.0])
 conditioned(new_data)
 ```
-
-The two forms differ when the body reassigns the argument; see [Common questions](@ref).
 
 ## Fixing parameters
 
@@ -169,7 +170,7 @@ An indexed partial address takes this storage from the first of the following th
   - an existing binding of the same root;
   - the model argument of that name.
 
-An argument array that is passed in fixes the size: storage of another size throws, and [`with_arguments`](@ref) moves element bindings to the new argument's storage.
+An argument array that is passed in fixes the size: storage of another size throws.
 
 In `linear_regression`, `y` is allocated in the body, which does not help: a future allocation in a model body does not supply storage to the binding call.
 We supply the storage with a template:

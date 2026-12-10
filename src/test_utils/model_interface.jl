@@ -177,21 +177,12 @@ function test_model_laws(
         again = condition(model, o)
         @test isequal(mo, again) && hash(mo) == hash(again)                       # E1
         @test !(mo == again) || _equivalent(mo, again, rng)                         # E1
-        bound = fix(mo, p)
-        rebound = with_arguments(bound, arguments)
-        before, after = DynamicPPL.arguments(bound), DynamicPPL.arguments(rebound)
-        @test keys(after) == keys(before) &&
-            all(k -> isequal(after[k], get(arguments, k, before[k])), keys(before))  # W1
-        replaced(vn) = AbstractPPL.getsym(vn) in keys(arguments)
-        @test _same_lookup(conditioned(rebound), conditioned(bound), replaced) &&
-            _same_lookup(fixed(rebound), fixed(bound))                             # W2
-        @test holds(conditioned(rebound), arguments)                               # W2
     end
 end
 
-function _same_lookup(a, b, skip=Returns(false))
-    return all(k -> skip(k) || haskey(b, k) && isequal(a[k], b[k]), keys(a)) &&
-           all(k -> skip(k) || haskey(a, k), keys(b))
+function _same_lookup(a, b)
+    return all(k -> haskey(b, k) && isequal(a[k], b[k]), keys(a)) &&
+           all(k -> haskey(a, k), keys(b))
 end
 function _equivalent(a, b, rng)
     θ = rand(rng, a)

@@ -50,7 +50,7 @@ Fixed model argument evaluation world-age errors when loading without a valid pr
 
 `condition` and `fix` accept an `@of`/`of` template as the last positional argument, which gives an indexed partial binding its storage: `condition(m, @varname(y[1]) => 1.0, @of(y = of(Array, 3)))`. Without a template, such a binding takes its storage from an existing binding of the same root or from the model argument of that name; storage of another size than an argument array passed to the model throws an `ArgumentError`. A value that typed storage cannot hold exactly throws an `ArgumentError`: pass `Float32(0.1)`, not `0.1`, into `Float32` storage.
 
-Added `with_arguments(model, new)`, which replaces argument values and keeps conditioned and fixed values, and `DynamicPPL.arguments(model)`. `DynamicPPL.TestUtils.test_model_laws` checks a model against the laws of `condition`, `fix` and their inverses, which the `conditioned` docstring lists.
+`DynamicPPL.TestUtils.test_model_laws` checks a model against the laws of `condition`, `fix` and their inverses, which the `conditioned` docstring lists.
 
 `check_model` no longer reports an argument that is also conditioned; previously this returned `false` with "specified in both the model arguments and conditioned values".
 
