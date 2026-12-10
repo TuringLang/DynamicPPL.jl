@@ -194,7 +194,8 @@ A later binding replaces earlier values of the same role; binding a variable tha
 fixed throws, so `unfix` it first. An indexed partial address takes its storage from an
 `@of`/`of` template passed as the last positional argument, an existing binding, or the
 model argument of that name; an argument array that is passed in fixes its size. The laws
-listed under [`conditioned`](@ref) hold.
+listed under [`conditioned`](@ref) hold. Values are not checked against their distributions:
+the user must supply values that the distribution on the right of `~` can produce.
 
 # Examples
 ## Simple univariate model
