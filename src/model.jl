@@ -351,303 +351,6 @@ function AbstractPPL.condition(model::Model, values...)
 end
 AbstractPPL.condition(model::Model; values...) = condition(model, NamedTuple(values))
 
-# ── Bindings ──────────────────────────────────────────────────────────────────
-
-# Each role has a `VarNamedTuple` of bound values and a tuple of removal markers. Values are
-# keyed by the names that `prefix(model.context, vn)` gives at the tilde-statement. A marker
-# is `nothing` for every name, an absolute name, or the one `VarNamedTuple` that holds `true`
-# at removed addresses of the model's own arguments. Markers make argument observations
-# latent and reach the bindings of submodels when the submodel is entered.
-const NO_BINDINGS = (;
-    observed=VarNamedTuple(), fixed=VarNamedTuple(), deconditioned=(), unfixed=()
-)
-
-# The fields that hold a role's values and its markers.
-_fields(::Type{Condition}) = (:observed, :deconditioned)
-_fields(::Type{Fix}) = (:fixed, :unfixed)
-function _with_role(model::Model, ::Type{CF}, values, markers) where {CF}
-    role = NamedTuple{_fields(CF)}((values, markers))
-    return _rebuild(model; bindings=merge(model.bindings, role))
-end
-
-_covers(marker::Nothing, ::VarName) = true
-_covers(marker::VarName, vn::VarName) = subsumes(marker, vn)
-_covers(markers::VarNamedTuple, vn::VarName) = VarNamedTuples.covers(markers, vn)
-_reaches(::Nothing, ::VarName) = true
-_reaches(marker::VarName, vn::VarName) = subsumes(marker, vn) || subsumes(vn, marker)
-_reaches(markers::VarNamedTuple, vn::VarName) = overlaps(markers, vn)
-# The marked addresses at or below `vn`.
-_marked_below(::Nothing, ::VarName) = ()
-_marked_below(marker::VarName, vn::VarName) = subsumes(vn, marker) ? (marker,) : ()
-function _marked_below(markers::VarNamedTuple, vn::VarName)
-    return filter(m -> subsumes(vn, m), keys(markers))
-end
-
-# The single writer of a role's values: `new` replaces the values it selects.
-_bind(::Type{<:ConditionOrFix}, model::Model, ::VarNamedTuple{()}) = model
-function _bind(::Type{CF}, model::Model, new::VarNamedTuple) where {CF<:ConditionOrFix}
-    _check_binding(CF, model, new)
-    old, markers = model.bindings[_fields(CF)]
-    values = merge(old, new)
-    map(arg -> _check_argument_size(model, values, arg), Val.(args_on_lhs(model)))
-    return _with_role(model, CF, values, _unmark(markers, new))
-end
-
-# A binding at or above a marked argument address unmarks it. Other markers also reach
-# submodels, so they stay.
-_unmark(::Tuple{}, ::VarNamedTuple) = ()
-function _unmark(markers::Tuple, new::VarNamedTuple)
-    vns = keys(new)
-    bound(k) = any(vn -> subsumes(vn, k), vns)
-    markers = map(markers) do m
-        m isa VarNamedTuple || return m
-        return foldl((s, k) -> bound(k) ? BangBang.delete!!(s, k) : s, keys(m); init=m)
-    end
-    return filter(m -> !(m isa VarNamedTuple && isempty(m)), markers)
-end
-
-# Mark `vn` as removed, unless a marker covers it. An address in the model's own arguments is
-# marked only where it removes an argument observation; any other name may reach a
-# submodel's bindings.
-function _mark(::Type{CF}, markers::Tuple, model::Model, vn::VarName) where {CF}
-    own = _is_own_argument(model, vn)
-    if own && !(CF === Condition && overlaps(_argument_observations(model), vn))
-        return markers
-    end
-    any(m -> _covers(m, vn), markers) && return markers
-    # The new marker replaces the names below it.
-    markers = filter(m -> !(m isa VarName && subsumes(vn, m)), markers)
-    own || return (markers..., vn)
-    # Marked argument addresses share one `VarNamedTuple`, so removing many elements of an
-    # argument keeps one marker type. It is copied: other models share it.
-    i = findfirst(m -> m isa VarNamedTuple, markers)
-    set = i === nothing ? VarNamedTuple() : copy(markers[i])
-    overlaps(set, vn) && (set = BangBang.delete!!(set, vn))
-    set = templated_setindex!!(set, true, vn, _binding_template(model, vn, (;)))
-    return i === nothing ? (set, markers...) : Base.setindex(markers, set, i)
-end
-
-# Only the model's own tilde-statements address an argument on the left-hand side of `~`:
-# `inherit_bindings` rejects an argument as a submodel's address.
-function _is_own_argument(model::Model, vn::VarName)
-    return AbstractPPL.getsym(_unprefixed(model, vn)) in args_on_lhs(model)
-end
-
-function _check_binding(::Type{CF}, model::Model, new::VarNamedTuple) where {CF}
-    other = CF === Fix ? model.bindings.observed : model.bindings.fixed
-    observations = CF === Fix ? _argument_observations(model) : VarNamedTuple()
-    mapreduce(&, new; init=true) do (vn, value)
-        _hasmissing(value) && _throw_binding(
-            vn,
-            ": a binding cannot hold `missing` or `nothing`; use `",
-            CF === Fix ? :unfix : :decondition,
-            "` to make it latent",
-        )
-        overlaps(other, vn) && _throw_binding(
-            vn, " is already bound in the other role; remove that binding first"
-        )
-        overlaps(observations, vn) && _throw_binding(
-            vn, " is an argument observation; `decondition` it before fixing it"
-        )
-        inargnames(_unprefixed(model, vn), model) &&
-            !_is_own_argument(model, vn) &&
-            _throw_binding(vn, " is a covariate; covariates cannot be bound")
-        return true
-    end
-    return nothing
-end
-@noinline _throw_binding(vn, msg...) = throw(ArgumentError(string("`", vn, "`", msg...)))
-
-# Evaluation writes a partial binding of an argument array into a copy of the argument, so
-# the binding must have the argument's shape.
-function _check_argument_size(model::Model, values::VarNamedTuple, ::Val{sym}) where {sym}
-    arg = arguments(model)[sym]
-    node = _node_at(values, prefix(model.context, VarName{sym}()))
-    arg isa AbstractArray &&
-        node isa VarNamedTuples.PartialArray &&
-        size(node.data) != size(arg) &&
-        throw(
-            ArgumentError(
-                "a partial binding of argument `$sym` must have its size $(size(arg))"
-            ),
-        )
-    return nothing
-end
-
-# `vn` relative to the model's prefix, below which every binding and removal lies.
-function _unprefixed(model::Model, vn::VarName)
-    own_prefix = last(extract_prefixes(model.context))
-    own_prefix === nothing && return vn
-    vn != own_prefix && subsumes(own_prefix, vn) ||
-        throw(ArgumentError("`$vn`: address is not below model prefix $own_prefix"))
-    return AbstractPPL.unprefix(vn, own_prefix)
-end
-
-_hasmissing(x) = x === missing || x === nothing
-_hasmissing(x::Union{AbstractArray,Tuple,NamedTuple}) = any(_hasmissing, x)
-_hasmissing(::AbstractArray{<:Number}) = false
-
-"""
-    _make_condfix_values(model, values...)
-
-Convert binding inputs to a `VarNamedTuple`. Inputs are `NamedTuple`s, `VarNamedTuple`s,
-`AbstractDict{<:VarName}`s, `Symbol` or `VarName` pairs, and tuples of these; an
-`@of`/`of` template may come last. An indexed partial address takes its storage from the
-template, an existing binding of its root, or the model argument of that name.
-"""
-_make_condfix_values(::Model, values::NamedTuple) = VarNamedTuple(values)
-_make_condfix_values(::Model, values::VarNamedTuple) = values
-function _make_condfix_values(model::Model, values...)
-    template = (;)
-    if !isempty(values) && last(values) isa Type{<:AbstractPPL.OfType}
-        template = zero(last(values))
-        values = Base.front(values)
-    end
-    return _add_values(model, VarNamedTuple(), values, template)
-end
-function _add_values(model, vnt, values, template)
-    return _add_values(model, vnt, VarNamedTuple(values), template)
-end
-function _add_values(model, vnt, ::Type{<:AbstractPPL.OfType}, template)
-    throw(
-        ArgumentError(
-            "pass at most one `@of`/`of` template, as the last positional argument"
-        ),
-    )
-end
-function _add_values(model, vnt, values::Union{TransformedValue,AbstractVarInfo}, template)
-    throw(
-        ArgumentError(
-            "bindings are `NamedTuple`s, `VarNamedTuple`s, `AbstractDict`s or `Symbol`/`VarName` pairs, not a `$(nameof(typeof(values)))`",
-        ),
-    )
-end
-function _add_values(model, vnt, values::Union{Tuple,AbstractDict}, template)
-    return foldl((acc, v) -> _add_values(model, acc, v, template), values; init=vnt)
-end
-function _add_values(model, vnt, values::VarNamedTuple, template)
-    for vn in keys(values)
-        overlaps(vnt, vn) &&
-            throw(ArgumentError("`$vn` occurs more than once in one binding call"))
-    end
-    # Later pairs write into the result, which must not share the caller's storage.
-    return merge(vnt, copy(values))
-end
-function _add_values(model, vnt, (sym, value)::Pair{Symbol}, template)
-    return _add_values(model, vnt, VarName{sym}() => value, template)
-end
-function _add_values(model, vnt, (vn, value)::Pair{<:VarName}, template)
-    overlaps(vnt, vn) &&
-        throw(ArgumentError("`$vn` occurs more than once in one binding call"))
-    _has_index(AbstractPPL.getoptic(vn)) || return setindex!!(vnt, value, vn)
-    root_template = _binding_template(model, vn, template)
-    value = _convert_exact(_eltype(root_template, AbstractPPL.getoptic(vn)), value, vn)
-    new = templated_setindex!!(vnt, value, vn, root_template)
-    _isexact(new[vn], value) || throw(
-        ArgumentError("`$vn`: $(repr(value)) is not exactly representable in its storage"),
-    )
-    return new
-end
-
-_has_index(::AbstractPPL.Iden) = false
-_has_index(::AbstractPPL.Index) = true
-_has_index(optic::AbstractPPL.Property) = _has_index(optic.child)
-
-# The element type that storage `template` gives the elements at `optic`, if it fixes one.
-_eltype(template, optic) = Any
-_eltype(template::VarNamedTuples.PartialArray, optic) = _eltype(template.data, optic)
-function _eltype(template::AbstractArray, optic::AbstractPPL.Index)
-    return optic.child isa AbstractPPL.Iden ? eltype(template) : Any
-end
-
-# Storage of element type `T` must hold `value` unchanged.
-_convert_exact(::Type, value, vn) = value
-function _convert_exact(::Type{T}, value::Number, vn) where {T<:Number}
-    _converts(T, value) && isequal(convert(T, value), value) ||
-        throw(ArgumentError("`$vn`: $(repr(value)) is not exactly representable as $T"))
-    return convert(T, value)
-end
-function _convert_exact(::Type{T}, value::AbstractArray, vn) where {T<:Number}
-    return map(v -> _convert_exact(T, v, vn), value)
-end
-# Whether `convert(T, value)` succeeds; Mooncake on Julia 1.10 rejects a `try` around it.
-_converts(::Type, value) = true
-function _converts(::Type{T}, value::Real) where {T<:Integer}
-    return isinteger(value) && (!Base.hastypemax(T) || typemin(T) <= value <= typemax(T))
-end
-function _converts(::Type{T}, value::Complex) where {T<:Real}
-    return isreal(value) && _converts(T, real(value))
-end
-
-# Storage converts written values; a conversion that changes a number is an error.
-_isexact(stored, value) = true
-_isexact(stored::Number, value::Number) = isequal(stored, value)
-function _isexact(stored::Union{Tuple,AbstractArray}, value::Union{Tuple,AbstractArray})
-    return length(stored) == length(value) && all(Base.splat(_isexact), zip(stored, value))
-end
-
-# Storage for the root of `vn`, in the order the docstring of `_make_condfix_values` gives.
-function _binding_template(model::Model, vn::VarName, template::NamedTuple)
-    sym = AbstractPPL.getsym(vn)
-    haskey(template, sym) && return template[sym]
-    for values in (model.bindings.observed, model.bindings.fixed)
-        haskey(values.data, sym) || continue
-        node = values.data[sym]
-        # A growable node spans only the positions bound so far, so it cannot size others.
-        node isa VarNamedTuples.PartialArray &&
-            node.data isa VarNamedTuples.GrowableArray || return node
-    end
-    name = AbstractPPL.getsym(_unprefixed(model, vn))
-    arg = get(arguments(model), name, nothing)
-    arg isa Union{AbstractArray,Tuple,NamedTuple} && !_isabsent(arg) || return NoTemplate()
-    return _nest(AbstractPPL.getoptic(prefix(model.context, VarName{name}())), arg)
-end
-_nest(::AbstractPPL.Iden, x) = x
-function _nest(optic::AbstractPPL.Property{S}, x) where {S}
-    return NamedTuple{(S,)}((_nest(optic.child, x),))
-end
-
-# Argument observations as listed by `conditioned`: the entries of each argument on the
-# left-hand side of `~` that a tilde observes, under the model's prefix, less removed addresses.
-function _argument_observations(model::Model)
-    vnt = VarNamedTuple()
-    for sym in args_on_lhs(model)
-        value = arguments(model)[sym]
-        _isabsent(value) && continue
-        vnt = _set_observed!!(vnt, value, VarName{sym}(), value)
-    end
-    vnt = _prefix_values(vnt, last(extract_prefixes(model.context)))
-    return _remove_all(vnt, model.bindings.deconditioned)
-end
-# Set `x` at `vn`, less its entries that `_missing_at_entry` treats as `missing`.
-function _set_observed!!(vnt, x, vn, template)
-    _allmissing(x) && return vnt
-    _anymissing(x) || return templated_setindex!!(vnt, x, vn, template)
-    if x isa AbstractArray && !any(e -> _anymissing(e) && !_allmissing(e), x)
-        mask = map(!_allmissing, x)
-        return templated_setindex!!(
-            vnt, VarNamedTuples.PartialArray(copy(x), mask), vn, template
-        )
-    end
-    for (k, e) in _entries(x)
-        vnt = _set_observed!!(
-            vnt, e, AbstractPPL.append_optic(vn, _child_optic(k)), template
-        )
-    end
-    return vnt
-end
-function _anymissing(x)
-    x === missing && return true
-    return _missing_in_type(typeof(x)) !== false &&
-           any(e -> _anymissing(last(e)), _entries(x))
-end
-# The entries that an address can reach inside `x`, as `key => value` pairs.
-_entries(x::Union{AbstractArray,Tuple,NamedTuple}) = pairs(x)
-_entries(x) = (k => getproperty(x, k) for k in propertynames(x))
-_child_optic(k::Integer) = AbstractPPL.Index((k,), (;))
-_child_optic(k::CartesianIndex) = AbstractPPL.Index(Tuple(k), (;))
-_child_optic(k::Symbol) = AbstractPPL.Property{k}()
-
 """
     decondition(model::Model)
     decondition(model::Model, variables...)
@@ -724,22 +427,6 @@ julia> deconditioned_model()[2]
 """
 function AbstractPPL.decondition(model::Model, syms::Union{Symbol,VarName}...)
     return _unbind(Condition, model, syms...)
-end
-
-# Removing everything leaves the one marker that covers every name.
-function _unbind(::Type{CF}, model::Model) where {CF<:ConditionOrFix}
-    return _with_role(model, CF, VarNamedTuple(), (nothing,))
-end
-function _unbind(::Type{CF}, model::Model, syms...) where {CF<:ConditionOrFix}
-    vns = map(s -> s isa Symbol ? VarName{s}() : s, syms)
-    foreach(vn -> _unprefixed(model, vn), vns)
-    values, markers = old = Tuple(model.bindings[_fields(CF)])
-    for vn in vns
-        overlaps(values, vn) && (values = BangBang.delete!!(values, vn))
-        markers = _mark(CF, markers, model, vn)
-    end
-    (values, markers) === old && return model
-    return _with_role(model, CF, values, markers)
 end
 
 """
@@ -958,6 +645,201 @@ fixed(model::Model) = model.bindings.fixed
 
 arguments(model::Model) = merge(model.args, model.defaults)
 
+# ── Bindings ──────────────────────────────────────────────────────────────────
+
+# Each role has a `VarNamedTuple` of bound values and a tuple of removal markers. Values are
+# keyed by the names that `prefix(model.context, vn)` gives at the tilde-statement. A marker
+# is `nothing` for every name, an absolute name, or the one `VarNamedTuple` that holds `true`
+# at removed addresses of the model's own arguments. Markers make argument observations
+# latent and reach the bindings of submodels when the submodel is entered.
+const NO_BINDINGS = (;
+    observed=VarNamedTuple(), fixed=VarNamedTuple(), deconditioned=(), unfixed=()
+)
+
+# The fields that hold a role's values and its markers.
+_fields(::Type{Condition}) = (:observed, :deconditioned)
+_fields(::Type{Fix}) = (:fixed, :unfixed)
+function _with_role(model::Model, ::Type{CF}, values, markers) where {CF}
+    role = NamedTuple{_fields(CF)}((values, markers))
+    return _rebuild(model; bindings=merge(model.bindings, role))
+end
+
+# The single writer of a role's values: `new` replaces the values it selects.
+_bind(::Type{<:ConditionOrFix}, model::Model, ::VarNamedTuple{()}) = model
+function _bind(::Type{CF}, model::Model, new::VarNamedTuple) where {CF<:ConditionOrFix}
+    _check_binding(CF, model, new)
+    old, markers = model.bindings[_fields(CF)]
+    values = merge(old, new)
+    map(arg -> _check_argument_size(model, values, arg), Val.(args_on_lhs(model)))
+    return _with_role(model, CF, values, _unmark(markers, new))
+end
+
+function _check_binding(::Type{CF}, model::Model, new::VarNamedTuple) where {CF}
+    other = CF === Fix ? model.bindings.observed : model.bindings.fixed
+    observations = CF === Fix ? _argument_observations(model) : VarNamedTuple()
+    mapreduce(&, new; init=true) do (vn, value)
+        _hasmissing(value) && _throw_binding(
+            vn,
+            ": a binding cannot hold `missing` or `nothing`; use `",
+            CF === Fix ? :unfix : :decondition,
+            "` to make it latent",
+        )
+        overlaps(other, vn) && _throw_binding(
+            vn, " is already bound in the other role; remove that binding first"
+        )
+        overlaps(observations, vn) && _throw_binding(
+            vn, " is an argument observation; `decondition` it before fixing it"
+        )
+        inargnames(_unprefixed(model, vn), model) &&
+            !_is_own_argument(model, vn) &&
+            _throw_binding(vn, " is a covariate; covariates cannot be bound")
+        return true
+    end
+    return nothing
+end
+@noinline _throw_binding(vn, msg...) = throw(ArgumentError(string("`", vn, "`", msg...)))
+
+_hasmissing(x) = x === missing || x === nothing
+_hasmissing(x::Union{AbstractArray,Tuple,NamedTuple}) = any(_hasmissing, x)
+_hasmissing(::AbstractArray{<:Number}) = false
+
+# Evaluation writes a partial binding of an argument array into a copy of the argument, so
+# the binding must have the argument's shape.
+function _check_argument_size(model::Model, values::VarNamedTuple, ::Val{sym}) where {sym}
+    arg = arguments(model)[sym]
+    node = _node_at(values, prefix(model.context, VarName{sym}()))
+    arg isa AbstractArray &&
+        node isa VarNamedTuples.PartialArray &&
+        size(node.data) != size(arg) &&
+        throw(
+            ArgumentError(
+                "a partial binding of argument `$sym` must have its size $(size(arg))"
+            ),
+        )
+    return nothing
+end
+
+# Removing everything leaves the one marker that covers every name.
+function _unbind(::Type{CF}, model::Model) where {CF<:ConditionOrFix}
+    return _with_role(model, CF, VarNamedTuple(), (nothing,))
+end
+function _unbind(::Type{CF}, model::Model, syms...) where {CF<:ConditionOrFix}
+    vns = map(s -> s isa Symbol ? VarName{s}() : s, syms)
+    foreach(vn -> _unprefixed(model, vn), vns)
+    values, markers = old = Tuple(model.bindings[_fields(CF)])
+    for vn in vns
+        overlaps(values, vn) && (values = BangBang.delete!!(values, vn))
+        markers = _mark(CF, markers, model, vn)
+    end
+    (values, markers) === old && return model
+    return _with_role(model, CF, values, markers)
+end
+
+_covers(marker::Nothing, ::VarName) = true
+_covers(marker::VarName, vn::VarName) = subsumes(marker, vn)
+_covers(markers::VarNamedTuple, vn::VarName) = VarNamedTuples.covers(markers, vn)
+_reaches(::Nothing, ::VarName) = true
+_reaches(marker::VarName, vn::VarName) = subsumes(marker, vn) || subsumes(vn, marker)
+_reaches(markers::VarNamedTuple, vn::VarName) = overlaps(markers, vn)
+# The marked addresses at or below `vn`.
+_marked_below(::Nothing, ::VarName) = ()
+_marked_below(marker::VarName, vn::VarName) = subsumes(vn, marker) ? (marker,) : ()
+function _marked_below(markers::VarNamedTuple, vn::VarName)
+    return filter(m -> subsumes(vn, m), keys(markers))
+end
+
+# A binding at or above a marked argument address unmarks it. Other markers also reach
+# submodels, so they stay.
+_unmark(::Tuple{}, ::VarNamedTuple) = ()
+function _unmark(markers::Tuple, new::VarNamedTuple)
+    vns = keys(new)
+    bound(k) = any(vn -> subsumes(vn, k), vns)
+    markers = map(markers) do m
+        m isa VarNamedTuple || return m
+        return foldl((s, k) -> bound(k) ? BangBang.delete!!(s, k) : s, keys(m); init=m)
+    end
+    return filter(m -> !(m isa VarNamedTuple && isempty(m)), markers)
+end
+
+# Mark `vn` as removed, unless a marker covers it. An address in the model's own arguments is
+# marked only where it removes an argument observation; any other name may reach a
+# submodel's bindings.
+function _mark(::Type{CF}, markers::Tuple, model::Model, vn::VarName) where {CF}
+    own = _is_own_argument(model, vn)
+    if own && !(CF === Condition && overlaps(_argument_observations(model), vn))
+        return markers
+    end
+    any(m -> _covers(m, vn), markers) && return markers
+    # The new marker replaces the names below it.
+    markers = filter(m -> !(m isa VarName && subsumes(vn, m)), markers)
+    own || return (markers..., vn)
+    # Marked argument addresses share one `VarNamedTuple`, so removing many elements of an
+    # argument keeps one marker type. It is copied: other models share it.
+    i = findfirst(m -> m isa VarNamedTuple, markers)
+    set = i === nothing ? VarNamedTuple() : copy(markers[i])
+    overlaps(set, vn) && (set = BangBang.delete!!(set, vn))
+    set = templated_setindex!!(set, true, vn, _binding_template(model, vn, (;)))
+    return i === nothing ? (set, markers...) : Base.setindex(markers, set, i)
+end
+
+# ── Arguments ─────────────────────────────────────────────────────────────────
+
+# `vn` relative to the model's prefix, below which every binding and removal lies.
+function _unprefixed(model::Model, vn::VarName)
+    own_prefix = last(extract_prefixes(model.context))
+    own_prefix === nothing && return vn
+    vn != own_prefix && subsumes(own_prefix, vn) ||
+        throw(ArgumentError("`$vn`: address is not below model prefix $own_prefix"))
+    return AbstractPPL.unprefix(vn, own_prefix)
+end
+
+# Only the model's own tilde-statements address an argument on the left-hand side of `~`:
+# `inherit_bindings` rejects an argument as a submodel's address.
+function _is_own_argument(model::Model, vn::VarName)
+    return AbstractPPL.getsym(_unprefixed(model, vn)) in args_on_lhs(model)
+end
+
+# Argument observations as listed by `conditioned`: the entries of each argument on the
+# left-hand side of `~` that a tilde observes, under the model's prefix, less removed addresses.
+function _argument_observations(model::Model)
+    vnt = VarNamedTuple()
+    for sym in args_on_lhs(model)
+        value = arguments(model)[sym]
+        _isabsent(value) && continue
+        vnt = _set_observed!!(vnt, value, VarName{sym}(), value)
+    end
+    vnt = _prefix_values(vnt, last(extract_prefixes(model.context)))
+    return _remove_all(vnt, model.bindings.deconditioned)
+end
+# Set `x` at `vn`, less its entries that `_missing_at_entry` treats as `missing`.
+function _set_observed!!(vnt, x, vn, template)
+    _allmissing(x) && return vnt
+    _anymissing(x) || return templated_setindex!!(vnt, x, vn, template)
+    if x isa AbstractArray && !any(e -> _anymissing(e) && !_allmissing(e), x)
+        mask = map(!_allmissing, x)
+        return templated_setindex!!(
+            vnt, VarNamedTuples.PartialArray(copy(x), mask), vn, template
+        )
+    end
+    for (k, e) in _entries(x)
+        vnt = _set_observed!!(
+            vnt, e, AbstractPPL.append_optic(vn, _child_optic(k)), template
+        )
+    end
+    return vnt
+end
+function _anymissing(x)
+    x === missing && return true
+    return _missing_in_type(typeof(x)) !== false &&
+           any(e -> _anymissing(last(e)), _entries(x))
+end
+# The entries that an address can reach inside `x`, as `key => value` pairs.
+_entries(x::Union{AbstractArray,Tuple,NamedTuple}) = pairs(x)
+_entries(x) = (k => getproperty(x, k) for k in propertynames(x))
+_child_optic(k::Integer) = AbstractPPL.Index((k,), (;))
+_child_optic(k::CartesianIndex) = AbstractPPL.Index(Tuple(k), (;))
+_child_optic(k::Symbol) = AbstractPPL.Property{k}()
+
 function with_arguments(model::Model, new::NamedTuple)
     for name in keys(new)
         haskey(model.args, name) ||
@@ -1007,6 +889,128 @@ function _in_arguments(model::Model, vn::VarName)
     local_vn = _unprefixed(model, vn)
     arg = arguments(model)[AbstractPPL.getsym(local_vn)]
     return AbstractPPL.canview(AbstractPPL.getoptic(local_vn), arg)
+end
+
+# ── Binding inputs ────────────────────────────────────────────────────────────
+
+"""
+    _make_condfix_values(model, values...)
+
+Convert binding inputs to a `VarNamedTuple`. Inputs are `NamedTuple`s, `VarNamedTuple`s,
+`AbstractDict{<:VarName}`s, `Symbol` or `VarName` pairs, and tuples of these; an
+`@of`/`of` template may come last. An indexed partial address takes its storage from the
+template, an existing binding of its root, or the model argument of that name.
+"""
+_make_condfix_values(::Model, values::NamedTuple) = VarNamedTuple(values)
+_make_condfix_values(::Model, values::VarNamedTuple) = values
+function _make_condfix_values(model::Model, values...)
+    template = (;)
+    if !isempty(values) && last(values) isa Type{<:AbstractPPL.OfType}
+        template = zero(last(values))
+        values = Base.front(values)
+    end
+    return _add_values(model, VarNamedTuple(), values, template)
+end
+function _add_values(model, vnt, values, template)
+    return _add_values(model, vnt, VarNamedTuple(values), template)
+end
+function _add_values(model, vnt, ::Type{<:AbstractPPL.OfType}, template)
+    throw(
+        ArgumentError(
+            "pass at most one `@of`/`of` template, as the last positional argument"
+        ),
+    )
+end
+function _add_values(model, vnt, values::Union{TransformedValue,AbstractVarInfo}, template)
+    throw(
+        ArgumentError(
+            "bindings are `NamedTuple`s, `VarNamedTuple`s, `AbstractDict`s or `Symbol`/`VarName` pairs, not a `$(nameof(typeof(values)))`",
+        ),
+    )
+end
+function _add_values(model, vnt, values::Union{Tuple,AbstractDict}, template)
+    return foldl((acc, v) -> _add_values(model, acc, v, template), values; init=vnt)
+end
+function _add_values(model, vnt, values::VarNamedTuple, template)
+    for vn in keys(values)
+        overlaps(vnt, vn) &&
+            throw(ArgumentError("`$vn` occurs more than once in one binding call"))
+    end
+    # Later pairs write into the result, which must not share the caller's storage.
+    return merge(vnt, copy(values))
+end
+function _add_values(model, vnt, (sym, value)::Pair{Symbol}, template)
+    return _add_values(model, vnt, VarName{sym}() => value, template)
+end
+function _add_values(model, vnt, (vn, value)::Pair{<:VarName}, template)
+    overlaps(vnt, vn) &&
+        throw(ArgumentError("`$vn` occurs more than once in one binding call"))
+    _has_index(AbstractPPL.getoptic(vn)) || return setindex!!(vnt, value, vn)
+    root_template = _binding_template(model, vn, template)
+    value = _convert_exact(_eltype(root_template, AbstractPPL.getoptic(vn)), value, vn)
+    new = templated_setindex!!(vnt, value, vn, root_template)
+    _isexact(new[vn], value) || throw(
+        ArgumentError("`$vn`: $(repr(value)) is not exactly representable in its storage"),
+    )
+    return new
+end
+
+# Storage for the root of `vn`, in the order the docstring of `_make_condfix_values` gives.
+function _binding_template(model::Model, vn::VarName, template::NamedTuple)
+    sym = AbstractPPL.getsym(vn)
+    haskey(template, sym) && return template[sym]
+    for values in (model.bindings.observed, model.bindings.fixed)
+        haskey(values.data, sym) || continue
+        node = values.data[sym]
+        # A growable node spans only the positions bound so far, so it cannot size others.
+        node isa VarNamedTuples.PartialArray &&
+            node.data isa VarNamedTuples.GrowableArray || return node
+    end
+    name = AbstractPPL.getsym(_unprefixed(model, vn))
+    arg = get(arguments(model), name, nothing)
+    arg isa Union{AbstractArray,Tuple,NamedTuple} && !_isabsent(arg) || return NoTemplate()
+    return _nest(AbstractPPL.getoptic(prefix(model.context, VarName{name}())), arg)
+end
+_nest(::AbstractPPL.Iden, x) = x
+function _nest(optic::AbstractPPL.Property{S}, x) where {S}
+    return NamedTuple{(S,)}((_nest(optic.child, x),))
+end
+
+_has_index(::AbstractPPL.Iden) = false
+_has_index(::AbstractPPL.Index) = true
+_has_index(optic::AbstractPPL.Property) = _has_index(optic.child)
+
+# The element type that storage `template` gives the elements at `optic`, if it fixes one.
+_eltype(template, optic) = Any
+_eltype(template::VarNamedTuples.PartialArray, optic) = _eltype(template.data, optic)
+function _eltype(template::AbstractArray, optic::AbstractPPL.Index)
+    return optic.child isa AbstractPPL.Iden ? eltype(template) : Any
+end
+
+# Storage of element type `T` must hold `value` unchanged.
+_convert_exact(::Type, value, vn) = value
+function _convert_exact(::Type{T}, value::Number, vn) where {T<:Number}
+    _converts(T, value) && isequal(convert(T, value), value) ||
+        throw(ArgumentError("`$vn`: $(repr(value)) is not exactly representable as $T"))
+    return convert(T, value)
+end
+function _convert_exact(::Type{T}, value::AbstractArray, vn) where {T<:Number}
+    return map(v -> _convert_exact(T, v, vn), value)
+end
+# Whether `convert(T, value)` succeeds; Mooncake on Julia 1.10 rejects a `try` around it.
+_converts(::Type, value) = true
+function _converts(::Type{T}, value::Real) where {T<:Integer}
+    return isinteger(value) && (!Base.hastypemax(T) || typemin(T) <= value <= typemax(T))
+end
+function _converts(::Type{T}, value::Complex) where {T<:Real}
+    return isreal(value) && _converts(T, real(value))
+end
+
+# Storage converts written values; a conversion that changes a number is an error.
+_isexact(stored, value) = true
+_isexact(stored::Number, value::Number) = isequal(stored, value)
+function _isexact(stored::Union{Tuple,AbstractArray}, value::Union{Tuple,AbstractArray})
+    return length(stored) == length(value) && all(Base.splat(_isexact), zip(stored, value))
 end
 
 """
@@ -1324,6 +1328,17 @@ function _touches(values::VarNamedTuple, markers::Tuple, vn::VarName)
     return overlaps(values, vn) || any(m -> _reaches(m, vn), markers)
 end
 
+function _check_fixed_tilde_size(value::Union{Real,AbstractArray}, dist::Distribution, vn)
+    expected = size(dist)
+    size(value) == expected || throw(
+        ArgumentError(
+            "Fixed value at `$vn` has size $(size(value)), but the distribution has sample size $expected.",
+        ),
+    )
+    return value
+end
+_check_fixed_tilde_size(value, dist, vn) = value
+
 """
     get_param_eltype(varinfo::AbstractVarInfo, context::AbstractContext)
 
@@ -1569,14 +1584,3 @@ end
 function AbstractPPL.evaluate!!(model::Model, context::AbstractContext, vi::AbstractVarInfo)
     return evaluate_nowarn!!(setleafcontext(model, context), vi)
 end
-
-function _check_fixed_tilde_size(value::Union{Real,AbstractArray}, dist::Distribution, vn)
-    expected = size(dist)
-    size(value) == expected || throw(
-        ArgumentError(
-            "Fixed value at `$vn` has size $(size(value)), but the distribution has sample size $expected.",
-        ),
-    )
-    return value
-end
-_check_fixed_tilde_size(value, dist, vn) = value
