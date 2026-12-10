@@ -34,13 +34,6 @@ The context of a model can be set using [`contextualize`](@ref):
 contextualize
 ```
 
-The arguments of a model can be read and replaced; replacing them keeps its conditioned and fixed values:
-
-```@docs
-DynamicPPL.arguments
-with_arguments
-```
-
 Some models require threadsafe evaluation (see [the Turing docs](https://turinglang.org/docs/usage/threadsafe-evaluation/) for more information on when this is necessary).
 If this is the case, one must enable threadsafe evaluation for a model:
 

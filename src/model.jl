@@ -957,57 +957,6 @@ _child_optic(k::Integer) = AbstractPPL.Index((k,), (;))
 _child_optic(k::CartesianIndex) = AbstractPPL.Index(Tuple(k), (;))
 _child_optic(k::Symbol) = AbstractPPL.Property{k}()
 
-function with_arguments(model::Model, new::NamedTuple)
-    for name in keys(new)
-        haskey(model.args, name) ||
-            haskey(model.defaults, name) ||
-            throw(ArgumentError("`$name` is not an argument of the model"))
-    end
-    args = merge(model.args, Base.structdiff(new, model.defaults))
-    defaults = merge(model.defaults, Base.structdiff(new, model.args))
-    # Replay removals, then bindings, as `decondition`, `condition` and `fix` would on the new
-    # values; a binding below a removal was made after it.
-    b = model.bindings
-    sets = filter(m -> m isa VarNamedTuple, b.deconditioned)
-    others = filter(m -> !(m isa VarNamedTuple), b.deconditioned)
-    rebuilt = Model{requires_threadsafe(model),args_on_lhs(model)}(
-        model.f,
-        args,
-        defaults,
-        model.context,
-        merge(NO_BINDINGS, (; deconditioned=others, unfixed=b.unfixed)),
-    )
-    rebuilt = foldl(Iterators.flatten(map(keys, sets)); init=rebuilt) do m, vn
-        _in_arguments(m, vn) ? _unbind(Condition, m, vn) : m
-    end
-    old = arguments(model)
-    rebuilt = _bind(Condition, rebuilt, _retemplate(rebuilt, old, b.observed))
-    return _bind(Fix, rebuilt, _retemplate(rebuilt, old, b.fixed))
-end
-
-# Element bindings of an argument array whose size or type changes take its new storage, as
-# new bindings would.
-function _retemplate(model::Model, old::NamedTuple, values::VarNamedTuple)
-    for sym in args_on_lhs(model)
-        root = prefix(model.context, VarName{sym}())
-        arg = arguments(model)[sym]
-        node = _node_at(values, root)
-        arg isa AbstractArray &&
-            node isa VarNamedTuples.PartialArray &&
-            (size(node.data) != size(arg) || typeof(old[sym]) != typeof(arg)) || continue
-        vns = filter(vn -> subsumes(root, vn), keys(values))
-        bound = _make_condfix_values(model, map(vn -> vn => values[vn], vns)...)
-        values = merge(_without(values, k -> subsumes(root, k)), bound)
-    end
-    return values
-end
-
-function _in_arguments(model::Model, vn::VarName)
-    local_vn = _unprefixed(model, vn)
-    arg = arguments(model)[AbstractPPL.getsym(local_vn)]
-    return AbstractPPL.canview(AbstractPPL.getoptic(local_vn), arg)
-end
-
 # ── Binding inputs ────────────────────────────────────────────────────────────
 
 """
