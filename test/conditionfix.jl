@@ -443,17 +443,7 @@ DynamicPPL.setchildcontext(::MyParentContext, child) = MyParentContext(child)
         end
     end
 
-    @testset "part of a whole value" begin
-        @model function loop()
-            x = zeros(3)
-            for i in 1:3
-                x[i] ~ Normal()
-            end
-            return x
-        end
-        model = condition(loop(), @varname(x) => [1.0, 2.0, 3.0])
-        @test condition(model, @varname(x[1]) => 9.0)() == [9.0, 2.0, 3.0]
-        # A binding that ends before a range tilde's last position binds part of it.
+    @testset "a binding that ends inside a range tilde" begin
         @model range_argument(x) = x[2:3] ~ MvNormal(zeros(2), I)
         partial = condition(range_argument(missing), @varname(x[2]) => 1.0)
         @test_throws "partly bound" VarInfo(partial)

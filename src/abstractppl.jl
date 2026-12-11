@@ -54,9 +54,9 @@ that `m` leaves unbound, and `names(o)` are their `VarName`s.
 
   - C1: `conditioned(condition(m, o))` contains `o`.
   - C2: `decondition(condition(m, o), names(o)...) ≃ m`.
-  - C3: `condition(condition(m, o), p) ≃ condition(condition(m, p), o)`. Where bindings
-    overlap, the later one wins at the addresses it covers and the earlier one keeps the
-    rest.
+  - C3: `condition(condition(m, o), p) ≃ condition(condition(m, p), o)`. At one address
+    the later value wins; a binding inside or around an earlier one, such as `x[1]` after
+    `x`, throws `ArgumentError`.
   - C4: `condition` returns a new model and leaves `m` unchanged.
   - F1: `fixed(fix(m, p))` contains `p`.
   - F2: `unfix(fix(m, p), names(p)...) ≃ m`.

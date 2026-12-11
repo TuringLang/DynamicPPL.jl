@@ -84,8 +84,6 @@ Argument bindings apply before the model body runs: in `fix(f(missing); x=0.0)`,
 
 `decondition` and `unfix` remove a bound value only whole: after `condition(m, @varname(x) => [1.0, 2.0])`, `decondition(m, @varname(x[1]))` throws an `ArgumentError`, where `x` previously stayed conditioned. Remove `x`, or bind the elements separately to remove them one by one: `condition(m, @varname(x[1]) => 1.0, @varname(x[2]) => 2.0, @of(x = of(Array, 2)))`. Argument observations can still be made latent by element. In a removed name, `begin`, `end` and Boolean masks resolve against the model argument they index, including a submodel's argument, as that submodel's own removal does; where they reach a stored value instead, removal throws an `ArgumentError`.
 
-Successive bindings in one role merge: `condition(condition(m; y=[5.0, 6.0, 7.0]), @varname(y[1]) => 1.5)` gives `y = [1.5, 6.0, 7.0]`; previously `y[2]` and `y[3]` were drawn from the prior.
-
 A fixed value is one draw: an array or real number fixed at a tilde-statement must have the distribution's sample size, `size(dist)`, or evaluation throws an `ArgumentError`. This applies to univariate tilde-statements too, so `x ~ Normal()` fixed to `ones(3)` now throws; previously such values were used as given.
 
 `decondition` and `unfix` reach submodels, including those built in the model body: `decondition(p, @varname(a.y))` makes the child's `y` latent, where the child previously kept its own binding. A parent binding over a child's own binding or argument observation throws; previously the parent's value was used. `condition(p, @varname(a.y) => v)` → `condition(decondition(p, @varname(a.y)), @varname(a.y) => v)`.
