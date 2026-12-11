@@ -1198,34 +1198,38 @@ end
     @test copy_covariate(covariate, 1.0)() === covariate
 end
 
-@model function entry_repeated(x)
-    x[1] ~ Normal()
-    return x[1] ~ Normal(10, 1)
+@model function tilde_rebound(x)
+    x = collect(skipmissing(x))
+    m ~ Normal()
+    for i in eachindex(x)
+        x[i] ~ Normal(m)
+    end
+    return x
 end
-@model function entry_written(x)
-    x[1] = 1.0
-    return x[1] ~ Normal()
+@model function tilde_reversed(x)
+    x = reverse(x)
+    for i in eachindex(x)
+        x[i] ~ Normal()
+    end
 end
-@model function entry_extended(x)
+@model function tilde_extended(x)
     x = vcat(x, missing)
     for i in eachindex(x)
         x[i] ~ Normal()
     end
 end
-@model function entry_overwritten(x)
+@model function tilde_overwritten(x)
     m ~ Normal()
     x[2] = missing
     return x[2] ~ Normal(m)
 end
-@testset "argument roles follow the argument at evaluation entry" begin
-    # A draw or a write in the body does not make a `missing` entry observed.
-    repeated = entry_repeated(Union{Missing,Float64}[missing])
-    @test loglikelihood(repeated, rand(repeated)) == 0
-    @test keys(rand(entry_written(Union{Missing,Float64}[missing]))) == [@varname(x[1])]
-    # A position the argument did not hold at entry follows the body's value.
-    @test keys(rand(entry_extended([1.0]))) == [@varname(x[2])]
-    # A `missing` written in the body is drawn.
-    overwritten = entry_overwritten(Union{Missing,Float64}[1.0, 2.0])
+@testset "argument roles follow the body's value at the tilde" begin
+    rebound = tilde_rebound([missing, 1.0, 2.0])
+    @test keys(rand(rebound)) == [@varname(m)]
+    @test rebound() == [1.0, 2.0]
+    @test keys(rand(tilde_reversed([missing, 1.0]))) == [@varname(x[2])]
+    @test keys(rand(tilde_extended([1.0]))) == [@varname(x[2])]
+    overwritten = tilde_overwritten(Union{Missing,Float64}[1.0, 2.0])
     @test keys(rand(overwritten)) == [@varname(m), @varname(x[2])]
 end
 

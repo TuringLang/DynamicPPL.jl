@@ -17,7 +17,7 @@ In a model argument, `missing` marks a value you do not have: the model draws it
 
 **Arguments, scalar tilde-statements** such as `y ~ Normal()`, `y[i] ~ Normal()` or `r.a ~ Normal()`:
 
-  - If the value at the variable's address is `missing` when evaluation starts, the variable is drawn; otherwise it is observed. The address can be anywhere in an argument: the whole argument, an array or matrix entry, a tuple element, a record or struct field, a splat entry, a keyword default, or an argument passed to a submodel.
+  - If the value at the variable's address is `missing` when its tilde-statement runs, the variable is drawn; otherwise it is observed. If the body rebinds an argument, as in `y = reverse(y)`, the new value decides. The address can be anywhere in an argument: the whole argument, an array or matrix entry, a tuple element, a record or struct field, a splat entry, a keyword default, or an argument passed to a submodel.
   - Until its tilde-statement runs, the model body sees the value passed in: `missing`, or the original data if that entry was deconditioned.
   - `nothing` has no special meaning. It is treated as data, so evaluating the density fails.
 

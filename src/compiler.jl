@@ -42,9 +42,9 @@ Let `expr` be `:(x[1])`. It is an assumption in the following cases:
     3. `x` is among the input data to the model with a value other than missing,
        but `x[1] === missing`.
 
-Here `x[1]` counts as `missing` if it is `missing` at the tilde or was `missing` when
-evaluation started. A non-empty array, tuple or `NamedTuple` whose entries are all `missing`
-counts as `missing`, unless `condition` binds any of it.
+Here `x[1]` is the value the model body holds at the tilde. A non-empty array, tuple or
+`NamedTuple` whose entries are all `missing` counts as `missing`, unless `condition` binds
+any of it.
 
 When `expr` is not an expression or symbol (i.e., a literal), this expands to `false`.
 
@@ -57,7 +57,7 @@ function isassumption(expr::Union{Expr,Symbol}, vn=make_varname_expression(expr)
         if $(DynamicPPL.inargnames)($vn, __model__) &&
             !$(DynamicPPL.inmissings)($vn, __model__)
             $(DynamicPPL.isdeconditioned)(__model__, $vn) ||
-                $(DynamicPPL._missing_at_entry)(__model__, $vn, $(maybe_view(expr)))
+                $(DynamicPPL._ismissing_at_tilde)(__model__, $vn, $(maybe_view(expr)))
         else
             !$(DynamicPPL.hasconditioned)(__model__, $vn)
         end
@@ -152,43 +152,19 @@ function isdeconditioned(model::Model, vn::VarName)
     return false
 end
 
-# Evaluation writes draws into a copy of an argument that can hold `missing`, so `model.args`
-# holds it as evaluation found it: an earlier draw does not change the role of an argument
-# tilde, and a write in the body changes it only by leaving `missing` on the left.
-function _missing_at_entry(model::Model, vn::VarName, live)
-    # A live `missing` is drawn even where the argument held a value at entry. Users must
-    # not shadow an argument with a tilde variable: bindings still address the argument.
+# `live` is the body's value at the tilde; a call allocates for `Union{Missing,<:Dual}`.
+# A bound container still all `missing` was rebound by the body: observing it throws.
+@inline function _ismissing_at_tilde(model::Model, vn::VarName, live)
     live === missing && return true
-    arg = arguments(model)[AbstractPPL.getsym(vn)]
-    arg isa AbstractArray && _missing_in_type(typeof(arg)) === false && return false
-    entry = _entry_value(arg, AbstractPPL.concretize(AbstractPPL.getoptic(vn), arg))
-    # `nothing`: the body extended the argument beyond what it held at entry.
-    entry === nothing && return false
-    return _allmissing(entry) &&
+    return _allmissing(live) &&
            !overlaps(model.bindings.observed, prefix(model.context, vn))
 end
 # A non-empty container whose entries are all `missing` is `missing` as a whole. The type
 # check avoids reading arrays that cannot hold `missing`, whose entries may be unassigned.
 _allmissing(x) = x === missing
+_allmissing(x::Base.Pairs) = _allmissing(values(x))
 function _allmissing(x::Union{AbstractArray,Tuple,NamedTuple})
     return _missing_in_type(typeof(x)) !== false && !isempty(x) && all(_allmissing, x)
-end
-# `optic(x)` without copying a slice, or `nothing` if `x` has no such position.
-_entry_value(x, ::AbstractPPL.Iden) = x
-function _entry_value(x, optic::AbstractPPL.Property{S}) where {S}
-    return hasproperty(x, S) ? _entry_value(getproperty(x, S), optic.child) : nothing
-end
-function _entry_value(x, optic::AbstractPPL.Index)
-    (; ix, kw, child) = optic
-    if x isa Union{AbstractArray,Tuple} && isempty(kw)
-        return if checkbounds(Bool, x isa Tuple ? keys(x) : x, ix...)
-            _entry_value(Base.maybeview(x, ix...), child)
-        else
-            nothing
-        end
-    end
-    here = AbstractPPL.Index(ix, kw, AbstractPPL.Iden())
-    return AbstractPPL.canview(here, x) ? _entry_value(here(x), child) : nothing
 end
 
 # `vn` is the name at the tilde-statement; bindings are keyed by its prefixed form.

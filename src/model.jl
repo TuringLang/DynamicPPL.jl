@@ -1512,8 +1512,8 @@ function _argument_observations(model::Model, markers=model.bindings.decondition
     end
     return _prefix_values(vnt, last(extract_prefixes(model.context)))
 end
-# Set `x` at `vn`, less its entries that `_missing_at_entry` treats as `missing` and the
-# addresses that `markers` remove.
+# Set `x` at `vn`, less its entries that `_allmissing` holds for and the addresses that
+# `markers` remove.
 function _set_observed!!(vnt, x, vn, template, model, markers)
     pvn = prefix(model.context, vn)
     (_allmissing(x) || any(m -> _covers(m, pvn), markers)) && return vnt
