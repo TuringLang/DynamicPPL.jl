@@ -983,8 +983,8 @@ end
 # Extra methods to avoid method ambiguity.
 convert_model_argument(::Type{Any}, t::Type{<:Union{Real,AbstractArray}}) = t
 convert_model_argument(::Type{Any}, t::TypeWrap{T}) where {T} = t
-# A covariate is only read, so it is passed as given; a type argument still takes the
-# parameters' element type.
+# A model must not mutate its arguments, so a covariate is passed uncopied; a type argument
+# still takes the parameters' element type.
 convert_covariate(param_eltype, value) = value
 function convert_covariate(param_eltype, t::Union{Type,TypeWrap})
     return convert_model_argument(param_eltype, t)
