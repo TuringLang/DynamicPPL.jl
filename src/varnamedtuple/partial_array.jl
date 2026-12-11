@@ -755,7 +755,12 @@ function _merge(pa1::PartialArray, pa2::PartialArray, recurse::Val)
     # underlying Array type is different). However I don't know how to reliably check for
     # that.
     if axes(pa1.data) != axes(pa2.data)
-        throw(ArgumentError("Cannot merge PartialArrays with different axes"))
+        throw(
+            ArgumentError(
+                "Cannot merge values with different axes; set values within the whole " *
+                "array's axes, by index with a template that has those axes.",
+            ),
+        )
     end
     result = copy(pa2)
     new_data, new_mask = result.data, result.mask

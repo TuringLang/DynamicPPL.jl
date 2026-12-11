@@ -2,6 +2,8 @@
 
 `logjoint`, `logprior`, `loglikelihood` and `returned` accept an `AbstractInitStrategy` in place of parameters, as `pointwise_logdensities` already does. For example, `logjoint(model, InitFromParams(params, InitFromPrior()))` fills in missing values from the prior; passing `params` directly still requires every value.
 
+`condition(condition(model; x=[1.0, 2.0, 3.0]), @varname(x[1]) => 9.0)` now conditions `x` on `[9.0, 2.0, 3.0]`; previously `x[2]` and `x[3]` were dropped. The same holds for `fix` and for `merge` of `VarNamedTuple`s, except for a tuple element or `ComponentVector` field set without a template, which still replaces the whole value. Merging into a matrix with a linear index such as `x[1]`, or with an index outside its axes, throws an `ArgumentError`; a vector grows to hold an index past its end.
+
 Added `AbstractPPL.prepare(model, x; density, transform, adtype)`, which returns a `LogDensityFunction`. A `LogDensityFunction` is now callable on a parameter vector, and `AbstractPPL.value_and_gradient!!(ldf, x)` returns the log density and its gradient without copying the gradient ([#1554](https://github.com/TuringLang/DynamicPPL.jl/pull/1554)).
 
 `check_model` no longer throws a `MethodError` for observations that are not numbers, such as `Symbol`s, and now reports `NaN` inside tuple observations ([#1546](https://github.com/TuringLang/DynamicPPL.jl/pull/1546)).

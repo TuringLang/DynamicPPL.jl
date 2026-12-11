@@ -28,6 +28,7 @@ using BangBang: setindex!!, empty!!
 using DimensionalData: DimensionalData as DD
 using InvertedIndices: InvertedIndices as II
 using OffsetArrays: OffsetArrays as OA
+using LinearAlgebra: Diagonal
 using ComponentArrays: ComponentArrays as CA
 
 struct GetSetTestCase
@@ -2692,6 +2693,23 @@ end
     @test_throws "would widen it to Float64" AbstractPPL.of(VarNamedTuple(; x=1//2))
     tuple_node = templated_setindex!!(VarNamedTuple(), 1.0, @varname(x[1]), (0.0, 0.0))
     @test_throws "`x` of type" AbstractPPL.of(tuple_node)
+end
+
+@testset "merging into whole values" begin
+    whole = VarNamedTuple(; x=[1.0, 2.0, 3.0], t=(1, 2.0), r=(a=1.0, b=2.0))
+    partial = templated_setindex!!(VarNamedTuple(), 9.0, @varname(x[2]), zeros(3))
+    @test merge(whole, partial)[@varname(x)] == [1.0, 9.0, 3.0]
+    @test whole[@varname(x)] == [1.0, 2.0, 3.0]
+    tuple_part = templated_setindex!!(VarNamedTuple(), 9, @varname(t[1]), (0, 0.0))
+    @test merge(whole, tuple_part)[@varname(t)] == (9, 2.0)
+    record = merge(whole, setindex!!(VarNamedTuple(), 9.0, @varname(r.a)))
+    @test record[@varname(r.a)] == 9.0 && record[@varname(r.b)] == 2.0
+    diagonal = VarNamedTuple(; x=Diagonal([1.0, 2.0]))
+    corner = setindex!!(VarNamedTuple(), 9.0, @varname(x[1, 2]))
+    @test merge(diagonal, corner)[@varname(x)] == [1.0 9.0; 0.0 2.0]
+    @test_throws "different axes" merge(
+        VarNamedTuple(; x=zeros(2, 2)), setindex!!(VarNamedTuple(), 9.0, @varname(x[1]))
+    )
 end
 
 @info "Completed $(@__FILE__) in $(now() - __now__)."

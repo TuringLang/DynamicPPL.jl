@@ -112,6 +112,10 @@ DynamicPPL.setchildcontext(::MyParentContext, child) = MyParentContext(child)
                 @test ctx.values[@varname(z)] == 4
                 @test childcontext(ctx) isa DefaultContext
             end
+            @model f() = x ~ MvNormal(zeros(3), I)
+            m = condition(condition(f(); x=[1.0, 2.0, 3.0]), @varname(x[1]) => 9.0)
+            @test logjoint(m, VarNamedTuple()) ≈
+                logpdf(MvNormal(zeros(3), I), [9.0, 2.0, 3.0])
         end
     end
 

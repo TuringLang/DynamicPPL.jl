@@ -554,3 +554,17 @@ function Base.length(vnt::VarNamedTuple)
     end
     return len
 end
+
+# A whole value merged with a partial node keeps the positions the node leaves unset.
+function _merge(x1::AbstractArray, x2::PartialArray, recurse::Val{true})
+    return _merge(_split(x1), x2, recurse)
+end
+_merge(x1::Tuple, x2::PartialTuple, recurse::Val{true}) = _merge(_split(x1), x2, recurse)
+function _merge(x1::NamedTuple, x2::VarNamedTuple, recurse::Val{true})
+    return _merge(VarNamedTuple(x1), x2, recurse)
+end
+
+# A fully set partial node holding a copy of the whole value `x`. The mask is dense:
+# `similar(x, Bool)` would keep structure such as `Diagonal`, which cannot hold `true`.
+_split(x::AbstractArray) = PartialArray(copy(x), fill!(similar(x, Bool, axes(x)), true))
+_split(x::Tuple) = PartialTuple(map(TupleSlot, x))
