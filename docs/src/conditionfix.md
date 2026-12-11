@@ -399,7 +399,7 @@ From DynamicPPL 0.42 to 0.43, conditioned and fixed values move from contexts on
 <details><summary>Migration steps</summary>
 ```
 
-Use `condition`, `fix`, `decondition`, `unfix`, `conditioned` and `fixed` instead of constructing or inspecting `CondFixContext`, which model evaluation no longer reads.
+Use `condition`, `fix`, `decondition`, `unfix`, `conditioned` and `fixed` instead of constructing or inspecting `CondFixContext`; a model whose context holds one throws an `ArgumentError`.
 `conditioned(context)` and `fixed(context)` become `conditioned(model)` and `fixed(model)`.
 
   - `condition` and `decondition` of a model argument now take effect: `condition(m; y=v)` replaces argument data, and `decondition(m, @varname(y))` makes it latent.

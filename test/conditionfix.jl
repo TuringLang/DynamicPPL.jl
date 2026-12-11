@@ -443,6 +443,16 @@ DynamicPPL.setchildcontext(::MyParentContext, child) = MyParentContext(child)
         end
     end
 
+    @testset "a model's context cannot hold a CondFixContext" begin
+        @model cond_in_context() = (m ~ Normal(); z ~ Normal(m, 1))
+        ctx = CondFixContext{Condition}(VarNamedTuple(; m=1.0))
+        for context in (ctx, PrefixContext(@varname(a), ctx))
+            @test_throws "cannot hold a `CondFixContext`" contextualize(
+                cond_in_context(), context
+            )
+        end
+    end
+
     @testset "a binding that ends inside a range tilde" begin
         @model range_argument(x) = x[2:3] ~ MvNormal(zeros(2), I)
         partial = condition(range_argument(missing), @varname(x[2]) => 1.0)
