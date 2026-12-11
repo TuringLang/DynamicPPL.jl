@@ -102,6 +102,8 @@ A [`Model`](@ref) can be conditioned on a set of observations with [`AbstractPPL
 |(::Model, ::Union{Tuple,NamedTuple,AbstractDict{<:VarName}})
 condition
 DynamicPPL.conditioned
+DynamicPPL.conditioned(::Model)
+DynamicPPL.conditioned(::AbstractContext)
 ```
 
 Similarly, one can specify with [`AbstractPPL.decondition`](@ref) that certain, or all, random variables are not observed.
@@ -128,6 +130,8 @@ The differences are more clearly spelled out in the docstring of [`DynamicPPL.fi
 ```@docs
 DynamicPPL.fix
 DynamicPPL.fixed
+DynamicPPL.fixed(::Model)
+DynamicPPL.fixed(::AbstractContext)
 ```
 
 The difference between [`DynamicPPL.fix`](@ref) and [`DynamicPPL.condition`](@ref) is described in the docstring of [`DynamicPPL.fix`](@ref) above.

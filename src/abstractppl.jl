@@ -38,3 +38,52 @@
 # A package's `prepare` may build on AbstractPPL's generic `prepare` for an inner function:
 # `LogDensityFunction` prepares `logdensity_internal` with `adtype` and passes gradient
 # calls to it, so the model-specific and AD-specific work stay in separate layers.
+
+"""
+    conditioned(model)
+
+Return the observed values that `model` holds, as a collection keyed by `VarName` that
+supports `keys`, `haskey` and `getindex`. Under A1 these include argument observations:
+model arguments on the left of `~` whose values are not `missing`.
+
+# Laws
+
+Write `m ≃ m′` when both models have the same free variables, the same `conditioned` and
+`fixed` contents by lookup, and the same log density. `o` and `p` bind disjoint variables
+that `m` leaves unbound, and `names(o)` are their `VarName`s.
+
+  - C1: `conditioned(condition(m, o))` contains `o`.
+  - C2: `decondition(condition(m, o), names(o)...) ≃ m`.
+  - C3: `condition(condition(m, o), p) ≃ condition(condition(m, p), o)`. Where bindings
+    overlap, the later one wins at the addresses it covers and the earlier one keeps the
+    rest.
+  - C4: `condition` returns a new model and leaves `m` unchanged.
+  - F1: `fixed(fix(m, p))` contains `p`.
+  - F2: `unfix(fix(m, p), names(p)...) ≃ m`.
+  - R1: `decondition(m, vn)` either throws `ArgumentError` or leaves nothing at or below
+    `vn` conditioned and the bindings outside `vn` unchanged; likewise `unfix`.
+  - D1: a fixed variable contributes no density; an observed one contributes its log
+    likelihood at the bound value.
+  - X1, X2: `fix` of an observed address and `condition` of a fixed one throw
+    `ArgumentError`; remove the old role first.
+  - X3: `fix(condition(m, o), p) ≃ condition(fix(m, p), o)`.
+  - A1: `conditioned(m)` includes argument observations.
+  - A2: `fix` of an argument observation throws `ArgumentError`.
+  - A3: `condition` of an argument observation replaces its value.
+  - A4: `decondition` of an argument observation makes it latent.
+  - U1: binding a name that the model cannot contain throws `ArgumentError` where the model
+    can know it.
+  - E1: `==`, `isequal` and `hash` agree, and `m == m′` implies `m ≃ m′`.
+
+Provisional: this interface may change when it moves to AbstractPPL. DynamicPPL's `Model`
+does not yet satisfy C3 for a binding inside an earlier one, D1 for a variable passed as
+`missing`, R1 for an address inside a bound value, X1, X2, A1–A4 or U1.
+"""
+function conditioned end
+
+"""
+    fixed(model)
+
+Return the fixed values that `model` holds, in the same form as [`conditioned`](@ref).
+"""
+function fixed end
