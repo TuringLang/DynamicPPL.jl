@@ -15,6 +15,8 @@ The final section describes how to update code written for DynamicPPL 0.42.
 
 In a model argument, `missing` marks a value you do not have: the model draws it instead of observing it. It is the only such marker. Draws go into a copy of each argument that can hold `missing`, so the data you pass in is not changed, except through a local alias such as `y = data.y` (see [Missing data](@ref)).
 
+An argument passed as `missing`, or as an empty tuple or record such as an empty splat, is drawn at each of its tilde-statements unless bound, even if the body rebinds it. The body can therefore allocate storage for the draws, as in `x === missing && (x = Vector{Float64}(undef, n))`. The rules below apply to every other argument.
+
 **Arguments, scalar tilde-statements** such as `y ~ Normal()`, `y[i] ~ Normal()` or `r.a ~ Normal()`:
 
   - If the value at the variable's address is `missing` when its tilde-statement runs, the variable is drawn; otherwise it is observed. If the body rebinds an argument, as in `y = reverse(y)`, the new value decides. The address can be anywhere in an argument: the whole argument, an array or matrix entry, a tuple element, a record or struct field, a splat entry, a keyword default, or an argument passed to a submodel.
@@ -23,7 +25,7 @@ In a model argument, `missing` marks a value you do not have: the model draws it
 
 **Arguments, multivariate tilde-statements** such as `y ~ MvNormal(...)`, a matrix-variate distribution, a slice `y[1:2] ~ MvNormal(...)` or a record `r ~ product_distribution(...)`:
 
-  - A value that is `missing`, or a non-empty array, tuple or record whose entries are all `missing`, is drawn jointly; this holds for a slice too. The check reaches into nested entries, so `(a = missing, b = [missing])` is drawn. A value with no `missing` entries is observed, and so is an empty array. A whole argument that is an empty tuple or record, `()` or `(;)`, counts as `missing`.
+  - A value that is `missing`, or a non-empty array, tuple or record whose entries are all `missing`, is drawn jointly; this holds for a slice too. The check reaches into nested entries, so `(a = missing, b = [missing])` is drawn. A value with no `missing` entries is observed, and so is an empty array.
   - A value that is only partly `missing` raises an `ArgumentError`, because one multivariate draw cannot keep some entries and replace others. Either give each entry to be imputed its own scalar tilde-statement, or `decondition` the whole argument so that it is drawn jointly.
   - As with scalars, `nothing`, whole or as an entry, is treated as data, and evaluating the density fails.
 

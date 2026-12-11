@@ -38,7 +38,8 @@ model.
 
 Let `expr` be `:(x[1])`. It is an assumption in the following cases:
     1. `x` is not among the input data to the model,
-    2. `x` is among the input data to the model but with a value `missing`, or
+    2. `x` is among the input data to the model but was passed as `missing`, or as an
+       empty tuple or record such as an empty splat, even if the body rebinds it, or
     3. `x` is among the input data to the model with a value other than missing,
        but `x[1] === missing`.
 
