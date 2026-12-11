@@ -1,5 +1,7 @@
 # 0.43.0 (unreleased)
 
+`merge` of `VarNamedTuple`s, and therefore nested `condition` or `fix`, now throws an `ArgumentError` when one side holds a whole value and the other holds values set inside it, in either order. Previously `condition(condition(model; x=[1.0, 2.0, 3.0]), @varname(x[1]) => 9.0)` silently stopped conditioning `x[2]` and `x[3]`, and conditioning `x[1]` before the whole `x` let the whole value replace it. Set the whole value with the change applied, or remove it first with `decondition` or `unfix`.
+
 `logjoint`, `logprior`, `loglikelihood` and `returned` accept an `AbstractInitStrategy` in place of parameters, as `pointwise_logdensities` already does. For example, `logjoint(model, InitFromParams(params, InitFromPrior()))` fills in missing values from the prior; passing `params` directly still requires every value.
 
 Added `AbstractPPL.prepare(model, x; density, transform, adtype)`, which returns a `LogDensityFunction`. A `LogDensityFunction` is now callable on a parameter vector, and `AbstractPPL.value_and_gradient!!(ldf, x)` returns the log density and its gradient without copying the gradient ([#1554](https://github.com/TuringLang/DynamicPPL.jl/pull/1554)).

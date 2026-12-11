@@ -112,6 +112,10 @@ DynamicPPL.setchildcontext(::MyParentContext, child) = MyParentContext(child)
                 @test ctx.values[@varname(z)] == 4
                 @test childcontext(ctx) isa DefaultContext
             end
+            @model f() = x ~ MvNormal(zeros(3), I)
+            @test_throws "values set inside it" condition(
+                condition(f(); x=[1.0, 2.0, 3.0]), @varname(x[1]) => 9.0
+            )
         end
     end
 
