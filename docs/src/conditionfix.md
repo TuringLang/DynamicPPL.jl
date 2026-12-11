@@ -161,6 +161,7 @@ So far we have passed bindings as keyword arguments.
 The first four lines give the same observations as `observed`.
 The last passes a tuple of a `NamedTuple` and a pair, and binds both `y` and `c`.
 An address may appear only once in a single call; `condition(model, @varname(y) => y_data, @varname(y[1]) => 1.0)` throws.
+A `NamedTuple` binds its fields: `(s = (a = 0.3,),)` binds `@varname(s.a)`, so the other variables of a submodel or record `s` stay latent. Only at an argument of the model itself is a `NamedTuple` one value; to bind a submodel's `NamedTuple` argument whole, condition the submodel where it is built.
 
 What if we have measured only the first point?
 We can bind `y[1]` on its own, but the binding should then know what `y` looks like: whether it is an array, and of what size.

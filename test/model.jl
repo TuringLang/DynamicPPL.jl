@@ -1273,7 +1273,7 @@ end
     @test_throws "has no storage" DynamicPPL.setthreadsafe(binding_indexed(missing), true)()
     prefixed = DynamicPPL.prefix(binding_leaf(), @varname(p))
     @test_throws "not below model prefix p" condition(prefixed; x=1.0)
-    @test_throws "not below model prefix p" condition(prefixed, @varname(p) => (x=1.0,))
+    @test_throws "not below model prefix p" condition(prefixed, @varname(p) => 1.0)
     observed = DynamicPPL.prefix(binding_leaf(1.0), @varname(p))
     @test_throws "not below model prefix p" decondition(observed, @varname(x))
     @test_throws "not below model prefix p" unfix(prefixed, @varname(x))

@@ -1284,12 +1284,38 @@ end
 # Values enter a role only here, where every input is checked.
 _bind(::Type{<:ConditionOrFix}, model::Model, ::VarNamedTuple{()}) = model
 function _bind(::Type{CF}, model::Model, new::VarNamedTuple) where {CF<:ConditionOrFix}
+    new = _bind_fields(model, new, nothing)
     _check_binding(CF, model, new)
     old, markers = model.bindings[_fields(CF)]
     values = merge(old, new)
     map(arg -> _check_argument_size(model, values, arg), Val.(args_on_lhs(model)))
     return _with_role(model, CF, values, _unmark(markers, new))
 end
+
+# A `NamedTuple` bound at a variable, record or submodel address binds its fields, as
+# `@varname(s.a) => 0.3` does; at an argument it is the argument's value.
+_bind_fields(::Model, value, vn) = value
+function _bind_fields(model::Model, value::Union{NamedTuple,VarNamedTuple}, vn)
+    own_prefix = last(extract_prefixes(model.context))
+    if vn !== nothing &&
+        (own_prefix === nothing || vn != own_prefix && subsumes(own_prefix, vn))
+        name = own_prefix === nothing ? vn : AbstractPPL.unprefix(vn, own_prefix)
+        return inargnames(name, model) ? value : _as_fields(value)
+    end
+    data = value isa VarNamedTuple ? value.data : value
+    names = keys(data)
+    fields = ntuple(Val(length(names))) do i
+        _bind_fields(model, data[i], _field_name(vn, names[i]))
+    end
+    return VarNamedTuple(NamedTuple{names}(fields))
+end
+_field_name(::Nothing, k::Symbol) = VarName{k}()
+function _field_name(vn::VarName, k::Symbol)
+    return AbstractPPL.append_optic(vn, AbstractPPL.Property{k}())
+end
+_as_fields(value) = value
+_as_fields(value::NamedTuple) = VarNamedTuple(map(_as_fields, value))
+_as_fields(value::VarNamedTuple) = VarNamedTuple(map(_as_fields, value.data))
 
 function _check_binding(::Type{CF}, model::Model, new::VarNamedTuple) where {CF}
     other = CF === Fix ? model.bindings.observed : model.bindings.fixed

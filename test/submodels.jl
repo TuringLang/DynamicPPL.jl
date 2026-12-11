@@ -244,6 +244,20 @@ end
         @test loglikelihood(model, (; a=(; x=[0.0, 0.0]))) ≈ logpdf(Normal(), 3.0)
     end
 
+    @testset "a `NamedTuple` binds the fields of a submodel or record" begin
+        @model function nt_inner(y)
+            a ~ Normal()
+            return y ~ Normal(a, 1)
+        end
+        @model nt_outer(y) = s ~ to_submodel(nt_inner(y))
+        @model nt_record() = (r = (a=0.0, b=0.0); r.a ~ Normal(); r.b ~ Normal())
+        for op in (condition, fix)
+            @test keys(rand(op(nt_outer(missing), (s=(a=0.3,),)))) == [@varname(s.y)]
+            @test isempty(keys(rand(op(nt_outer(1.0), (s=(a=0.3,),)))))
+            @test keys(rand(op(nt_record(), (r=(a=0.3,),)))) == [@varname(r.b)]
+        end
+    end
+
     @testset "submodel LHS cannot be an argument" begin
         @model leaf() = x ~ Normal()
         @model argument_child(a) = a[1] ~ to_submodel(leaf())
