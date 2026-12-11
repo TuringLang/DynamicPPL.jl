@@ -500,7 +500,13 @@ VarNamedTuple
         └─ y => 1.0
 ```
 """
-conditioned(model::Model) = merge(_argument_observations(model), model.bindings.observed)
+function conditioned(model::Model)
+    # Bindings mark the argument positions they replace, so that whole argument values never
+    # meet bindings inside them in `merge`, which rejects such mixed depths.
+    observed = model.bindings.observed
+    markers = (observed, model.bindings.deconditioned...)
+    return merge(_argument_observations(model, markers), observed)
+end
 
 """
     fix(model::Model; values...)
@@ -1493,20 +1499,21 @@ function _is_own_argument(model::Model, vn::VarName)
 end
 
 # Argument observations as listed by `conditioned`: the entries of each argument on the
-# left-hand side of `~` that a tilde observes, under the model's prefix, less removed addresses.
-function _argument_observations(model::Model)
+# left-hand side of `~` that a tilde observes, under the model's prefix, less the addresses
+# that `markers` remove.
+function _argument_observations(model::Model, markers=model.bindings.deconditioned)
     vnt = VarNamedTuple()
     for sym in args_on_lhs(model)
         value = arguments(model)[sym]
         _isabsent(value) && continue
-        vnt = _set_observed!!(vnt, value, VarName{sym}(), value, model)
+        vnt = _set_observed!!(vnt, value, VarName{sym}(), value, model, markers)
     end
     return _prefix_values(vnt, last(extract_prefixes(model.context)))
 end
 # Set `x` at `vn`, less its entries that `_missing_at_entry` treats as `missing` and the
-# addresses that `decondition` removed.
-function _set_observed!!(vnt, x, vn, template, model)
-    pvn, markers = prefix(model.context, vn), model.bindings.deconditioned
+# addresses that `markers` remove.
+function _set_observed!!(vnt, x, vn, template, model, markers)
+    pvn = prefix(model.context, vn)
     (_allmissing(x) || any(m -> _covers(m, pvn), markers)) && return vnt
     removed = any(m -> _reaches(m, pvn), markers)
     _anymissing(x) || removed || return templated_setindex!!(vnt, x, vn, template)
@@ -1522,7 +1529,7 @@ function _set_observed!!(vnt, x, vn, template, model)
     end
     for (k, e) in _entries(x)
         vnt = _set_observed!!(
-            vnt, e, AbstractPPL.append_optic(vn, _child_optic(k)), template, model
+            vnt, e, AbstractPPL.append_optic(vn, _child_optic(k)), template, model, markers
         )
     end
     return vnt
