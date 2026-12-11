@@ -40,10 +40,11 @@ Let `expr` be `:(x[1])`. It is an assumption in the following cases:
     1. `x` is not among the input data to the model,
     2. `x` is among the input data to the model but with a value `missing`, or
     3. `x` is among the input data to the model with a value other than missing,
-       but `x[1]` was `missing` when evaluation started or is `missing` at the tilde.
+       but `x[1] === missing`.
 
-A non-empty array, tuple or `NamedTuple` whose entries are all `missing` counts as `missing`,
-unless `condition` binds any of it.
+Here `x[1]` counts as `missing` if it is `missing` at the tilde or was `missing` when
+evaluation started. A non-empty array, tuple or `NamedTuple` whose entries are all `missing`
+counts as `missing`, unless `condition` binds any of it.
 
 When `expr` is not an expression or symbol (i.e., a literal), this expands to `false`.
 
@@ -66,6 +67,66 @@ end
 # failsafe: a literal is never an assumption
 isassumption(expr, vn) = :(false)
 isassumption(expr) = :(false)
+
+# If we're working with, say, a `Symbol`, then we're not going to `view`.
+maybe_view(x) = x
+maybe_view(x::Expr) = :(@views($x))
+
+"""
+    isliteral(expr)
+
+Return `true` if `expr` is a literal, e.g. `1.0` or `[1.0, ]`, and `false` otherwise.
+"""
+isliteral(e) = false
+isliteral(::Number) = true
+function isliteral(e::Expr)
+    # In the special case that the expression is of the form `abc[blahblah]`, we consider it
+    # to be a literal if `abc` is a literal. This is necessary for cases like
+    # [1.0, 2.0][idx...] ~ Normal()
+    # which are generated when turning `.~` expressions into loops over `~` expressions.
+    if e.head == :ref
+        return isliteral(e.args[1])
+    end
+    return !isempty(e.args) && all(isliteral, e.args)
+end
+
+"""
+    check_tilde_rhs(x)
+
+Check if the right-hand side `x` of a `~` is a `Distribution` or an array of
+`Distributions`, then return `x`.
+"""
+function check_tilde_rhs(@nospecialize(x))
+    return throw(
+        ArgumentError(
+            "the right-hand side of a `~` must be a `Distribution`, an array of `Distribution`s, or a submodel",
+        ),
+    )
+end
+check_tilde_rhs(x::Distribution) = x
+check_tilde_rhs(x::AbstractArray{<:Distribution}) = x
+check_tilde_rhs(x::Submodel{M,AutoPrefix}) where {M,AutoPrefix} = x
+
+"""
+    check_dot_tilde_rhs(x)
+
+Check if the right-hand side `x` of a `.~` is a `UnivariateDistribution`, then return `x`.
+"""
+function check_dot_tilde_rhs(@nospecialize(x))
+    return throw(
+        ArgumentError("the right-hand side of a `.~` must be a `UnivariateDistribution`")
+    )
+end
+function check_dot_tilde_rhs(::AbstractArray{<:Distribution})
+    msg = """
+        As of v0.35, DynamicPPL does not allow arrays of distributions in `.~`. \
+        Please use `product_distribution` instead, or write a loop if necessary. \
+        See https://github.com/TuringLang/DynamicPPL.jl/releases/tag/v0.35.0 for more \
+        details.\
+    """
+    return throw(ArgumentError(msg))
+end
+check_dot_tilde_rhs(x::UnivariateDistribution) = x
 
 """
     isdeconditioned(model::Model, vn)
@@ -168,66 +229,6 @@ _bound_value(value::VarNamedTuple) = map(_bound_value, NamedTuple(value))
 _bound_value(value::AbstractArray{<:Number}) = value
 _bound_value(value::AbstractArray) = map(_bound_value, value)
 
-# If we're working with, say, a `Symbol`, then we're not going to `view`.
-maybe_view(x) = x
-maybe_view(x::Expr) = :(@views($x))
-
-"""
-    isliteral(expr)
-
-Return `true` if `expr` is a literal, e.g. `1.0` or `[1.0, ]`, and `false` otherwise.
-"""
-isliteral(e) = false
-isliteral(::Number) = true
-function isliteral(e::Expr)
-    # In the special case that the expression is of the form `abc[blahblah]`, we consider it
-    # to be a literal if `abc` is a literal. This is necessary for cases like
-    # [1.0, 2.0][idx...] ~ Normal()
-    # which are generated when turning `.~` expressions into loops over `~` expressions.
-    if e.head == :ref
-        return isliteral(e.args[1])
-    end
-    return !isempty(e.args) && all(isliteral, e.args)
-end
-
-"""
-    check_tilde_rhs(x)
-
-Check if the right-hand side `x` of a `~` is a `Distribution` or an array of
-`Distributions`, then return `x`.
-"""
-function check_tilde_rhs(@nospecialize(x))
-    return throw(
-        ArgumentError(
-            "the right-hand side of a `~` must be a `Distribution`, an array of `Distribution`s, or a submodel",
-        ),
-    )
-end
-check_tilde_rhs(x::Distribution) = x
-check_tilde_rhs(x::AbstractArray{<:Distribution}) = x
-check_tilde_rhs(x::Submodel{M,AutoPrefix}) where {M,AutoPrefix} = x
-
-"""
-    check_dot_tilde_rhs(x)
-
-Check if the right-hand side `x` of a `.~` is a `UnivariateDistribution`, then return `x`.
-"""
-function check_dot_tilde_rhs(@nospecialize(x))
-    return throw(
-        ArgumentError("the right-hand side of a `.~` must be a `UnivariateDistribution`")
-    )
-end
-function check_dot_tilde_rhs(::AbstractArray{<:Distribution})
-    msg = """
-        As of v0.35, DynamicPPL does not allow arrays of distributions in `.~`. \
-        Please use `product_distribution` instead, or write a loop if necessary. \
-        See https://github.com/TuringLang/DynamicPPL.jl/releases/tag/v0.35.0 for more \
-        details.\
-    """
-    return throw(ArgumentError(msg))
-end
-check_dot_tilde_rhs(x::UnivariateDistribution) = x
-
 #################
 # Main Compiler #
 #################
@@ -297,10 +298,9 @@ end
 
 function model(mod, linenumbernode, expr, warn)
     modeldef = build_model_definition(expr)
-    lhs_roots = Symbol[]
-    modeldef[:body] = generate_mainbody!(
-        mod, Symbol[], lhs_roots, modeldef[:body], warn, true
-    )
+
+    # Generate main body
+    modeldef[:body], lhs_roots = generate_mainbody(mod, modeldef[:body], warn, true)
 
     return build_output(modeldef, linenumbernode, lhs_roots)
 end
@@ -337,14 +337,20 @@ function build_model_definition(input_expr)
 end
 
 """
-    generate_mainbody!(mod, found, roots, expr, warn, warn_threads)
+    generate_mainbody(mod, expr, warn, warn_threads)
 
-Generate the body of the main evaluation function from expression `expr`, pushing the root
-symbol of each tilde-statement's left-hand side onto `roots`.
+Generate the body of the main evaluation function from expression `expr`.
 
 If `warn` is true, a warning is displayed if internal variables are used in the model
 definition.
+
+Return the body and the root symbols of the left-hand sides of its tilde-statements.
 """
+function generate_mainbody(mod, expr, warn, warn_threads)
+    roots = Symbol[]
+    return generate_mainbody!(mod, Symbol[], roots, expr, warn, warn_threads), roots
+end
+
 generate_mainbody!(mod, found, roots, x, warn, warn_threads) = x
 function generate_mainbody!(mod, found, roots, sym::Symbol, warn, warn_threads)
     if warn && sym in INTERNALNAMES && sym ∉ found
@@ -579,8 +585,8 @@ function generate_tilde(left, right)
         else
             # If `vn` is not in `argnames`, then it's definitely been conditioned on (if
             # it's not in `argnames` and wasn't conditioned on, then `isassumption` would
-            # be true). An argument holds its bound values already; see
-            # `prepare_model_argument`.
+            # be true).
+            # An argument holds its bound values already; see `prepare_model_argument`.
             # Note that it's important to always make sure that the variable `$supplied_val`
             # is defined (by putting $supplied_val outside the if/else block), otherwise
             # Libtask can trip up with variables that are only defined in one branch. See
@@ -829,16 +835,16 @@ function arg_type_is_type(e)
     return Meta.isexpr(e, :curly) && length(e.args) > 1 && e.args[1] === :Type
 end
 
-# A keyword splat is stored as one argument, its `NamedTuple`, so that bindings can address it.
-function splitarg_to_expr((arg_name, arg_type, is_splat, default))
-    return is_splat ? :($arg_name = $(Base.values)($arg_name)) : arg_name
-end
-
 # The evaluator is always passed every argument, and a positional splat as one tuple.
 function evaluator_arg(arg)
     name, type, is_splat, _ = MacroTools.splitarg(arg)
     type = is_splat && type !== :Any ? :(Tuple{Vararg{$type}}) : type
     return MacroTools.combinearg(name, type, false, nothing)
+end
+
+# A keyword splat is stored as one argument, its `NamedTuple`, so that bindings can address it.
+function splitarg_to_expr((arg_name, arg_type, is_splat, default))
+    return is_splat ? :($arg_name = $(Base.values)($arg_name)) : arg_name
 end
 
 """
@@ -861,11 +867,17 @@ function transform_args(args)
     return map(Base.splat(MacroTools.combinearg), splitargs)
 end
 
+function namedtuple_from_splitargs(splitargs)
+    names = map(first, splitargs)
+    return :((; $(names...)))
+end
+
 """
     build_output(modeldef, linenumbernode, lhs_roots)
 
-Builds the output expression. `lhs_roots` holds the root symbols of the left-hand sides of the
-model's tilde-statements.
+Builds the output expression.
+
+`lhs_roots` holds the root symbols of the left-hand sides of the model's tilde-statements.
 """
 function build_output(modeldef, linenumbernode, lhs_roots)
     args = transform_args(modeldef[:args])
@@ -913,10 +925,11 @@ function build_output(modeldef, linenumbernode, lhs_roots)
         throw(ArgumentError("unsupported format of model function"))
     end
 
-    arg_names = map(first ∘ MacroTools.splitarg, args)
+    args_split = map(MacroTools.splitarg, args)
     kwargs_split = map(MacroTools.splitarg, kwargs)
+    args_nt = namedtuple_from_splitargs(args_split)
     kwargs_inclusion = map(splitarg_to_expr, kwargs_split)
-    args_on_lhs = Tuple(intersect(vcat(arg_names, map(first, kwargs_split)), lhs_roots))
+    args_on_lhs = Tuple(intersect(map(first, vcat(args_split, kwargs_split)), lhs_roots))
 
     # Update the function body of the user-specified model.
     # We use `MacroTools.@q begin ... end` instead of regular `quote ... end` to ensure
@@ -925,10 +938,7 @@ function build_output(modeldef, linenumbernode, lhs_roots)
     modeldef[:body] = MacroTools.@q begin
         $(linenumbernode)
         return $(DynamicPPL.Model){false}(
-            $name,
-            (; $(arg_names...)),
-            (; $(kwargs_inclusion...));
-            args_on_lhs=$(Val(args_on_lhs)),
+            $name, $args_nt, (; $(kwargs_inclusion...)); args_on_lhs=$(Val(args_on_lhs))
         )
     end
 
@@ -982,12 +992,6 @@ function convert_model_argument(param_eltype, model_argument)
         model_argument
     end
 end
-# A covariate is only read, so it is passed as given; a type argument still takes the
-# parameters' element type.
-convert_covariate(param_eltype, value) = value
-function convert_covariate(param_eltype, t::Union{Type,TypeWrap})
-    return convert_model_argument(param_eltype, t)
-end
 # These methods handle arguments that are types rather than values.
 function convert_model_argument(param_eltype, t::Type{<:Union{Real,AbstractArray}})
     return promote_model_type_argument(param_eltype, t)
@@ -1003,6 +1007,12 @@ end
 # Extra methods to avoid method ambiguity.
 convert_model_argument(::Type{Any}, t::Type{<:Union{Real,AbstractArray}}) = t
 convert_model_argument(::Type{Any}, t::TypeWrap{T}) where {T} = t
+# A covariate is only read, so it is passed as given; a type argument still takes the
+# parameters' element type.
+convert_covariate(param_eltype, value) = value
+function convert_covariate(param_eltype, t::Union{Type,TypeWrap})
+    return convert_model_argument(param_eltype, t)
+end
 
 """
     promote_model_type_argument(param_eltype, ::Type{T}) where {T}
