@@ -568,3 +568,80 @@ end
 # `similar(x, Bool)` would keep structure such as `Diagonal`, which cannot hold `true`.
 _split(x::AbstractArray) = PartialArray(copy(x), fill!(similar(x, Bool, axes(x)), true))
 _split(x::Tuple) = PartialTuple(map(TupleSlot, x))
+
+"""
+    overlaps(vnt::VarNamedTuple, vn::VarName)
+
+Return `true` if `vnt` holds a value at, above or below `vn`.
+"""
+overlaps(vnt::VarNamedTuple, vn::VarName) = _overlaps(vnt, AbstractPPL.varname_to_optic(vn))
+_overlaps(x, ::AbstractPPL.AbstractOptic) = true
+_overlaps(pa::PartialArray, ::AbstractPPL.Iden) = any(pa.mask)
+_overlaps(pt::PartialTuple, ::AbstractPPL.Iden) = any(_isset, pt.data)
+_overlaps(::VarNamedTuple, ::AbstractPPL.Index) = false
+# Extensions resolve fields of arrays that have them, such as `ComponentArray`s.
+_overlaps(::PartialArray, ::AbstractPPL.Property) = false
+function _overlaps(vnt::VarNamedTuple, optic::AbstractPPL.Property{S}) where {S}
+    return haskey(vnt.data, S) && _overlaps(vnt.data[S], optic.child)
+end
+function _overlaps(pa::PartialArray, optic::AbstractPPL.Index)
+    _check_index_form(pa, optic.ix, nothing; colon=true)
+    coptic = AbstractPPL.concretize_top_level(optic, pa.data)
+    ix = _within_extent(pa.mask, coptic.ix)
+    ix === nothing && return false
+    # Views resolve selectors and component ranges, which `LinearIndices` does not.
+    mask = view(pa.mask, ix...; coptic.kw...)
+    data = view(pa.data, ix...; coptic.kw...)
+    return any(i -> mask[i] && _overlaps(data[i], coptic.child), eachindex(mask, data))
+end
+# The positions of `ix` within `mask`, or `nothing` if none; indexing checks other forms. A
+# range may extend past growable storage, whose extent is the largest index bound so far.
+function _within_extent(mask::AbstractArray, ix::Tuple)
+    checkbounds(Bool, mask, ix...) && return ix
+    inds = Base.to_indices(mask, ix)
+    all(i -> i isa Integer, inds) && return nothing
+    length(inds) == ndims(mask) && !any(i -> i isa Base.LogicalIndex, inds) || return ix
+    kept = map((i, ax) -> filter(in(ax), vcat(i)), inds, axes(mask))
+    return any(isempty, kept) ? nothing : kept
+end
+function _overlaps(pt::PartialTuple, optic::AbstractPPL.Index)
+    i = only(_tuple_index(optic, pt.data).ix)
+    checkbounds(Bool, keys(pt.data), i) || return false
+    return _isset(pt.data[i]) && _overlaps(pt.data[i].value, optic.child)
+end
+
+"""
+    covers(vnt::VarNamedTuple, vn::VarName)
+
+Return `true` if `vnt` holds a value at or above every address in `vn`.
+"""
+covers(vnt::VarNamedTuple, vn::VarName) = _covers(vnt, AbstractPPL.varname_to_optic(vn))
+_covers(x, ::AbstractPPL.AbstractOptic) = true
+# A record has no known extent and growable storage may lack positions, so neither is covered.
+_covers(::VarNamedTuple, ::AbstractPPL.Iden) = false
+function _covers(pa::PartialArray, optic::AbstractPPL.Iden)
+    pa.data isa GrowableArray && return false
+    return all(pa.mask) && all(x -> _covers(x, optic), pa.data)
+end
+function _covers(pt::PartialTuple, optic::AbstractPPL.Iden)
+    return all(s -> _isset(s) && _covers(s.value, optic), pt.data)
+end
+_covers(::VarNamedTuple, ::AbstractPPL.Index) = false
+# As for `_overlaps`, extensions resolve fields of arrays.
+_covers(::PartialArray, ::AbstractPPL.Property) = false
+function _covers(vnt::VarNamedTuple, optic::AbstractPPL.Property{S}) where {S}
+    return haskey(vnt.data, S) && _covers(vnt.data[S], optic.child)
+end
+function _covers(pa::PartialArray, optic::AbstractPPL.Index)
+    _check_index_form(pa, optic.ix, nothing; colon=true)
+    coptic = AbstractPPL.concretize_top_level(optic, pa.data)
+    checkbounds(Bool, pa.mask, coptic.ix...) || return false
+    mask = view(pa.mask, coptic.ix...; coptic.kw...)
+    data = view(pa.data, coptic.ix...; coptic.kw...)
+    return all(i -> mask[i] && _covers(data[i], coptic.child), eachindex(mask, data))
+end
+function _covers(pt::PartialTuple, optic::AbstractPPL.Index)
+    i = only(_tuple_index(optic, pt.data).ix)
+    checkbounds(Bool, keys(pt.data), i) || return false
+    return _isset(pt.data[i]) && _covers(pt.data[i].value, optic.child)
+end

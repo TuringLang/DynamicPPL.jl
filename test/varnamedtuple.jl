@@ -22,7 +22,9 @@ using DynamicPPL.VarNamedTuples:
     MustNotOverwrite,
     MustNotOverwriteError,
     NoTemplate,
-    templated_setindex_no_overwrite!!
+    templated_setindex_no_overwrite!!,
+    overlaps,
+    covers
 using AbstractPPL: AbstractPPL, VarName, concretize, prefix, @opticof
 using BangBang: setindex!!, empty!!
 using DimensionalData: DimensionalData as DD
@@ -2695,7 +2697,7 @@ end
     @test_throws "`x` of type" AbstractPPL.of(tuple_node)
 end
 
-@testset "merging into whole values" begin
+@testset "overlaps, covers and merging into whole values" begin
     whole = VarNamedTuple(; x=[1.0, 2.0, 3.0], t=(1, 2.0), r=(a=1.0, b=2.0))
     partial = templated_setindex!!(VarNamedTuple(), 9.0, @varname(x[2]), zeros(3))
     @test merge(whole, partial)[@varname(x)] == [1.0, 9.0, 3.0]
@@ -2710,6 +2712,35 @@ end
     @test_throws "different axes" merge(
         VarNamedTuple(; x=zeros(2, 2)), setindex!!(VarNamedTuple(), 9.0, @varname(x[1]))
     )
+
+    @test overlaps(partial, @varname(x)) && overlaps(partial, @varname(x[1:2]))
+    @test !overlaps(partial, @varname(x[1])) && !overlaps(partial, @varname(y))
+    @test overlaps(whole, @varname(x[5])) && overlaps(whole, @varname(r.a))
+    @test overlaps(tuple_part, @varname(t[1])) && !overlaps(tuple_part, @varname(t[3]))
+    # A stored empty record is a value, as for `haskey`; an index is not a field.
+    @test overlaps(VarNamedTuple(; x=VarNamedTuple()), @varname(x))
+    @test !overlaps(setindex!!(VarNamedTuple(), 1.0, @varname(x.a)), @varname(x[1]))
+    @test !overlaps(setindex!!(VarNamedTuple(), 1.0, @varname(x[1])), @varname(x.a))
+    # A range reaches growable storage where it lies within the extent bound so far.
+    grown = setindex!!(VarNamedTuple(), 1.0, @varname(y[2]))
+    @test overlaps(grown, @varname(y[2:3])) && !overlaps(grown, @varname(y[3:4]))
+    @test !overlaps(grown, @varname(y[3]))
+    @test_throws "without a template" overlaps(grown, @varname(y[end]))
+    @test_throws "without a template" covers(grown, @varname(y[end]))
+    component = @vnt begin
+        @template x = CA.ComponentArray(; a=0.0, b=[0.0, 0.0])
+        x.b[2] := 2.0
+    end
+    @test overlaps(component, @varname(x.b)) && !overlaps(component, @varname(x.a))
+    @test overlaps(component, @varname(x[2:3])) && !overlaps(component, @varname(x[1:2]))
+    @test covers(component, @varname(x[3])) && !covers(component, @varname(x[2:3]))
+    @test covers(component, @varname(x.b[2])) && !covers(component, @varname(x.b))
+    dims = @vnt begin
+        @template x = DD.DimArray(zeros(2), (DD.X,))
+        x[2] := 2.0
+    end
+    @test overlaps(dims, @varname(x[DD.X(2)])) && !overlaps(dims, @varname(x[DD.X(1)]))
+    @test covers(dims, @varname(x[DD.X(2)])) && !covers(dims, @varname(x[DD.X(1)]))
 end
 
 @info "Completed $(@__FILE__) in $(now() - __now__)."
