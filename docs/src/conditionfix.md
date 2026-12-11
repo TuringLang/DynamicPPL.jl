@@ -235,7 +235,7 @@ Pass raw model-space values to `condition` and `fix`; a `TransformedValue` or a 
 Each executed tilde-statement has one *role*: *latent*, *observed* or *fixed*.
 A single multivariate tilde-statement cannot be partly observed or fixed while its remaining positions are latent; with storage for `m`, binding `m[1]` of `m ~ MvNormal(...)` throws when the tilde-statement runs.
 
-A later binding in the same role replaces the selected values and keeps the rest.
+A later binding in the same role replaces one at the same address and keeps those at other addresses; a binding inside or around an earlier one, such as `y[1]` after `y`, throws.
 Overlap between roles throws, so to move a variable from one role to another, remove the old role first:
 
 ```@example conditionfix
@@ -407,7 +407,7 @@ Use `condition`, `fix`, `decondition`, `unfix`, `conditioned` and `fixed` instea
     If a branch must depend on whether the caller passed `missing`, pass that as a separate argument.
   - Replace explicit bindings containing `missing`, such as `condition(m; y=[missing, v])`, with bindings of the observed positions only, such as `condition(m, @varname(y[2]) => v)` with storage for `y`.
     For argument imputation, use the form in [Missing data](@ref).
-  - Successive bindings in one role merge: `condition(condition(m; y=[5.0, 6.0, 7.0]), @varname(y[1]) => 1.5)` gives `y = [1.5, 6.0, 7.0]`.
+  - A binding inside or around an earlier one in the same role throws: `condition(condition(m; y=[5.0, 6.0, 7.0]), @varname(y[1]) => 1.5)` becomes `condition(m; y=[1.5, 6.0, 7.0])`.
   - Overlapping observed and fixed bindings throw. Remove the old role first: `fix(condition(m; x=data); x=value)` becomes `fix(decondition(condition(m; x=data), @varname(x)); x=value)`, and `fix(f(data); x=value)` for an argument observation becomes `fix(decondition(f(data), @varname(x)); x=value)`.
   - A parent binding over a child's own binding throws. Remove it at the child's address first, as in `condition(decondition(p, @varname(a.y)), @varname(a.y) => v)`.
   - Use absolute names on a prefixed model: `condition(prefix(m, @varname(p)); y=v)` becomes `condition(prefix(m, @varname(p)), @varname(p.y) => v)`.
