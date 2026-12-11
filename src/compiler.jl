@@ -776,7 +776,7 @@ hasmissing(::Type{Union{}}) = false # issue #368
 # arguments when it is evaluated; a deep or cyclic type counts as holding `missing`.
 function _missing_in_type(T, depth)
     hasmissing(T) && return true
-    T <: Union{Type,Model} && return false
+    T <: Union{Type,Model,Number} && return false
     isconcretetype(T) || return nothing
     depth > 8 && return true
     T <: AbstractArray && return _missing_in_type(eltype(T), depth + 1)
