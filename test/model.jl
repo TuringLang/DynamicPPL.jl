@@ -1193,6 +1193,8 @@ end
         @test loglikelihood(bound, (;)) ≈ logpdf(Normal(), 1.0) + logpdf(Normal(), 5.0)
         @test isequal(y, before)
     end
+    # Numbers never hold `missing`, so an abstract number element type needs no scan.
+    @test DynamicPPL._missing_in_type(Vector{Real}) === false
     # A covariate is only read, so it is passed as given.
     covariate = data()
     @test copy_covariate(covariate, 1.0)() === covariate
