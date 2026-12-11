@@ -153,6 +153,8 @@ function test_model_laws(
         @test _same_lookup(conditioned(model), listing)                           # C4
         @test holds(fixed(mp), p)                                                  # F1
         @test _equivalent(unfix(mp, vns(p)...), model, rng)                        # F2
+        @test _equivalent(decondition(mo, vns(p)...), mo, rng)                     # R1
+        @test _equivalent(unfix(mp, vns(o)...), mp, rng)                           # R1
         θ = rand(rng, mp)
         pointwise = pointwise_loglikelihoods(
             condition(model, p), InitFromParams(θ, nothing)
