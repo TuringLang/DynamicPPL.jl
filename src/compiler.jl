@@ -604,8 +604,14 @@ function _observed_argument(
         ),
     )
     # Densities reject a `Missing` element type even when no entry is `missing`.
-    value isa AbstractArray || return value
-    return convert(AbstractArray{nonmissingtype(eltype(value))}, value)
+    return _nonmissing_eltype(value)
+end
+
+_nonmissing_eltype(value) = value
+# Take `T` from the signature: on Julia 1.12+, Mooncake (to 0.5.74) mistypes a `PiNode` in
+# an inlined `nonmissingtype(eltype(x))` and aborts. Remove once Mooncake fixes that.
+function _nonmissing_eltype(value::AbstractArray{T}) where {T}
+    return convert(AbstractArray{nonmissingtype(T)}, value)
 end
 
 const INPUT_PROVENANCE_ACCNAME = :InputProvenance

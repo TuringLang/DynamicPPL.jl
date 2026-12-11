@@ -670,6 +670,24 @@ end
         end
     end
 
+    @testset "whole observed argument with a `Missing` element type" begin
+        @model function observe_whole(x)
+            m ~ Normal()
+            return x ~ MvNormal(fill(m, 2), I)
+        end
+        model = observe_whole(Union{Missing,Float64}[1.0, 2.0])
+        x = [0.3]
+        ref = run_ad(model, ref_adtype; params=x, test=NoTest())
+        @testset "$adtype" for adtype in test_adtypes
+            @test run_ad(
+                model,
+                adtype;
+                params=x,
+                test=WithExpectedResult(ref.value_actual, ref.grad_actual),
+            ) isa Any
+        end
+    end
+
     # Test that various different ways of specifying array types as arguments work with all
     # ADTypes.
     @testset "Array argument types" begin
