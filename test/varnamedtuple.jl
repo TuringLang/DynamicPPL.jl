@@ -1320,6 +1320,19 @@ end
             @test merge(vnt1, vnt2)[vn2] == A(2.0)
         end
 
+        @testset "whole value and values set inside it" begin
+            whole = VarNamedTuple(; x=[1.0, 2.0], t=(1, 2.0), r=(a=1.0, b=2.0))
+            for (vn, template) in (
+                (@varname(x[1]), [1.0, 2.0]),
+                (@varname(t[1]), (1, 2.0)),
+                (@varname(r.a), (a=1.0, b=2.0)),
+            )
+                part = templated_setindex!!(VarNamedTuple(), 9, vn, template)
+                @test_throws "values set inside it" merge(whole, part)
+                @test_throws "values set inside it" merge(part, whole)
+            end
+        end
+
         # TODO(penelopeysm): This set of tests fails. The reason is because later on we
         # have a VarName that looks like d[1, 1][14, 13], i.e., d must be a matrix of
         # matrices. So we have to provide that as the structure for d (via `f`). However,

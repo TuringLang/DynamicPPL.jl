@@ -25,6 +25,22 @@ Base.merge(x1::VarNamedTuple) = x1
     return Expr(:block, exs...)
 end
 
+# A whole value and values set inside it never merge: whole-then-inside would drop the rest
+# of the whole value, and rejecting both orders keeps the result independent of call order.
+const _WholeValue = Union{AbstractArray,Tuple,NamedTuple}
+const _PartialNode = Union{PartialArray,PartialTuple,VarNamedTuple}
+_merge(::_WholeValue, ::_PartialNode, ::Val{true}) = _throw_mixed_depth_merge()
+_merge(::_PartialNode, ::_WholeValue, ::Val{true}) = _throw_mixed_depth_merge()
+function _throw_mixed_depth_merge()
+    throw(
+        ArgumentError(
+            "Cannot merge a whole value with values set inside it, such as `x` with " *
+            "`x[1]`, in either order. Set the whole value with the change applied, or " *
+            "remove the existing value first (for a model, with `decondition` or `unfix`).",
+        ),
+    )
+end
+
 """
     subset(vnt::VarNamedTuple, vns)
 
