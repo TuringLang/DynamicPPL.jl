@@ -67,6 +67,8 @@ Base.IteratorEltype(::Type{<:AbstractContext}) = Base.EltypeUnknown()
     )
 
     @testset "$(name)" for (name, context) in contexts
+        # A model's context cannot hold a `CondFixContext`.
+        any(Base.Fix2(isa, CondFixContext), context) && continue
         @testset "$(model.f)" for model in DynamicPPL.TestUtils.DEMO_MODELS
             DynamicPPL.TestUtils.test_context(context, model)
         end

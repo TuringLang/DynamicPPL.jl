@@ -76,7 +76,7 @@ Added `evaluate!!(model, context, vi)` to evaluate with an explicit leaf context
 
 `keys`, `haskey`, `length`, `values`, `isempty` and `is_transformed(vi)` on a `VarInfo` without a `VectorValueAccumulator` now throw an `ArgumentError` instead of reporting no variables. Record values with `VarInfo(VectorValueAccumulator(), DynamicPPL.default_accumulators()...)` in place of `VarInfo()`.
 
-Conditioned and fixed values live on `Model`, not in a `CondFixContext`, which model evaluation no longer reads. `conditioned(context)` and `fixed(context)` → `conditioned(model)` and `fixed(model)`. `contextualize(new, old.context)` no longer transfers bindings; replay them with `fix(condition(new, conditioned(old)), fixed(old))`. See [migration from 0.42](docs/src/conditionfix.md#migration-from-042).
+Conditioned and fixed values live on `Model`, not in a `CondFixContext`; a model whose context holds one throws an `ArgumentError`. `conditioned(context)` and `fixed(context)` → `conditioned(model)` and `fixed(model)`. `contextualize(new, old.context)` no longer transfers bindings; replay them with `fix(condition(new, conditioned(old)), fixed(old))`. See [migration from 0.42](docs/src/conditionfix.md#migration-from-042).
 
 `condition` and `decondition` of a model argument, whole or by element, now take effect; previously they were ignored. For `@model f(y) = (y[1] ~ Normal(); y[2] ~ Normal())`, `condition(f([1.0, 2.0]), @varname(y[1]) => 5.0)` observes `y[1] = 5.0` instead of `1.0`, and `decondition(f([1.0, 2.0]), @varname(y[1]))` draws `y[1]`. `decondition(m)` without names also makes argument observations latent. The model body sees a copy of the argument with the bound values written in; the caller's argument is unchanged.
 

@@ -67,10 +67,22 @@ struct Model{
         bindings::B,
     ) where {args_on_lhs,F,argnames,Targs,defaultnames,Tdefaults,Ctx,Threaded,B}
         Threaded isa Bool || throw(ArgumentError("`Threaded` must be a `Bool`"))
+        _check_context(context)
         return new{F,argnames,defaultnames,args_on_lhs,Targs,Tdefaults,Ctx,Threaded,B}(
             f, args, defaults, context, bindings
         )
     end
+end
+
+# A model's context must not hold a `CondFixContext`: evaluation would ignore its values.
+_check_context(::AbstractContext) = nothing
+_check_context(context::AbstractParentContext) = _check_context(childcontext(context))
+function _check_context(::CondFixContext)
+    throw(
+        ArgumentError(
+            "a model's context cannot hold a `CondFixContext`; use `condition` or `fix` on the model instead",
+        ),
+    )
 end
 
 """
