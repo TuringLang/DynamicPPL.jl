@@ -1,6 +1,6 @@
 module DPPLSubmodelTests
 
-using AbstractPPL: @of, of
+using AbstractPPL: AbstractPPL, @of, of
 using DynamicPPL
 using Distributions
 using Test
@@ -33,6 +33,25 @@ end
     for i in 1:n
         x[i] ~ to_submodel(condition(many_inner(); b=1.0))
     end
+end
+
+@model function school(y, μ)
+    α ~ Normal(μ, 1)
+    for j in eachindex(y)
+        y[j] ~ Normal(α, 1)
+    end
+    return α
+end
+@model function schools(data)
+    μ ~ Normal()
+    a = Vector{Float64}(undef, length(data))
+    for i in eachindex(data)
+        a[i] ~ to_submodel(school(data[i], μ))
+    end
+end
+@model function districts(data)
+    d = Vector{Any}(undef, 1)
+    return d[1] ~ to_submodel(schools(data))
 end
 
 @testset "submodels.jl" begin
@@ -385,6 +404,29 @@ end
             @test Set(keys(rand(released))) ==
                 Set([[@varname(x[i].a) for i in 1:3]; [@varname(x[i].b) for i in latent]])
         end
+    end
+
+    @testset "removing a child's argument observation below an indexed prefix" begin
+        data = [[1.0, 2.0], [3.0, 4.0]]
+        latent = [@varname(μ), @varname(a[1].α), @varname(a[2].α)]
+        for (vn, removed) in (
+            (@varname(a[2].y[1]), [@varname(a[2].y[1])]),
+            (@varname(a[2].y), [@varname(a[2].y[1]), @varname(a[2].y[2])]),
+        )
+            model = decondition(schools(data), vn)
+            @test Set(keys(rand(model))) == Set([latent; removed])
+            in_d(v) = AbstractPPL.prefix(v, @varname(d[1]))
+            nested = decondition(districts(data), in_d(vn))
+            @test Set(keys(rand(nested))) == Set(map(in_d, [latent; removed]))
+        end
+        rebound = condition(
+            decondition(schools(data), @varname(a[2].y[1])), @varname(a[2].y[1]) => 5.0
+        )
+        θ = rand(rebound)
+        @test Set(keys(θ)) == Set(latent)
+        @test loglikelihood(rebound, θ) ≈
+            sum(logpdf.(Normal(θ[@varname(a[1].α)], 1), data[1])) +
+              sum(logpdf.(Normal(θ[@varname(a[2].α)], 1), [5.0, 4.0]))
     end
 
     @testset "(nested) submodels with arrays inside" begin
