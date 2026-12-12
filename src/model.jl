@@ -1672,11 +1672,11 @@ function _argument_template(model::Model, vn::VarName)
     name = AbstractPPL.getsym(_unprefixed(model, vn))
     arg = get(arguments(model), name, nothing)
     arg isa Union{AbstractArray,Tuple,NamedTuple} && !_isabsent(arg) || return NoTemplate()
-    return _nest(AbstractPPL.getoptic(prefix(model.context, VarName{name}())), arg)
-end
-_nest(::AbstractPPL.Iden, x) = x
-function _nest(optic::AbstractPPL.Property{S}, x) where {S}
-    return NamedTuple{(S,)}((_nest(optic.child, x),))
+    own_prefix = last(extract_prefixes(model.context))
+    own_prefix === nothing && return arg
+    # The template skips the prefix, as `PrefixContext` does for a tilde-statement.
+    n = optic_skip_length(AbstractPPL.getoptic(own_prefix)) + 1
+    return SkipTemplate{n}(arg)
 end
 
 _has_index(::AbstractPPL.Iden) = false
