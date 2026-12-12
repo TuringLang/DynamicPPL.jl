@@ -77,6 +77,7 @@ DynamicPPL.setchildcontext(::MyParentContext, child) = MyParentContext(child)
                 x = 0.5
                 op_model = op(model, Dict(@varname(x) => x))
                 test_logp_correct(op, op_model, x)
+                test_logp_correct(op, op(model, Dict(:x => x)), x)
                 if op === condition
                     test_logp_correct(condition, (model | Dict(@varname(x) => x)), x)
                 end
@@ -440,6 +441,22 @@ DynamicPPL.setchildcontext(::MyParentContext, child) = MyParentContext(child)
                     [1.5 0.0; 2.5 0.0]
             end
         end
+    end
+
+    @testset "a model's context cannot hold a CondFixContext" begin
+        @model cond_in_context() = (m ~ Normal(); z ~ Normal(m, 1))
+        ctx = CondFixContext{Condition}(VarNamedTuple(; m=1.0))
+        for context in (ctx, PrefixContext(@varname(a), ctx))
+            @test_throws "cannot hold a `CondFixContext`" contextualize(
+                cond_in_context(), context
+            )
+        end
+    end
+
+    @testset "a binding that ends inside a range tilde" begin
+        @model range_argument(x) = x[2:3] ~ MvNormal(zeros(2), I)
+        partial = condition(range_argument(missing), @varname(x[2]) => 1.0)
+        @test_throws "partly bound" VarInfo(partial)
     end
 end
 

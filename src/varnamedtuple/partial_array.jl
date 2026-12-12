@@ -373,8 +373,8 @@ end
 # Must throw, not report a miss, for an index that is resolved against the shape of storage
 # built without a template (`begin`, `end`, `:`), a Boolean mask whose axes differ from the
 # storage's, or an index with another number of dimensions: the element it names depends
-# on the unknown shape.
-function _check_index_form(pa::PartialArray, inds, vn)
+# on the unknown shape. With `colon=true`, `:` names every stored position.
+function _check_index_form(pa::PartialArray, inds, vn; colon=false)
     pa.data isa GrowableArray || return nothing
     n = 0
     masks_fit = true
@@ -388,7 +388,16 @@ function _check_index_form(pa::PartialArray, inds, vn)
         end
     end
     resolved = !_has_colon_or_dynamicindex(inds)
-    resolved && masks_fit && n == ndims(pa) && return nothing
+    known = colon ? !any(i -> i isa AbstractPPL.DynamicIndex, inds) : resolved
+    known && masks_fit && n == ndims(pa) && return nothing
+    colon && throw(
+        ArgumentError(
+            "Cannot resolve an index against values set with $(ndims(pa))-dimensional " *
+            "indices without a template: the elements it names depend on the array's " *
+            "unknown shape. Set the values with a template or as a whole array, or " *
+            "use `:` or matching indices.",
+        ),
+    )
     throw(
         ArgumentError(
             "Cannot look up `$vn` in values set with $(ndims(pa))-dimensional indices " *
@@ -480,11 +489,6 @@ function Base.haskey(pa::PartialArray, inds::Vararg{Any}; kw...)
         # ArrayLikeBlock in its entirety.
         _can_get_arraylikeblock(subview)
     end
-end
-
-function BangBang.delete!!(pa::PartialArray, inds::Vararg{Any}; kw...)
-    fill!(view(pa.mask, inds...; kw...), false)
-    return pa
 end
 
 """
@@ -754,8 +758,19 @@ function _merge(pa1::PartialArray, pa2::PartialArray, recurse::Val)
     # TODO(penelopeysm) In general, we should like to catch more cases (e.g. where the
     # underlying Array type is different). However I don't know how to reliably check for
     # that.
+    ndims(pa1) == ndims(pa2) || throw(
+        ArgumentError(
+            "Cannot merge values indexed with $(ndims(pa1)) and $(ndims(pa2)) " *
+            "dimensions; index the array with as many indices as it has dimensions.",
+        ),
+    )
     if axes(pa1.data) != axes(pa2.data)
-        throw(ArgumentError("Cannot merge PartialArrays with different axes"))
+        throw(
+            ArgumentError(
+                "Cannot merge values with different axes; set values within the axes " *
+                "of the whole array, or give a template with the full shape.",
+            ),
+        )
     end
     result = copy(pa2)
     new_data, new_mask = result.data, result.mask

@@ -1,5 +1,6 @@
 module DPPLSubmodelTests
 
+using AbstractPPL: @of, of
 using DynamicPPL
 using Distributions
 using Test
@@ -25,6 +26,14 @@ end
 @model t2844_middle() = (a ~ to_submodel(t2844_inner()); return (; x=a.x))
 @model t2844_outer() = (b ~ to_submodel(t2844_middle()); return (; x=b.x))
 @model t2844_deeper() = (c ~ to_submodel(t2844_outer()); return (; x=c.x))
+
+@model many_inner() = (a ~ Normal(); b ~ Normal(a))
+@model function many_outer(n)
+    x = zeros(n)
+    for i in 1:n
+        x[i] ~ to_submodel(condition(many_inner(); b=1.0))
+    end
+end
 
 @testset "submodels.jl" begin
     @testset "$op with AbstractPPL API" for op in [condition, fix]
@@ -221,6 +230,40 @@ end
         @test Set(keys(vnt)) == Set([@varname(a.x), @varname(a.y)])
     end
 
+    @testset "binding one element of a child's array argument" begin
+        @model function child(x)
+            for i in eachindex(x)
+                x[i] ~ Normal()
+            end
+            return x
+        end
+        @model parent(c) = a ~ to_submodel(c)
+        model = condition(parent(decondition(child(zeros(2)))), @varname(a.x[1]) => 3.0)
+        x = model()
+        @test x[1] == 3.0 && length(x) == 2
+        @test loglikelihood(model, (; a=(; x=[0.0, 0.0]))) ≈ logpdf(Normal(), 3.0)
+    end
+
+    @testset "a `NamedTuple` binds the fields of a submodel or record" begin
+        @model function nt_inner(y)
+            a ~ Normal()
+            return y ~ Normal(a, 1)
+        end
+        @model nt_outer(y) = s ~ to_submodel(nt_inner(y))
+        @model nt_record() = (r = (a=0.0, b=0.0); r.a ~ Normal(); r.b ~ Normal())
+        for op in (condition, fix)
+            @test keys(rand(op(nt_outer(missing), (s=(a=0.3,),)))) == [@varname(s.y)]
+            @test isempty(keys(rand(op(nt_outer(1.0), (s=(a=0.3,),)))))
+            @test keys(rand(op(nt_record(), (r=(a=0.3,),)))) == [@varname(r.b)]
+        end
+    end
+
+    @testset "submodel LHS cannot be an argument" begin
+        @model leaf() = x ~ Normal()
+        @model argument_child(a) = a[1] ~ to_submodel(leaf())
+        @test_throws "submodel LHS cannot be an argument" argument_child(zeros(2))()
+    end
+
     @testset ":= in submodels" begin
         @testset "basic" begin
             @model function inner1()
@@ -317,6 +360,30 @@ end
         for i in 1:4
             @test vnt[@varname(x[i])] isa VarNamedTuple
             @test vnt[@varname(x[i].a)] isa Float64
+        end
+    end
+
+    @testset "parent and child bindings in many children" begin
+        function bound(n)
+            pairs = [@varname(x[i].a) => 0.5 for i in 1:n]
+            return condition(many_outer(n), pairs..., @of(x = of(Array, n)))
+        end
+        model = bound(4)
+        expected = 4 * (logpdf(Normal(), 0.5) + logpdf(Normal(0.5), 1.0))
+        @test @inferred(logjoint(model, (;))) ≈ expected
+        # Entering a child must cost the same whatever the size of the parent's bindings.
+        function allocations(n)
+            model = bound(n)
+            logjoint(model, (;))
+            return @allocations logjoint(model, (;))
+        end
+        @test allocations(40) <= 2.5 * allocations(20)
+        # A removal reaches every child, including those beyond the extent of its index.
+        for (vn, latent) in
+            ((@varname(x[2].b), 2:2), (@varname(x[2:3]), 2:3), (@varname(x[:]), 1:3))
+            released = decondition(many_outer(3), vn)
+            @test Set(keys(rand(released))) ==
+                Set([[@varname(x[i].a) for i in 1:3]; [@varname(x[i].b) for i in latent]])
         end
     end
 

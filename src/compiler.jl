@@ -38,9 +38,14 @@ model.
 
 Let `expr` be `:(x[1])`. It is an assumption in the following cases:
     1. `x` is not among the input data to the model,
-    2. `x` is among the input data to the model but with a value `missing`, or
+    2. `x` is among the input data to the model but was passed as `missing`, or as an
+       empty tuple or record such as an empty splat, even if the body rebinds it, or
     3. `x` is among the input data to the model with a value other than missing,
        but `x[1] === missing`.
+
+Here `x[1]` is the value the model body holds at the tilde. A non-empty array, tuple or
+`NamedTuple` whose entries are all `missing` counts as `missing`, unless `condition` binds
+any of it.
 
 When `expr` is not an expression or symbol (i.e., a literal), this expands to `false`.
 
@@ -50,30 +55,12 @@ If `vn` is specified, it will be assumed to refer to a expression which evaluate
 """
 function isassumption(expr::Union{Expr,Symbol}, vn=make_varname_expression(expr))
     return quote
-        if $(DynamicPPL.contextual_isassumption)(
-            __model__.context, $(DynamicPPL.prefix)(__model__.context, $vn)
-        )
-            # Considered an assumption by `__model__.context` which means either:
-            # 1. We hit the default implementation, e.g. using `DefaultContext`,
-            #    which in turn means that we haven't considered if it's one of
-            #    the model arguments, hence we need to check this.
-            # 2. We are working with a `CondFixContext` _and_ it's NOT in the model arguments,
-            #    i.e. we're trying to condition one of the latent variables.
-            #    In this case, the below will return `true` since the first branch
-            #    will be hit.
-            # 3. We are working with a `CondFixContext` _and_ it's in the model arguments,
-            #    i.e. we're trying to override the value. This is currently NOT supported.
-            #    TODO: Support by adding context to model, and use `model.args`
-            #    as the default conditioning. Then we no longer need to check `inargnames`
-            #    since it will all be handled by `contextual_isassumption`.
-            if !($(DynamicPPL.inargnames)($vn, __model__)) ||
-                $(DynamicPPL.inmissings)($vn, __model__)
-                true
-            else
-                $(maybe_view(expr)) === missing
-            end
+        if $(DynamicPPL.inargnames)($vn, __model__) &&
+            !$(DynamicPPL.inmissings)($vn, __model__)
+            $(DynamicPPL.isdeconditioned)(__model__, $vn) ||
+                $(DynamicPPL._ismissing_at_tilde)(__model__, $vn, $(maybe_view(expr)))
         else
-            false
+            !$(DynamicPPL.hasconditioned)(__model__, $vn)
         end
     end
 end
@@ -81,51 +68,6 @@ end
 # failsafe: a literal is never an assumption
 isassumption(expr, vn) = :(false)
 isassumption(expr) = :(false)
-
-"""
-    contextual_isassumption(context, vn)
-
-Return `true` if `vn` is considered an assumption by `context`.
-"""
-function contextual_isassumption(context::AbstractContext, vn)
-    if hasconditioned_nested(context, vn)
-        val = getconditioned_nested(context, vn)
-        # TODO: Do we even need the `>: Missing`, i.e. does it even help the compiler?
-        if eltype(val) >: Missing && val === missing
-            return true
-        else
-            return false
-        end
-    else
-        return true
-    end
-end
-
-isfixed(expr, vn) = false
-function isfixed(::Union{Symbol,Expr}, vn)
-    return :($(DynamicPPL.contextual_isfixed)(
-        __model__.context, $(DynamicPPL.prefix)(__model__.context, $vn)
-    ))
-end
-
-"""
-    contextual_isfixed(context, vn)
-
-Return `true` if `vn` is considered fixed by `context`.
-"""
-function contextual_isfixed(context::AbstractContext, vn)
-    if hasfixed_nested(context, vn)
-        val = getfixed_nested(context, vn)
-        # TODO: Do we even need the `>: Missing`, i.e. does it even help the compiler?
-        if eltype(val) >: Missing && val === missing
-            return false
-        else
-            return true
-        end
-    else
-        return false
-    end
-end
 
 # If we're working with, say, a `Symbol`, then we're not going to `view`.
 maybe_view(x) = x
@@ -186,6 +128,83 @@ function check_dot_tilde_rhs(::AbstractArray{<:Distribution})
     return throw(ArgumentError(msg))
 end
 check_dot_tilde_rhs(x::UnivariateDistribution) = x
+
+"""
+    isdeconditioned(model::Model, vn)
+
+Return `true` if `decondition` has removed the argument observation at `vn` and no later
+`condition` has bound it again.
+"""
+function isdeconditioned(model::Model, vn::VarName)
+    vn = prefix(model.context, vn)
+    (; observed, deconditioned) = model.bindings
+    if any(m -> _covers(m, vn), deconditioned)
+        overlaps(observed, vn) || return true
+        VarNamedTuples.covers(observed, vn) || throw(_partly_bound(vn))
+        return false
+    end
+    incomplete(m) = !VarNamedTuples.covers(observed, m)
+    any(m -> _reaches(m, vn) && any(incomplete, _marked_below(m, vn)), deconditioned) &&
+        throw(
+            ArgumentError(
+                "`$vn` is partly deconditioned: one tilde-statement cannot mix observed and latent positions",
+            ),
+        )
+    return false
+end
+
+# `live` is the body's value at the tilde; a call allocates for `Union{Missing,<:Dual}`.
+# A bound container still all `missing` was rebound by the body: observing it throws.
+@inline function _ismissing_at_tilde(model::Model, vn::VarName, live)
+    live === missing && return true
+    return _allmissing(live) &&
+           !overlaps(model.bindings.observed, prefix(model.context, vn))
+end
+# A non-empty container whose entries are all `missing` is `missing` as a whole. The type
+# check avoids reading arrays that cannot hold `missing`, whose entries may be unassigned.
+_allmissing(x) = x === missing
+_allmissing(x::Base.Pairs) = _allmissing(values(x))
+function _allmissing(x::Union{AbstractArray,Tuple,NamedTuple})
+    return _missing_in_type(typeof(x)) !== false && !isempty(x) && all(_allmissing, x)
+end
+
+# `vn` is the name at the tilde-statement; bindings are keyed by its prefixed form.
+hasconditioned(model::Model, vn::VarName) = _isbound(model.bindings.observed, model, vn)
+hasfixed(model::Model, vn::VarName) = _isbound(model.bindings.fixed, model, vn)
+function getconditioned(model::Model, vn::VarName)
+    return _bound_value(model.bindings.observed[prefix(model.context, vn)])
+end
+function getfixed(model::Model, vn::VarName)
+    return _bound_value(model.bindings.fixed[prefix(model.context, vn)])
+end
+
+# An argument supplies whatever its binding leaves unbound, so only a complete binding binds
+# it; a local record bound field by field is instead the whole record.
+_isbound(::VarNamedTuple{()}, ::Model, ::VarName) = false
+function _isbound(values::VarNamedTuple, model::Model, vn::VarName)
+    pvn = prefix(model.context, vn)
+    if inargnames(vn, model)
+        # A record bound field by field or a growable array has no known extent, so it never
+        # covers an argument, which may hold positions it lacks.
+        overlaps(values, pvn) &&
+            !VarNamedTuples.covers(values, pvn) &&
+            throw(_partly_bound(pvn))
+    end
+    haskey(values, pvn) && return true
+    overlaps(values, pvn) && throw(_partly_bound(pvn))
+    return false
+end
+function _partly_bound(vn::VarName)
+    return ArgumentError(
+        "`$vn` is partly bound: one tilde-statement cannot mix bound and latent positions"
+    )
+end
+
+# A record bound field by field is stored as a namespace; the tilde needs the record.
+_bound_value(value) = value
+_bound_value(value::VarNamedTuple) = map(_bound_value, NamedTuple(value))
+_bound_value(value::AbstractArray{<:Number}) = value
+_bound_value(value::AbstractArray) = map(_bound_value, value)
 
 #################
 # Main Compiler #
@@ -258,9 +277,9 @@ function model(mod, linenumbernode, expr, warn)
     modeldef = build_model_definition(expr)
 
     # Generate main body
-    modeldef[:body] = generate_mainbody(mod, modeldef[:body], warn, true)
+    modeldef[:body], lhs_roots = generate_mainbody(mod, modeldef[:body], warn, true)
 
-    return build_output(modeldef, linenumbernode)
+    return build_output(modeldef, linenumbernode, lhs_roots)
 end
 
 """
@@ -297,17 +316,20 @@ end
 """
     generate_mainbody(mod, expr, warn, warn_threads)
 
-Generate the body of the main evaluation function from expression `expr` and arguments
-`args`.
+Generate the body of the main evaluation function from expression `expr`.
 
 If `warn` is true, a warning is displayed if internal variables are used in the model
 definition.
-"""
-generate_mainbody(mod, expr, warn, warn_threads) =
-    generate_mainbody!(mod, Symbol[], expr, warn, warn_threads)
 
-generate_mainbody!(mod, found, x, warn, warn_threads) = x
-function generate_mainbody!(mod, found, sym::Symbol, warn, warn_threads)
+Return the body and the root symbols of the left-hand sides of its tilde-statements.
+"""
+function generate_mainbody(mod, expr, warn, warn_threads)
+    roots = Symbol[]
+    return generate_mainbody!(mod, Symbol[], roots, expr, warn, warn_threads), roots
+end
+
+generate_mainbody!(mod, found, roots, x, warn, warn_threads) = x
+function generate_mainbody!(mod, found, roots, sym::Symbol, warn, warn_threads)
     if warn && sym in INTERNALNAMES && sym ∉ found
         @warn "you are using the internal variable `$sym`"
         push!(found, sym)
@@ -315,7 +337,7 @@ function generate_mainbody!(mod, found, sym::Symbol, warn, warn_threads)
 
     return sym
 end
-function generate_mainbody!(mod, found, expr::Expr, warn, warn_threads)
+function generate_mainbody!(mod, found, roots, expr::Expr, warn, warn_threads)
     # Do not touch interpolated expressions
     expr.head === :$ && return expr.args[1]
 
@@ -327,7 +349,7 @@ function generate_mainbody!(mod, found, expr::Expr, warn, warn_threads)
     # Do we don't want escaped expressions because we unfortunately
     # escape the entire body afterwards.
     Meta.isexpr(expr, :escape) &&
-        return generate_mainbody!(mod, found, expr.args[1], warn, warn_threads)
+        return generate_mainbody!(mod, found, roots, expr.args[1], warn, warn_threads)
 
     # If it's a macro, we expand it
     if Meta.isexpr(expr, :macrocall)
@@ -346,7 +368,7 @@ function generate_mainbody!(mod, found, expr::Expr, warn, warn_threads)
             )
         end
         return generate_mainbody!(
-            mod, found, macroexpand(mod, expr; recursive=true), warn, warn_threads
+            mod, found, roots, macroexpand(mod, expr; recursive=true), warn, warn_threads
         )
     end
 
@@ -355,7 +377,12 @@ function generate_mainbody!(mod, found, expr::Expr, warn, warn_threads)
     if args_dottilde !== nothing
         L, R = args_dottilde
         return generate_mainbody!(
-            mod, found, Base.remove_linenums!(generate_dot_tilde(L, R)), warn, warn_threads
+            mod,
+            found,
+            roots,
+            Base.remove_linenums!(generate_dot_tilde(L, R)),
+            warn,
+            warn_threads,
         )
     end
 
@@ -363,12 +390,10 @@ function generate_mainbody!(mod, found, expr::Expr, warn, warn_threads)
     args_tilde = getargs_tilde(expr)
     if args_tilde !== nothing
         L, R = args_tilde
-        return Base.remove_linenums!(
-            generate_tilde(
-                generate_mainbody!(mod, found, L, warn, warn_threads),
-                generate_mainbody!(mod, found, R, warn, warn_threads),
-            ),
-        )
+        left = generate_mainbody!(mod, found, roots, L, warn, warn_threads)
+        right = generate_mainbody!(mod, found, roots, R, warn, warn_threads)
+        isliteral(left) || push!(roots, get_top_level_symbol(left))
+        return Base.remove_linenums!(generate_tilde(left, right))
     end
 
     # Modify the assignment operators.
@@ -377,15 +402,17 @@ function generate_mainbody!(mod, found, expr::Expr, warn, warn_threads)
         L, R = args_assign
         return Base.remove_linenums!(
             generate_assign(
-                generate_mainbody!(mod, found, L, warn, warn_threads),
-                generate_mainbody!(mod, found, R, warn, warn_threads),
+                generate_mainbody!(mod, found, roots, L, warn, warn_threads),
+                generate_mainbody!(mod, found, roots, R, warn, warn_threads),
             ),
         )
     end
 
     return Expr(
         expr.head,
-        map(x -> generate_mainbody!(mod, found, x, warn, warn_threads), expr.args)...,
+        map(
+            x -> generate_mainbody!(mod, found, roots, x, warn, warn_threads), expr.args
+        )...,
     )
 end
 
@@ -427,7 +454,18 @@ function generate_tilde_literal(left, right)
 end
 
 function set_tilde_value!!(::AbstractVarInfo, object, value, vn::VarName)
+    _check_storage(object, vn)
     return _set_optic!!(object, value, AbstractPPL.getoptic(vn))
+end
+function _check_storage(object, vn::VarName)
+    object === missing &&
+        !(AbstractPPL.getoptic(vn) isa AbstractPPL.Iden) &&
+        throw(
+            ArgumentError(
+                "`$vn`: `$(AbstractPPL.getsym(vn))` is `missing`, so it has no storage for this element or field; pass storage with `missing` entries, or allocate it in the model body",
+            ),
+        )
+    return nothing
 end
 _set_optic!!(object, value, ::AbstractPPL.Iden) = value
 function _set_optic!!(object, value, optic::AbstractPPL.Property{S}) where {S}
@@ -499,43 +537,45 @@ function generate_tilde(left, right)
 
     # Otherwise it is determined by the model or its value,
     # if the LHS represents an observation
-    @gensym vn isassumption value dist supplied_val
+    @gensym vn value dist supplied_val
 
     return quote
         $dist = $right
         $vn = $(make_varname_expression(left))
-        $isassumption = $(DynamicPPL.isassumption(left, vn))
-        # TODO(penelopeysm): VERY HACKY WORKAROUND FOR SUBMODELS. See src/submodel.jl
-        # tilde_observe!! for more details.
-        if $(DynamicPPL.isfixed(left, vn)) && !($dist isa $(DynamicPPL.Submodel))
+        # A fixed variable never reaches the assumption checks, which can reject its removals.
+        if !($dist isa $(DynamicPPL.Submodel)) && $(DynamicPPL.hasfixed)(__model__, $vn)
             # $left may not be a simple varname, it might be x.a or x[1], in which case we
             # need to use the tilde setter to safely set it.
             $(assign_or_set!!(
                 left,
-                :($(DynamicPPL.getfixed_nested)(
-                    __model__.context, $(DynamicPPL.prefix)(__model__.context, $vn)
+                :($(DynamicPPL._check_fixed_tilde_size)(
+                    $(DynamicPPL.getfixed)(__model__, $vn), $dist, $vn
                 )),
                 vn,
             ))
-        elseif $isassumption
+        elseif $dist isa $(DynamicPPL.Submodel) || $(DynamicPPL.isassumption(left, vn))
+            # A submodel is always evaluated; its bindings are the child's, under its prefix.
             $(generate_input_provenance_check(left, vn))
-            $(generate_tilde_assume(left, dist, vn))
+            $(generate_tilde_assume(
+                left, :($(DynamicPPL.inherit_bindings)(__model__, $dist, $vn)), vn
+            ))
         else
             # If `vn` is not in `argnames`, then it's definitely been conditioned on (if
             # it's not in `argnames` and wasn't conditioned on, then `isassumption` would
             # be true).
+            # An argument holds its bound values already; see `prepare_model_argument`.
             # Note that it's important to always make sure that the variable `$supplied_val`
             # is defined (by putting $supplied_val outside the if/else block), otherwise
             # Libtask can trip up with variables that are only defined in one branch. See
             # eg. https://github.com/TuringLang/DynamicPPL.jl/pull/1110 for a discussion of
             # this.
-            $supplied_val = if $(DynamicPPL.inargnames)($vn, __model__)
-                $(maybe_view(left))
-            else
-                $(DynamicPPL.getconditioned_nested)(
-                    __model__.context, $(DynamicPPL.prefix)(__model__.context, $vn)
-                )
-            end
+            $supplied_val =
+                if $(DynamicPPL.inargnames)($vn, __model__) &&
+                    !$(DynamicPPL.inmissings)($vn, __model__)
+                    $(DynamicPPL._observed_argument)($(maybe_view(left)), __model__, $vn)
+                else
+                    $(DynamicPPL.getconditioned)(__model__, $vn)
+                end
 
             $value, __varinfo__ = $(DynamicPPL.tilde_observe!!)(
                 __model__.context,
@@ -549,6 +589,30 @@ function generate_tilde(left, right)
             $value
         end
     end
+end
+
+# A container that is not all `missing` is observed whole: no entry of it is imputed.
+_observed_argument(value, ::Model, ::VarName) = value
+function _observed_argument(value::Base.Pairs, model::Model, vn::VarName)
+    return _observed_argument(values(value), model, vn)
+end
+function _observed_argument(
+    value::Union{AbstractArray{>:Missing},Tuple,NamedTuple}, model::Model, vn::VarName
+)
+    any(ismissing, value) && throw(
+        ArgumentError(
+            "`$(prefix(model.context, vn))`: a tilde-statement over a whole container cannot impute `missing` argument entries; write one tilde-statement per imputed entry, or `decondition` the whole argument",
+        ),
+    )
+    # Densities reject a `Missing` element type even when no entry is `missing`.
+    return _nonmissing_eltype(value)
+end
+
+_nonmissing_eltype(value) = value
+# Take `T` from the signature: on Julia 1.12+, Mooncake (to 0.5.74) mistypes a `PiNode` in
+# an inlined `nonmissingtype(eltype(x))` and aborts. Remove once Mooncake fixes that.
+function _nonmissing_eltype(value::AbstractArray{T}) where {T}
+    return convert(AbstractArray{nonmissingtype(T)}, value)
 end
 
 const INPUT_PROVENANCE_ACCNAME = :InputProvenance
@@ -714,6 +778,34 @@ hasmissing(::Type{>:Missing}) = true
 hasmissing(::Type{<:AbstractArray{TA}}) where {TA} = hasmissing(TA)
 hasmissing(::Type{Union{}}) = false # issue #368
 
+# Whether values of type `T` may hold `missing` anywhere inside, or `nothing` if a
+# non-concrete element or field type leaves it to the values. A model copies its own
+# arguments when it is evaluated; a deep or cyclic type counts as holding `missing`.
+function _missing_in_type(T, depth)
+    hasmissing(T) && return true
+    T <: Union{Type,Model,Number} && return false
+    isconcretetype(T) || return nothing
+    depth > 8 && return true
+    T <: AbstractArray && return _missing_in_type(eltype(T), depth + 1)
+    decided = map(F -> _missing_in_type(F, depth + 1), fieldtypes(T))
+    true in decided && return true
+    return nothing in decided ? nothing : false
+end
+@generated _missing_in_type(::Type{T}) where {T} = _missing_in_type(T, 0)
+
+# Whether `x` may hold `missing` anywhere inside, so that draws must go into a copy of it.
+# Only values whose type leaves it open are inspected; a deep structure counts as holding
+# `missing`, which costs only a copy.
+function holdsmissing(x, depth=0)
+    decided = _missing_in_type(typeof(x))
+    decided === nothing || return decided
+    depth > 8 && return true
+    x isa AbstractArray &&
+        return any(i -> isassigned(x, i) && holdsmissing(x[i], depth + 1), eachindex(x))
+    n = fieldcount(typeof(x))
+    return any(i -> isdefined(x, i) && holdsmissing(getfield(x, i), depth + 1), 1:n)
+end
+
 """
     TypeWrap{T}
 
@@ -726,8 +818,16 @@ function arg_type_is_type(e)
     return Meta.isexpr(e, :curly) && length(e.args) > 1 && e.args[1] === :Type
 end
 
+# The evaluator is always passed every argument, and a positional splat as one tuple.
+function evaluator_arg(arg)
+    name, type, is_splat, _ = MacroTools.splitarg(arg)
+    type = is_splat && type !== :Any ? :(Tuple{Vararg{$type}}) : type
+    return MacroTools.combinearg(name, type, false, nothing)
+end
+
+# A keyword splat is stored as one argument, its `NamedTuple`, so that bindings can address it.
 function splitarg_to_expr((arg_name, arg_type, is_splat, default))
-    return is_splat ? :($arg_name...) : arg_name
+    return is_splat ? :($arg_name = $(Base.values)($arg_name)) : arg_name
 end
 
 """
@@ -751,20 +851,18 @@ function transform_args(args)
 end
 
 function namedtuple_from_splitargs(splitargs)
-    names = map(splitargs) do (arg_name, arg_type, is_splat, default)
-        is_splat ? Symbol("#splat#$(arg_name)") : arg_name
-    end
-    names_expr = Expr(:tuple, map(QuoteNode, names)...)
-    vals = Expr(:tuple, map(first, splitargs)...)
-    return :(NamedTuple{$names_expr}($vals))
+    names = map(first, splitargs)
+    return :((; $(names...)))
 end
 
 """
-    build_output(modeldef, linenumbernode)
+    build_output(modeldef, linenumbernode, lhs_roots)
 
 Builds the output expression.
+
+`lhs_roots` holds the root symbols of the left-hand sides of the model's tilde-statements.
 """
-function build_output(modeldef, linenumbernode)
+function build_output(modeldef, linenumbernode, lhs_roots)
     args = transform_args(modeldef[:args])
     kwargs = transform_args(modeldef[:kwargs])
 
@@ -778,8 +876,11 @@ function build_output(modeldef, linenumbernode)
     # Add the internal arguments to the user-specified arguments (positional + keywords).
     evaluatordef[:args] = vcat(
         [:(__model__::$(DynamicPPL.Model)), :(__varinfo__::$(DynamicPPL.AbstractVarInfo))],
-        args,
+        map(evaluator_arg, args),
     )
+    # The evaluator takes a keyword splat as one keyword; the body still sees `Base.Pairs`.
+    kwsplats = [arg.args[1] for arg in kwargs if Meta.isexpr(arg, :...)]
+    evaluatordef[:kwargs] = [Meta.isexpr(arg, :...) ? arg.args[1] : arg for arg in kwargs]
 
     # Replace the user-provided function body with the version created by DynamicPPL.
     # We use `MacroTools.@q begin ... end` instead of regular `quote ... end` to ensure
@@ -791,6 +892,7 @@ function build_output(modeldef, linenumbernode)
     # See the docstrings of `replace_returns` for more info.
     evaluatordef[:body] = MacroTools.@q begin
         $(linenumbernode)
+        $(map(n -> :($n = $(Base.pairs)($n)), kwsplats)...)
         $(replace_returns(add_return_to_last_statment(modeldef[:body])))
     end
 
@@ -810,6 +912,7 @@ function build_output(modeldef, linenumbernode)
     kwargs_split = map(MacroTools.splitarg, kwargs)
     args_nt = namedtuple_from_splitargs(args_split)
     kwargs_inclusion = map(splitarg_to_expr, kwargs_split)
+    args_on_lhs = Tuple(intersect(map(first, vcat(args_split, kwargs_split)), lhs_roots))
 
     # Update the function body of the user-specified model.
     # We use `MacroTools.@q begin ... end` instead of regular `quote ... end` to ensure
@@ -817,7 +920,9 @@ function build_output(modeldef, linenumbernode)
     # to the call site
     modeldef[:body] = MacroTools.@q begin
         $(linenumbernode)
-        return $(DynamicPPL.Model){false}($name, $args_nt; $(kwargs_inclusion...))
+        return $(DynamicPPL.Model){false}(
+            $name, $args_nt, (; $(kwargs_inclusion...)); args_on_lhs=$(Val(args_on_lhs))
+        )
     end
 
     return MacroTools.@q begin
@@ -847,7 +952,7 @@ function convert_model_argument(param_eltype, model_argument)
     # tilde-statement like x[1] ~ Normal() would set x[1] = some_not_missing_value, thus
     # mutating x. If you then run the model again with the same argument, x[1] would no
     # longer be missing.
-    return if hasmissing(T)
+    return if holdsmissing(model_argument)
         # It is possible that we could skip the deepcopy, if the argument has to be promoted
         # anyway. For example, if we are running with ForwardDiff and the argument is a
         # Vector{Union{Missing, Float64}}, then we will convert it to a
@@ -880,11 +985,17 @@ end
 # If the parameter element type is `Any`, then we don't need to do any conversion (but we
 # might need to deepcopy).
 function convert_model_argument(::Type{Any}, model_argument::T) where {T}
-    return hasmissing(T) ? deepcopy(model_argument) : model_argument
+    return holdsmissing(model_argument) ? deepcopy(model_argument) : model_argument
 end
 # Extra methods to avoid method ambiguity.
 convert_model_argument(::Type{Any}, t::Type{<:Union{Real,AbstractArray}}) = t
 convert_model_argument(::Type{Any}, t::TypeWrap{T}) where {T} = t
+# A model must not mutate its arguments, so a covariate is passed uncopied; a type argument
+# still takes the parameters' element type.
+convert_covariate(param_eltype, value) = value
+function convert_covariate(param_eltype, t::Union{Type,TypeWrap})
+    return convert_model_argument(param_eltype, t)
+end
 
 """
     promote_model_type_argument(param_eltype, ::Type{T}) where {T}

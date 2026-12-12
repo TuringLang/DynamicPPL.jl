@@ -8,6 +8,11 @@ recording its latent variables separately.
 Currently, `to_distribution` supports only Stan through BridgeStan; `to_submodel` accepts only
 DynamicPPL models.
 
+A DynamicPPL submodel records its variables under its tilde address: with
+`a ~ to_submodel(child)`, the child's variable `x` is recorded as `a.x`, and with
+`a ~ to_submodel(child, false)`, as `x`. See [Submodels](@ref) for how bindings reach a
+submodel.
+
 ## Stan example
 
 Load BridgeStan and pass Stan source to `to_distribution`. The first call for a given program

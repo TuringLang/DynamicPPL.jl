@@ -54,9 +54,9 @@ that `m` leaves unbound, and `names(o)` are their `VarName`s.
 
   - C1: `conditioned(condition(m, o))` contains `o`.
   - C2: `decondition(condition(m, o), names(o)...) ≃ m`.
-  - C3: `condition(condition(m, o), p) ≃ condition(condition(m, p), o)`. Where bindings
-    overlap, the later one wins at the addresses it covers and the earlier one keeps the
-    rest.
+  - C3: `condition(condition(m, o), p) ≃ condition(condition(m, p), o)`. At one address
+    the later value wins; a binding inside or around an earlier one, such as `x[1]` after
+    `x`, throws `ArgumentError`.
   - C4: `condition` returns a new model and leaves `m` unchanged.
   - F1: `fixed(fix(m, p))` contains `p`.
   - F2: `unfix(fix(m, p), names(p)...) ≃ m`.
@@ -75,9 +75,9 @@ that `m` leaves unbound, and `names(o)` are their `VarName`s.
     can know it.
   - E1: `==`, `isequal` and `hash` agree, and `m == m′` implies `m ≃ m′`.
 
-Provisional: this interface may change when it moves to AbstractPPL. DynamicPPL's `Model`
-does not yet satisfy C3 for a binding inside an earlier one, D1 for a variable passed as
-`missing`, R1 for an address inside a bound value, X1, X2, A1–A4 or U1.
+[`DynamicPPL.TestUtils.test_model_laws`](@ref) checks these laws for a model.
+
+Provisional: this interface may change when it moves to AbstractPPL.
 """
 function conditioned end
 

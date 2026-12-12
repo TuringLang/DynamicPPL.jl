@@ -259,7 +259,8 @@ using .VarNamedTuples:
     NoTemplate,
     SkipTemplate,
     @vnt,
-    skeleton
+    skeleton,
+    overlaps
 
 include("transformed_values.jl")
 include("abstractppl.jl")
