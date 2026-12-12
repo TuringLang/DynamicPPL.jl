@@ -343,22 +343,40 @@ end
 _inherit_markers(::Tuple{}, markers::Tuple, ::Model, observations) = markers
 function _inherit_markers(parent::Tuple, markers::Tuple, model::Model, observations)
     m = first(parent)
-    if !_within_argument(model, m)
+    part = _argument_part(model, m)
+    if part === nothing
         markers = (m, markers...)
     else
-        vn = _resolved(model, m)
+        vn = _resolved(model, part)
         if overlaps(observations, vn) && !any(k -> _covers(k, vn), markers)
             markers = _mark_argument(markers, model, vn)
         end
     end
     return _inherit_markers(Base.tail(parent), markers, model, observations)
 end
-_within_argument(::Model, ::Union{Nothing,VarNamedTuple}) = false
-function _within_argument(model::Model, vn::VarName)
+# The part of the removal `m` within an argument of `model`, or `nothing`. A removal that
+# passes the prefix at a range, as `a[1:2].y[2]` passes `a[1]`, keeps its part `a[1].y[2]`.
+_argument_part(::Model, ::Union{Nothing,VarNamedTuple}) = nothing
+function _argument_part(model::Model, m::VarName)
     own_prefix = last(extract_prefixes(model.context))
-    own_prefix === nothing || vn != own_prefix && subsumes(own_prefix, vn) || return false
-    return _is_own_argument(model, vn)
+    vn = own_prefix === nothing ? m : _below(own_prefix, m)
+    (vn === nothing || vn == own_prefix) && return nothing
+    return _is_own_argument(model, vn) ? vn : nothing
 end
+function _below(p::VarName, vn::VarName)
+    AbstractPPL.getsym(p) === AbstractPPL.getsym(vn) || return nothing
+    rest = _optic_below(AbstractPPL.getoptic(p), AbstractPPL.getoptic(vn))
+    return rest === nothing ? nothing : AbstractPPL.append_optic(p, rest)
+end
+_optic_below(::AbstractPPL.Iden, optic) = optic
+function _optic_below(p::AbstractPPL.Property{S}, optic::AbstractPPL.Property{S}) where {S}
+    return _optic_below(p.child, optic.child)
+end
+function _optic_below(p::AbstractPPL.Index, optic::AbstractPPL.Index)
+    subsumes(AbstractPPL.ohead(optic), AbstractPPL.ohead(p)) || return nothing
+    return _optic_below(p.child, optic.child)
+end
+_optic_below(p, optic) = nothing
 
 # When automatic prefixing is used, the submodel itself doesn't carry the
 # prefix, as the prefix is obtained from the LHS of `~` (whereas the submodel

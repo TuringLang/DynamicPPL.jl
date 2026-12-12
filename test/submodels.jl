@@ -429,6 +429,33 @@ end
               sum(logpdf.(Normal(θ[@varname(a[2].α)], 1), [5.0, 4.0]))
     end
 
+    @testset "a removal through a range of submodels reaches their arguments" begin
+        data = [[1.0, 2.0], [3.0, 4.0]]
+        for (vn, parts) in (
+            (@varname(a[1:2].y[2]), (@varname(a[1].y[2]), @varname(a[2].y[2]))),
+            (@varname(a[:].y), (@varname(a[1].y), @varname(a[2].y))),
+        )
+            caller = deepcopy(data)
+            model = decondition(schools(caller), vn)
+            θ = rand(model)
+            separate = decondition(schools(data), parts...)
+            @test Set(keys(θ)) == Set(keys(rand(separate)))
+            @test logjoint(model, θ) ≈ logjoint(separate, θ)
+            # Evaluation copies an argument before writing draws into it.
+            @test caller == data
+        end
+        @model whole(y) = y ~ product_distribution([Normal(), Normal()])
+        @model function wholes(data)
+            a = Vector{Any}(undef, length(data))
+            for i in eachindex(data)
+                a[i] ~ to_submodel(whole(data[i]))
+            end
+        end
+        @test_throws "partly deconditioned" rand(
+            decondition(wholes(data), @varname(a[1:2].y[2]))
+        )
+    end
+
     @testset "(nested) submodels with arrays inside" begin
         # This mostly tests that templates work correctly and are propagated upwards
         # correctly.

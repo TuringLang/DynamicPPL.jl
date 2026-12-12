@@ -1469,6 +1469,7 @@ end
 end
 
 # A marker covers `vn` when it removes all of it, and reaches `vn` when it removes any part.
+# `vn` is an argument address, which a name marker covers whole or misses, as `_cut!` notes.
 _covers(marker::Nothing, ::VarName) = true
 _covers(marker::VarName, vn::VarName) = subsumes(marker, vn)
 _covers(markers::VarNamedTuple, vn::VarName) = VarNamedTuples.covers(markers, vn)
