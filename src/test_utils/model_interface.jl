@@ -179,7 +179,26 @@ function test_model_laws(
         again = condition(model, o)
         @test isequal(mo, again) && hash(mo) == hash(again)                       # E1
         @test !(mo == again) || _equivalent(mo, again, rng)                         # E1
+        removals = [
+            [(mo, decondition, vn) for vn in vns(o)]
+            [(mp, unfix, vn) for vn in vns(p)]
+            [(model, decondition, AbstractPPL.VarName{k}()) for k in keys(arguments)]
+        ]
+        for (parent, at) in ((_at_field, @varname(s)), (_at_index, @varname(s[2])))
+            for (m, remove, vn) in removals
+                inside = parent(remove(m, vn))
+                outside = remove(parent(m), AbstractPPL.prefix(vn, at))
+                @test _equivalent(inside, outside, rng)                            # S1
+            end
+        end
     end
+end
+
+# Parents for S1, which places a submodel under a field and under an index.
+@model _at_field(c) = s ~ to_submodel(c)
+@model function _at_index(c)
+    s = Vector{Any}(undef, 2)
+    return s[2] ~ to_submodel(c)
 end
 
 function _same_lookup(a, b)

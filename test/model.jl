@@ -1083,10 +1083,20 @@ end
     c ~ Normal(b + z)
     return y ~ Normal(c)
 end
+@model function laws_vector(y)
+    a ~ Normal()
+    b ~ Normal(a)
+    for i in eachindex(y)
+        y[i] ~ Normal(b)
+    end
+end
 @testset "model laws" begin
     model = laws_demo(1.5, 0.1)
     DynamicPPL.TestUtils.test_model_laws(
         model, (a=0.3,), (b=-0.2,); arguments=(y=2.0,), covariate=@varname(z)
+    )
+    DynamicPPL.TestUtils.test_model_laws(
+        laws_vector([1.5, 2.5]), (a=0.3,), (b=-0.2,); arguments=(y=[2.0, 3.0],)
     )
 end
 
