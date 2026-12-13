@@ -200,6 +200,8 @@ function inherit_bindings(
     _check_namespace(parent.bindings.fixed, vn_prefix)
     own = prefix_cond_and_fixed_variables(child.bindings, vn_prefix)
     pb = parent.bindings
+    foreach(m -> _check_index_form(m, vn_prefix), pb.deconditioned)
+    foreach(m -> _check_index_form(m, vn_prefix), pb.unfixed)
     observed = _remove_all(own.observed, pb.deconditioned)
     fixed = _remove_all(own.fixed, pb.unfixed)
     _check_disjoint(pb.observed, observed)
@@ -217,6 +219,36 @@ function inherit_bindings(
     _check_child_arguments(pb, model, vn_prefix)
     return to_submodel(model, AutoPrefix)
 end
+# A removal must index a submodel address in the address's form: `begin`, `end`, masks,
+# `CartesianIndex` and a linear index into a matrix of submodels would match no submodel.
+_check_index_form(marker, ::Nothing) = nothing
+_check_index_form(::Union{Nothing,VarNamedTuple}, ::VarName) = nothing
+function _check_index_form(marker::VarName, vn_prefix::VarName)
+    AbstractPPL.getsym(marker) === AbstractPPL.getsym(vn_prefix) || return nothing
+    _same_index_form(AbstractPPL.getoptic(vn_prefix), AbstractPPL.getoptic(marker)) ||
+        throw(
+            ArgumentError(
+                "`$marker` cannot be matched to the submodel at `$vn_prefix`: index a " *
+                "submodel address with as many indices as it has, and without `begin`, " *
+                "`end`, Boolean masks or `CartesianIndex`",
+            ),
+        )
+    return nothing
+end
+function _same_index_form(
+    p::AbstractPPL.Property{S}, optic::AbstractPPL.Property{S}
+) where {S}
+    return _same_index_form(p.child, optic.child)
+end
+function _same_index_form(p::AbstractPPL.Index, optic::AbstractPPL.Index)
+    length(p.ix) == length(optic.ix) &&
+        !_needs_shape(AbstractPPL.ohead(optic)) &&
+        !any(_is_cartesian, optic.ix) || return false
+    return _same_index_form(p.child, optic.child)
+end
+_same_index_form(p, optic) = true
+_is_cartesian(i) = i isa Union{CartesianIndex,AbstractArray{<:CartesianIndex}}
+
 # A function barrier: Julia 1.10 splits the small `Union` that `_merge_below` returns only
 # at a call, so building the `NamedTuple` inline leaves the submodel's type abstract.
 function _with_bindings(child::Model, observed, fixed, deconditioned, unfixed)

@@ -959,6 +959,20 @@ end
     @test logjoint(model, VarNamedTuple()) ≈ logpdf(Normal(), 1.0) + logpdf(Normal(), 2.0)
     @test isempty(rand(Xoshiro(1), condition(fix(two_local(), z1), z2)))
 end
+@testset "binding a local array by Boolean mask without a template" begin
+    @model function three_local()
+        x = zeros(3)
+        for i in 1:3
+            x[i] ~ Normal()
+        end
+    end
+    mask = @varname(x[[true, false, true]]) => [0.1, 0.2]
+    for op in (condition, fix)
+        @test keys(rand(op(three_local(), mask))) == [@varname(x[2])]
+    end
+    @test logjoint(condition(three_local(), mask), (; x=[0.0, 0.5, 0.0])) ≈
+        sum(logpdf.(Normal(), [0.1, 0.5, 0.2]))
+end
 
 @model history_child(y) = y ~ Normal()
 @model function history_model(x)
