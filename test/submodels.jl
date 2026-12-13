@@ -49,6 +49,12 @@ end
         a[i] ~ to_submodel(school(data[i], μ))
     end
 end
+@model function grid(data)
+    a = Matrix{Any}(undef, size(data))
+    for i in axes(data, 1), j in axes(data, 2)
+        a[i, j] ~ to_submodel(school(data[i, j], 0.0))
+    end
+end
 @model function districts(data)
     d = Vector{Any}(undef, 1)
     return d[1] ~ to_submodel(schools(data))
@@ -454,6 +460,36 @@ end
         @test_throws "partly deconditioned" rand(
             decondition(wholes(data), @varname(a[1:2].y[2]))
         )
+    end
+
+    @testset "index forms that a submodel address cannot resolve" begin
+        data = [[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]]
+        unresolved = (
+            @varname(a[end].y[1]),
+            @varname(a[begin:2].y[1]),
+            @varname(a[[true, false, true]].y[2]),
+            @varname(a[end]),
+            @varname(a[CartesianIndex(2)].y[1]),
+            @varname(a[[CartesianIndex(2)]].y[1]),
+        )
+        for vn in unresolved, remove in (decondition, unfix)
+            @test_throws "cannot be matched to the submodel" rand(remove(schools(data), vn))
+        end
+        @test_throws "need the shape" condition(schools(data), @varname(a[end].α) => 0.5)
+        # Within the child's argument, `end` and masks resolve against the argument.
+        latent_ys(model) = Set(filter(k -> occursin(".y", string(k)), keys(rand(model))))
+        @test latent_ys(decondition(schools(data), @varname(a[[1, 3]].y[end]))) ==
+            Set([@varname(a[1].y[2]), @varname(a[3].y[2])])
+        @test latent_ys(decondition(schools(data), @varname(a[2].y[[true, false]]))) ==
+            Set([@varname(a[2].y[1])])
+        cells = [[1.0, 2.0] for i in 1:2, j in 1:2]
+        for vn in (@varname(a[3].y[1]), @varname(a[1, CartesianIndex(2)].y[1]))
+            @test_throws "cannot be matched to the submodel" rand(
+                decondition(grid(cells), vn)
+            )
+        end
+        @test latent_ys(decondition(grid(cells), @varname(a[:, 2].y[1]))) ==
+            Set([@varname(a[1, 2].y[1]), @varname(a[2, 2].y[1])])
     end
 
     @testset "(nested) submodels with arrays inside" begin

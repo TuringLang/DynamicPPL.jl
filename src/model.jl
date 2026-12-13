@@ -1648,6 +1648,14 @@ function _add_values(model, vnt, (vn, value)::Pair{<:VarName}, template)
         throw(ArgumentError("`$vn` occurs more than once in one binding call"))
     _has_index(AbstractPPL.getoptic(vn)) || return setindex!!(vnt, value, vn)
     root_template = _binding_template(model, vn, template)
+    root_template isa NoTemplate &&
+        AbstractPPL.is_dynamic(AbstractPPL.getoptic(vn)) &&
+        throw(
+            ArgumentError(
+                "`$vn`: `begin` and `end` need the shape of the value they index; pass a " *
+                "template with `@of`, or name the positions instead",
+            ),
+        )
     value = _convert_exact(_eltype(root_template, AbstractPPL.getoptic(vn)), value, vn)
     new = templated_setindex!!(vnt, value, vn, root_template)
     _isexact(new[vn], value) || throw(
