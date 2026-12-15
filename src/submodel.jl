@@ -204,22 +204,44 @@ function inherit_bindings(
     values = (; conditioned=_without_markers(parent, values.conditioned), values.fixed)
     inside = map(v -> _values_below(v, address), values)
     removed = map(mask -> _removals_below(mask, address), in_submodels)
+    return _inherit(
+        parent,
+        submodel,
+        address,
+        inside.conditioned,
+        inside.fixed,
+        removed.deconditioned,
+        removed.unfixed,
+    )
+end
+# A function barrier: whether the parent binds below `address` is known only at run time, and
+# splitting here keeps the submodel's type to one per case.
+function _inherit(
+    parent::Model,
+    submodel::Submodel{M,AutoPrefix},
+    address,
+    conditioned_inside,
+    fixed_inside,
+    deconditioned,
+    unfixed,
+) where {M,AutoPrefix}
+    child = submodel.model
     own = child.bindings
-    conditioned = _cut_markers(child, own.values.conditioned, removed.deconditioned)
+    conditioned = _cut_markers(child, own.values.conditioned, deconditioned)
     # Errors name the child's variables as its output does.
     absolute(k) = prefix(parent.context, _prefixed(k, address))
-    conditioned = _remove(conditioned, removed.deconditioned, absolute)
-    fixed = _remove(own.values.fixed, removed.unfixed, absolute)
-    _check_disjoint(inside.conditioned, conditioned, absolute)
-    _check_disjoint(inside.conditioned, fixed, absolute)
-    _check_disjoint(inside.fixed, conditioned, absolute)
-    _check_disjoint(inside.fixed, fixed, absolute)
+    conditioned = _remove(conditioned, deconditioned, absolute)
+    fixed = _remove(own.values.fixed, unfixed, absolute)
+    _check_disjoint(conditioned_inside, conditioned, absolute)
+    _check_disjoint(conditioned_inside, fixed, absolute)
+    _check_disjoint(fixed_inside, conditioned, absolute)
+    _check_disjoint(fixed_inside, fixed, absolute)
     model = _with_bindings(
         child,
-        merge(inside.conditioned, conditioned),
-        merge(inside.fixed, fixed),
-        _merge_in_submodels(removed.deconditioned, own.in_submodels.deconditioned),
-        _merge_in_submodels(removed.unfixed, own.in_submodels.unfixed),
+        merge(conditioned_inside, conditioned),
+        merge(fixed_inside, fixed),
+        _merge_in_submodels(deconditioned, own.in_submodels.deconditioned),
+        _merge_in_submodels(unfixed, own.in_submodels.unfixed),
     )
     return to_submodel(model, AutoPrefix)
 end
