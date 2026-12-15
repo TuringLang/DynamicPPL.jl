@@ -372,6 +372,8 @@ const GDEMO_DEFAULT = DynamicPPL.TestUtils.demo_assume_observe_literal()
             for vn in (@varname(x.b[1]), @varname(x[2]))
                 @test_throws "partly bound" rand(decondition(component, vn))
             end
+            by_index = conditioned(condition(component, @varname(x[1]) => 5.0))
+            @test by_index[@varname(x.a)] == 5.0
         end
 
         @testset "removal of bound values" begin

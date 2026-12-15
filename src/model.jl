@@ -1411,9 +1411,11 @@ _resolve(node, arg) = node
 _resolve(::FromArgument, arg) = arg
 function _resolve(pa::VarNamedTuples.PartialArray, arg)
     _marked(pa) || return pa
-    data = [
-        pa.mask[i] ? _resolve(pa.data[i], arg[i]) : arg[i] for i in CartesianIndices(arg)
-    ]
+    # A copy keeps the argument's array type, such as a `ComponentVector`'s fields.
+    data = copy(arg)
+    for i in CartesianIndices(pa.mask)
+        pa.mask[i] && (data = BangBang.setindex!!(data, _resolve(pa.data[i], arg[i]), i))
+    end
     return VarNamedTuples.PartialArray(data, copy(pa.mask))
 end
 function _resolve(pt::VarNamedTuples.PartialTuple, arg)
