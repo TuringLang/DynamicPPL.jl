@@ -1411,7 +1411,7 @@ end
 _resolve(node, arg) = node
 _resolve(::FromArgument, arg) = arg
 function _resolve(pa::VarNamedTuples.PartialArray, arg)
-    _marked(pa) || return pa
+    _marked(pa) || return VarNamedTuples._concretise_eltype!!(pa)
     # A copy keeps the argument's array type, such as a `ComponentVector`'s fields.
     data = copy(arg)
     for i in CartesianIndices(pa.mask)
