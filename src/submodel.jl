@@ -196,7 +196,7 @@ function inherit_bindings(
         last(extract_prefixes(parent.context))
     end
     child = submodel.model
-    (; values, in_submodels, ignore_all) = parent.bindings
+    (; values, in_submodels) = parent.bindings
     _check_namespace(values.conditioned, vn_prefix)
     _check_namespace(values.fixed, vn_prefix)
     own = prefix_cond_and_fixed_variables(child.bindings, vn_prefix)
@@ -205,8 +205,8 @@ function inherit_bindings(
     conditioned = _cut_markers(
         child, own.values.conditioned, removed.deconditioned, vn_prefix
     )
-    conditioned = _remove(conditioned, removed.deconditioned, ignore_all.conditioned)
-    fixed = _remove(own.values.fixed, removed.unfixed, ignore_all.fixed)
+    conditioned = _remove(conditioned, removed.deconditioned)
+    fixed = _remove(own.values.fixed, removed.unfixed)
     inside = map(v -> _below(v, vn_prefix), values)
     _check_disjoint(inside.conditioned, conditioned)
     _check_disjoint(inside.conditioned, fixed)
@@ -218,20 +218,16 @@ function inherit_bindings(
         _merge_below(values.fixed, fixed, vn_prefix),
         _merge_in_submodels(in_submodels.deconditioned, own.in_submodels.deconditioned),
         _merge_in_submodels(in_submodels.unfixed, own.in_submodels.unfixed),
-        map((a, b) -> Val(_ignores_all(a) | _ignores_all(b)), ignore_all, own.ignore_all),
     )
     return to_submodel(model, AutoPrefix)
 end
 
 # A function barrier: Julia 1.10 splits the small `Union` that `_merge_below` returns only
 # at a call, so building the `NamedTuple` inline leaves the submodel's type abstract.
-function _with_bindings(child::Model, conditioned, fixed, deconditioned, unfixed, all)
+function _with_bindings(child::Model, conditioned, fixed, deconditioned, unfixed)
     values = (; conditioned, fixed)
-    in_submodels = (;
-        deconditioned=_in_submodels_unless(all.conditioned, deconditioned),
-        unfixed=_in_submodels_unless(all.fixed, unfixed),
-    )
-    return _rebuild(child; bindings=(; values, in_submodels, ignore_all=all))
+    in_submodels = (; deconditioned, unfixed)
+    return _rebuild(child; bindings=(; values, in_submodels))
 end
 
 """
@@ -248,17 +244,20 @@ function prefix_cond_and_fixed_variables(bindings::NamedTuple, vn_prefix::VarNam
         (; values=prefixed(bindings.values), in_submodels=prefixed(bindings.in_submodels)),
     )
 end
+_prefix_values(all::AllAddresses, _) = all
 _prefix_values(values::VarNamedTuple, ::Nothing) = values
 _prefix_values(values::VarNamedTuple{()}, ::VarName) = values
 function _prefix_values(values::VarNamedTuple, vn_prefix::VarName)
     return setindex!!(VarNamedTuple(), values, vn_prefix)
 end
+_below(all::AllAddresses, _) = all
 _below(mask::VarNamedTuple, ::Nothing) = mask
 function _below(mask::VarNamedTuple, vn_prefix::VarName)
     node = _path_node(mask, AbstractPPL.varname_to_optic(vn_prefix))
     node === nothing && return VarNamedTuple()
     return node isa VarNamedTuple ? _prefix_values(node, vn_prefix) : mask
 end
+_unprefix_values(all::AllAddresses, _) = all
 _unprefix_values(values::VarNamedTuple, ::Nothing) = values
 function _unprefix_values(values::VarNamedTuple, vn_prefix::VarName)
     return something(_node_at(values, vn_prefix), VarNamedTuple())

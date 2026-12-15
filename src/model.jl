@@ -114,9 +114,7 @@ function _model(::Val{T}, ::Val{lhs}, f, args, defaults, context) where {T,lhs}
             )
     end
     model = Model{T,lhs}(f, args, defaults, context, NO_BINDINGS)
-    return _with_role(
-        model, Condition, _argument_observations(model), VarNamedTuple(), Val(false)
-    )
+    return _with_role(model, Condition, _argument_observations(model), VarNamedTuple())
 end
 
 """
@@ -814,22 +812,25 @@ end
 const NO_BINDINGS = (;
     # What `condition` and `fix` bound, and `FromArgument` markers for argument observations.
     values=(; conditioned=VarNamedTuple(), fixed=VarNamedTuple()),
-    # `true` at each address whose submodel bindings `decondition` or `unfix` removed.
+    # `true` at each address whose submodel bindings `decondition` or `unfix` removed, or
+    # `AllAddresses()` once every name was removed.
     # Kept as removals: a submodel's own bindings exist only once the body builds it.
     in_submodels=(; deconditioned=VarNamedTuple(), unfixed=VarNamedTuple()),
-    # Whether every name was removed.
-    ignore_all=(; conditioned=Val(false), fixed=Val(false)),
 )
+
+# Removals of every name: a singleton, so `conditioned` and submodel evaluation stay inferred,
+# and models that remove every name compare and hash alike.
+struct AllAddresses end
 
 # The fields that hold a role: its values, then its removals in `in_submodels`.
 _role(::Type{Condition}) = (:conditioned, :deconditioned)
 _role(::Type{Fix}) = (:fixed, :unfixed)
 function _role_bindings(model::Model, ::Type{CF}) where {CF}
-    (; values, in_submodels, ignore_all) = model.bindings
+    (; values, in_submodels) = model.bindings
     bound, removed = _role(CF)
-    return values[bound], in_submodels[removed], ignore_all[bound]
+    return values[bound], in_submodels[removed]
 end
-function _with_role(model::Model, ::Type{CF}, values, in_submodels, all) where {CF}
+function _with_role(model::Model, ::Type{CF}, values, in_submodels) where {CF}
     bound, removed = _role(CF)
     (; bindings) = model
     return _rebuild(
@@ -837,19 +838,11 @@ function _with_role(model::Model, ::Type{CF}, values, in_submodels, all) where {
         bindings=(;
             values=merge(bindings.values, NamedTuple{(bound,)}((values,))),
             in_submodels=merge(
-                bindings.in_submodels,
-                NamedTuple{(removed,)}((_in_submodels_unless(all, in_submodels),)),
+                bindings.in_submodels, NamedTuple{(removed,)}((in_submodels,))
             ),
-            ignore_all=merge(bindings.ignore_all, NamedTuple{(bound,)}((all,))),
         ),
     )
 end
-# A flag is a `Val`, not a `Bool`: as a type it keeps `conditioned` and submodel evaluation
-# inferred. Models that remove every name must compare and hash alike, so the mask is then
-# empty.
-_ignores_all(::Val{B}) where {B} = B
-_in_submodels_unless(::Val{true}, ::VarNamedTuple) = VarNamedTuple()
-_in_submodels_unless(::Val{false}, in_submodels::VarNamedTuple) = in_submodels
 
 # Values enter a role only here, where every input is checked.
 _bind(::Type{<:ConditionOrFix}, model::Model, ::VarNamedTuple{()}) = model
@@ -857,9 +850,9 @@ function _bind(::Type{CF}, model::Model, new::VarNamedTuple) where {CF<:Conditio
     new = _bind_fields(model, new, nothing)
     _check_binding(CF, model, new)
     map(arg -> _check_argument_size(model, new, arg), Val.(args_on_lhs(model)))
-    old, in_submodels, all = _role_bindings(model, CF)
+    old, in_submodels = _role_bindings(model, CF)
     values = merge(_drop_markers(model, _cut_markers(model, old, new), new), new)
-    return _with_role(model, CF, values, in_submodels, all)
+    return _with_role(model, CF, values, in_submodels)
 end
 
 # A `NamedTuple` bound at a variable, record or submodel address binds its fields, as
@@ -934,16 +927,16 @@ function _check_argument_size(model::Model, values::VarNamedTuple, ::Val{sym}) w
 end
 
 function _unbind(::Type{CF}, model::Model) where {CF<:ConditionOrFix}
-    return _with_role(model, CF, VarNamedTuple(), VarNamedTuple(), Val(true))
+    return _with_role(model, CF, VarNamedTuple(), AllAddresses())
 end
 # Removed names enter as bindings do, so they resolve against the same storage.
 function _unbind(::Type{CF}, model::Model, names...) where {CF<:ConditionOrFix}
     removed = _unblock(_make_condfix_values(model, map(_removal, names)...))
     foreach(vn -> _unprefixed(model, vn), keys(removed))
     map(arg -> _check_argument_size(model, removed, arg), Val.(args_on_lhs(model)))
-    values, in_submodels, all = _role_bindings(model, CF)
+    values, in_submodels = _role_bindings(model, CF)
     values = _remove(_cut_markers(model, values, removed), removed)
-    return _with_role(model, CF, values, _merge_in_submodels(in_submodels, removed), all)
+    return _with_role(model, CF, values, _merge_in_submodels(in_submodels, removed))
 end
 _removal(name::Symbol) = VarName{name}() => true
 _removal(name::VarName) = name => true
@@ -969,6 +962,8 @@ _unblock(pt::VarNamedTuples.PartialTuple) = VarNamedTuples._map_slots(_unblock, 
 _merge_in_submodels(old::VarNamedTuple, ::VarNamedTuple{()}) = old
 _merge_in_submodels(::VarNamedTuple{()}, new::VarNamedTuple) = new
 _merge_in_submodels(old::VarNamedTuple{()}, ::VarNamedTuple{()}) = old
+_merge_in_submodels(::AllAddresses, ::Union{VarNamedTuple,AllAddresses}) = AllAddresses()
+_merge_in_submodels(::VarNamedTuple, ::AllAddresses) = AllAddresses()
 function _merge_in_submodels(old::VarNamedTuple, new::VarNamedTuple)
     new = _without(new, k -> _covers(old, k))
     return merge(_without(old, k -> _covers(new, k)), new)
@@ -976,9 +971,7 @@ end
 
 # Remove the values that `removed` covers. A value it reaches in part throws rather than
 # split: blocks, records or values of unknown extent can hold more or less than it removes.
-function _remove(values, mask, all::Val)
-    return _ignores_all(all) ? VarNamedTuple() : _remove(values, mask)
-end
+_remove(::VarNamedTuple, ::AllAddresses) = VarNamedTuple()
 _remove(values::VarNamedTuple, ::VarNamedTuple{()}) = values
 function _remove(values::VarNamedTuple, removed::VarNamedTuple)
     _apart(values, removed) && return values
@@ -1204,7 +1197,11 @@ function _cut_markers(
 )
     return _cut_markers(model, values, edit, outer, Val(args_on_lhs(model)))
 end
-_cut_markers(::Model, values::VarNamedTuple, ::VarNamedTuple{()}, outer) = values
+function _cut_markers(
+    ::Model, values::VarNamedTuple, ::Union{VarNamedTuple{()},AllAddresses}, outer
+)
+    return values
+end
 _cut_markers(::Model, values::VarNamedTuple, ::VarNamedTuple, outer, ::Val{()}) = values
 function _cut_markers(model::Model, values, edit, outer, ::Val{syms}) where {syms}
     sym = first(syms)
