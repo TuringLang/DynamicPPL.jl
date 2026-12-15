@@ -486,6 +486,26 @@ end
             decondition(schools(data), @varname(a[2].y[1])), @varname(a[2].y)
         )
         @test Set(keys(rand(twice))) ⊇ Set([@varname(a[2].y[1]), @varname(a[2].y[2])])
+        # Removals without a template grow their mask, call by call.
+        @model function many(y)
+            for i in eachindex(y)
+                y[i] ~ Normal()
+            end
+        end
+        @model one_many() = s ~ to_submodel(many([1.0, 2.0, 3.0]))
+        grown = foldl((m, i) -> decondition(m, @varname(s.y[i])), 1:3; init=one_many())
+        @test length(keys(rand(grown))) == 3
+        # A parent's mask and a child's mask of different lengths merge.
+        @model third(x) = x[3] ~ Normal()
+        @model extents(x) = (
+            x[1] ~ Normal();
+            s ~ to_submodel(
+                decondition(third([missing, missing, 3.0]), @varname(x[3])), false
+            )
+        )
+        @test loglikelihood(
+            decondition(extents([1.0, 2.0]), @varname(x[1])), InitFromPrior()
+        ) == 0.0
         @model whole(y) = y ~ product_distribution([Normal(), Normal()])
         @model function wholes(data)
             a = Vector{Any}(undef, length(data))

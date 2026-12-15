@@ -232,6 +232,9 @@ const GDEMO_DEFAULT = DynamicPPL.TestUtils.demo_assume_observe_literal()
             rebound = condition(once, @varname(x) => [3.0, 4.0])
             @test keys(rand(rebound)) == [@varname(m)]
             @test conditioned(rebound)[@varname(x)] == [3.0, 4.0]
+            # An argument array left with bound values alone lists them by their own type.
+            bound = decondition(condition(argmodel, @varname(x[1]) => 3.0), @varname(x[2]))
+            @test eltype(conditioned(bound).data.x) === Float64
             # A marker at a submodel address still removes the child's own observation.
             @model inner_argument(y) = y ~ Normal()
             @model outer_argument() = a ~ to_submodel(inner_argument(1.0))
