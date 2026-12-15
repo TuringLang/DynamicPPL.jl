@@ -236,6 +236,32 @@ const GDEMO_DEFAULT = DynamicPPL.TestUtils.demo_assume_observe_literal()
             first_element = decondition(argmodel, @varname(x[1]))
             @test typeof(decondition(first_element, @varname(x[2]))) ==
                 typeof(first_element)
+            # Overlapping removals add up in either order, also within tuples and records.
+            @model function tuple_argument(x)
+                for i in eachindex(x[1])
+                    x[1][i] ~ Normal()
+                end
+            end
+            @model function nested_argument(x)
+                for i in eachindex(x[1].v)
+                    x[1].v[i] ~ Normal()
+                end
+            end
+            overlapping = (
+                (
+                    tuple_argument(([1.0, 2.0, 3.0],)),
+                    @varname(x[1][1:2]),
+                    @varname(x[1][2:3])
+                ),
+                (
+                    nested_argument(((v=[1.0, 2.0, 3.0],),)),
+                    @varname(x[1].v[1:2]),
+                    @varname(x[1].v[2:3])
+                ),
+            )
+            for (model, vn1, vn2) in overlapping, (a, b) in ((vn1, vn2), (vn2, vn1))
+                @test length(rand(decondition(decondition(model, a), b))) == 3
+            end
             @test Set(keys(rand(decondition(argmodel, @varname(x[end]))))) ==
                 Set([@varname(m), @varname(x[2])])
             # Deriving models leaves the input model unchanged.

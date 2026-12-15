@@ -1409,6 +1409,7 @@ function _unblock(pa::VarNamedTuples.PartialArray)
     data[pa.mask] = set
     return VarNamedTuples.PartialArray(data, copy(pa.mask))
 end
+_unblock(pt::VarNamedTuples.PartialTuple) = VarNamedTuples._map_slots(_unblock, pt)
 
 # Add the removals `new` to `old`: one around earlier removals replaces them, and one that an
 # earlier removal covers adds nothing.
