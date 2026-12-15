@@ -987,17 +987,10 @@ function _merge_in_submodels(old::VarNamedTuple, new::VarNamedTuple)
 end
 _merge_masks(old, new) = merge(old, new)
 # A removal holds `true` (converted to its template's eltype) at its address, which covers
-# every address below it. `old` stays itself where it covers `new`: models compare their
-# bindings by identity.
+# every address below it.
 _merge_masks(::Real, new) = true
-_merge_masks(old, ::Real) = _covers_all(old) ? old : true
+_merge_masks(old, ::Real) = true
 _merge_masks(::Real, ::Real) = true
-_covers_all(node) = node isa Real
-# A growable array spans only the positions removed so far.
-function _covers_all(pa::VarNamedTuples.PartialArray)
-    pa.data isa VarNamedTuples.GrowableArray && return false
-    return all(i -> pa.mask[i] && _covers_all(pa.data[i]), eachindex(pa.mask))
-end
 
 # Remove the values that `removed` covers. A value it reaches in part throws rather than
 # split: blocks, records or values of unknown extent can hold more or less than it removes.

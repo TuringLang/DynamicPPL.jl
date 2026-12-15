@@ -290,7 +290,19 @@ const GDEMO_DEFAULT = DynamicPPL.TestUtils.demo_assume_observe_literal()
             @model whole_argument(x) = x ~ MvNormal(zeros(2), I)
             each = decondition(whole_argument([1.0, 2.0]), @varname(x[1]), @varname(x[2]))
             @test keys(rand(each)) == [@varname(x)]
-            @test decondition(each, @varname(x)) === each
+            whole = decondition(each, @varname(x))
+            @test keys(rand(whole)) == [@varname(x)]
+            @test decondition(whole, @varname(x)) === whole
+            # A whole removal also reaches the longer `x` of a child that shares the names.
+            @model third_entry(x) = x[3] ~ Normal()
+            @model shorter(x) = (
+                x[1] ~ Normal();
+                s ~ to_submodel(third_entry([missing, missing, 3.0]), false)
+            )
+            chained = decondition(
+                decondition(shorter([1.0, 2.0]), @varname(x[1:2])), @varname(x)
+            )
+            @test loglikelihood(chained, InitFromPrior()) == 0.0
             range = decondition(whole_argument([1.0, 2.0]), @varname(x[1:2]))
             @test keys(rand(range)) == [@varname(x)]
             # A mask removes the argument positions it selects, after Julia's shape check.
