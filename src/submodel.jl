@@ -200,12 +200,16 @@ function inherit_bindings(
     _check_namespace(values.observed, vn_prefix)
     _check_namespace(values.fixed, vn_prefix)
     own = prefix_cond_and_fixed_variables(child.bindings, vn_prefix)
-    observed = _remove(own.values.observed, ignored.observed, ignore_all.observed)
-    fixed = _remove(own.values.fixed, ignored.fixed, ignore_all.fixed)
-    _check_disjoint(values.observed, observed)
-    _check_disjoint(values.observed, fixed)
-    _check_disjoint(values.fixed, observed)
-    _check_disjoint(values.fixed, fixed)
+    # Only the parent's removals within the child can reach the child's bindings.
+    removed = map(mask -> _below(mask, vn_prefix), ignored)
+    observed = _cut_markers(child, own.values.observed, removed.observed, vn_prefix)
+    observed = _remove(observed, removed.observed, ignore_all.observed)
+    fixed = _remove(own.values.fixed, removed.fixed, ignore_all.fixed)
+    inside = map(v -> _below(v, vn_prefix), values)
+    _check_disjoint(inside.observed, observed)
+    _check_disjoint(inside.observed, fixed)
+    _check_disjoint(inside.fixed, observed)
+    _check_disjoint(inside.fixed, fixed)
     model = _with_bindings(
         child,
         _merge_below(values.observed, observed, vn_prefix),
@@ -214,7 +218,6 @@ function inherit_bindings(
         _merge_ignored(ignored.fixed, own.ignored.fixed),
         map((a, b) -> Val(_ignores_all(a) | _ignores_all(b)), ignore_all, own.ignore_all),
     )
-    _check_child_arguments(values, model, vn_prefix)
     return to_submodel(model, AutoPrefix)
 end
 
@@ -247,6 +250,16 @@ _prefix_values(values::VarNamedTuple{()}, ::VarName) = values
 function _prefix_values(values::VarNamedTuple, vn_prefix::VarName)
     return setindex!!(VarNamedTuple(), values, vn_prefix)
 end
+_below(mask::VarNamedTuple, ::Nothing) = mask
+function _below(mask::VarNamedTuple, vn_prefix::VarName)
+    node = _path_node(mask, AbstractPPL.varname_to_optic(vn_prefix))
+    node === nothing && return VarNamedTuple()
+    return node isa VarNamedTuple ? _prefix_values(node, vn_prefix) : mask
+end
+_unprefix_values(values::VarNamedTuple, ::Nothing) = values
+function _unprefix_values(values::VarNamedTuple, vn_prefix::VarName)
+    return something(_node_at(values, vn_prefix), VarNamedTuple())
+end
 
 # A binding at the submodel's address must hold the child's variables, not a value.
 _check_namespace(::VarNamedTuple, ::Nothing) = nothing
@@ -273,9 +286,10 @@ end
 _check_disjoint(::VarNamedTuple, ::VarNamedTuple{()}) = nothing
 _check_disjoint(::VarNamedTuple{()}, ::VarNamedTuple) = nothing
 _check_disjoint(::VarNamedTuple{()}, ::VarNamedTuple{()}) = nothing
+# Walks the parent's side, which is small next to a child's argument observations.
 function _check_disjoint(parent::VarNamedTuple, child::VarNamedTuple)
-    mapreduce(&, child; init=true) do (vn, _)
-        overlaps(parent, vn) && _throw_replaced(vn)
+    mapreduce(&, parent; init=true) do (vn, _)
+        overlaps(child, vn) && _throw_replaced(vn)
         return true
     end
     return nothing
@@ -286,27 +300,6 @@ end
             "a parent binding cannot replace the submodel's binding of `$vn`; remove the submodel's binding first",
         ),
     )
-end
-
-# A parent binding cannot replace a submodel's argument observation either.
-_check_child_arguments(::NamedTuple, ::Model{F,A,D,()}, vn_prefix) where {F,A,D} = nothing
-function _check_child_arguments(pv::NamedTuple, child::Model, vn_prefix)
-    pv.observed isa VarNamedTuple{()} && pv.fixed isa VarNamedTuple{()} && return nothing
-    # Only parent bindings below the child's prefix can name its argument observations.
-    vn_prefix === nothing ||
-        overlaps(pv.observed, vn_prefix) ||
-        overlaps(pv.fixed, vn_prefix) ||
-        return nothing
-    # The child holds the parent's ignored addresses, which name its arguments with `vn_prefix`.
-    prefixed = if vn_prefix === nothing
-        child
-    else
-        contextualize(child, PrefixContext(vn_prefix, child.context))
-    end
-    arguments = _argument_observations(prefixed)
-    _check_disjoint(pv.observed, arguments)
-    _check_disjoint(pv.fixed, arguments)
-    return nothing
 end
 
 # When automatic prefixing is used, the submodel itself doesn't carry the
@@ -342,7 +335,8 @@ function _evaluate!!(
     eval_context = setleafcontext(parent_context, submodel_context)
 
     # (4) Finally, we need to store that context inside the submodel.
-    model = contextualize(submodel.model, eval_context)
+    # `inherit_bindings` keyed its bindings by this context's prefix already.
+    model = _rebuild(submodel.model; context=eval_context)
 
     # Evaluate the wrapped model. These two lines are a verbatim copy of the body of
     # `_evaluate!!(model::Model, ::AbstractVarInfo)` (in `model.jl`), and the duplication is

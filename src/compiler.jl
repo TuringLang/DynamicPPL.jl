@@ -42,10 +42,10 @@ Let `expr` be `:(x[1])`. It is an assumption in the following cases:
     3. `x` is among the input data to the model with a value other than missing,
        but `x[1] === missing`.
 
-Case 2 depends on the value passed, even if the body rebinds `x`; an empty tuple or record,
-such as an empty splat, counts as `missing`. In case 3, `x[1]` is the value the model body
-holds at the tilde; a non-empty array, tuple or `NamedTuple` whose entries are all `missing`
-counts as `missing`, unless `condition` binds any of it.
+Cases 2 and 3 read the value passed to the model, even if the body rebinds `x`: model
+construction conditions on the argument's entries that are not `missing`. An empty tuple or
+record, such as an empty splat, counts as `missing`, as does a non-empty array, tuple or
+`NamedTuple` whose entries are all `missing`. `condition` and `decondition` override this.
 
 When `expr` is not an expression or symbol (i.e., a literal), this expands to `false`.
 
@@ -55,13 +55,7 @@ If `vn` is specified, it will be assumed to refer to a expression which evaluate
 """
 function isassumption(expr::Union{Expr,Symbol}, vn=make_varname_expression(expr))
     return quote
-        if $(DynamicPPL.inargnames)($vn, __model__) &&
-            !$(DynamicPPL.inmissings)($vn, __model__)
-            $(DynamicPPL.isdeconditioned)(__model__, $vn) ||
-                $(DynamicPPL._ismissing_at_tilde)(__model__, $vn, $(maybe_view(expr)))
-        else
-            !$(DynamicPPL.hasconditioned)(__model__, $vn)
-        end
+        !$(DynamicPPL.hasconditioned)(__model__, $vn)
     end
 end
 
@@ -129,38 +123,6 @@ function check_dot_tilde_rhs(::AbstractArray{<:Distribution})
 end
 check_dot_tilde_rhs(x::UnivariateDistribution) = x
 
-"""
-    isdeconditioned(model::Model, vn)
-
-Return `true` if `decondition` has removed the argument observation at `vn` and no later
-`condition` has bound it again.
-"""
-function isdeconditioned(model::Model, vn::VarName)
-    vn = prefix(model.context, vn)
-    observed, ignored, all = _role_bindings(model, Condition)
-    if _ignores_all(all) || _covers(ignored, vn)
-        overlaps(observed, vn) || return true
-        VarNamedTuples.covers(observed, vn) || throw(_partly_bound(vn))
-        return false
-    end
-    incomplete(m) = !VarNamedTuples.covers(observed, m)
-    _reaches(ignored, vn) &&
-        any(incomplete, _ignored_below(ignored, vn)) &&
-        throw(
-            ArgumentError(
-                "`$vn` is partly deconditioned: one tilde-statement cannot mix observed and latent positions",
-            ),
-        )
-    return false
-end
-
-# `live` is the body's value at the tilde; a call allocates for `Union{Missing,<:Dual}`.
-# A bound container still all `missing` was rebound by the body: observing it throws.
-@inline function _ismissing_at_tilde(model::Model, vn::VarName, live)
-    live === missing && return true
-    return _allmissing(live) &&
-           !overlaps(model.bindings.values.observed, prefix(model.context, vn))
-end
 # A non-empty container whose entries are all `missing` is `missing` as a whole. The type
 # check avoids reading arrays that cannot hold `missing`, whose entries may be unassigned.
 _allmissing(x) = x === missing
@@ -187,15 +149,35 @@ _isbound(::VarNamedTuple{()}, ::Model, ::VarName) = false
 function _isbound(values::VarNamedTuple, model::Model, vn::VarName)
     pvn = prefix(model.context, vn)
     if inargnames(vn, model)
-        # A record bound field by field or a growable array has no known extent, so it never
-        # covers an argument, which may hold positions it lacks.
-        overlaps(values, pvn) &&
-            !VarNamedTuples.covers(values, pvn) &&
-            throw(_partly_bound(pvn))
+        # A growable array has no known extent, so it never covers an argument, which may
+        # hold positions it lacks.
+        VarNamedTuples.covers(values, pvn) && return true
+        overlaps(values, pvn) || return false
+        _covers_record(values, model, vn) && return true
+        throw(_partly_bound(pvn))
     end
     haskey(values, pvn) && return true
     overlaps(values, pvn) && throw(_partly_bound(pvn))
     return false
+end
+# A record bound field by field covers the argument at `vn` when it binds each of its fields.
+function _covers_record(values::VarNamedTuple, model::Model, vn::VarName)
+    node = _record_at(values, AbstractPPL.varname_to_optic(prefix(model.context, vn)))
+    arg = arguments(model)[AbstractPPL.getsym(vn)]
+    # An absent argument has no fields to cover.
+    (node === nothing || _isabsent(arg)) && return false
+    return _covers_fields(node, AbstractPPL.getoptic(vn)(arg))
+end
+_record_at(node, optic) = nothing
+_record_at(node::VarNamedTuple, ::AbstractPPL.Iden) = node
+function _record_at(node::VarNamedTuple, optic::AbstractPPL.Property{S}) where {S}
+    return haskey(node.data, S) ? _record_at(node.data[S], optic.child) : nothing
+end
+_covers_fields(node, arg) = VarNamedTuples._covers(node, AbstractPPL.Iden())
+function _covers_fields(node::VarNamedTuple, arg)
+    return all(propertynames(arg)) do k
+        haskey(node.data, k) && _covers_fields(node.data[k], getproperty(arg, k))
+    end
 end
 function _partly_bound(vn::VarName)
     return ArgumentError(
@@ -587,21 +569,27 @@ function generate_tilde(left, right)
     end
 end
 
-# A container that is not all `missing` is observed whole: no entry of it is imputed.
+# The value passed to the model decides what is observed, so `missing` here is the body's.
 _observed_argument(value, ::Model, ::VarName) = value
+function _observed_argument(::Missing, model::Model, vn::VarName)
+    return _throw_observed_missing(model, vn)
+end
 function _observed_argument(value::Base.Pairs, model::Model, vn::VarName)
     return _observed_argument(values(value), model, vn)
 end
 function _observed_argument(
     value::Union{AbstractArray{>:Missing},Tuple,NamedTuple}, model::Model, vn::VarName
 )
-    any(ismissing, value) && throw(
-        ArgumentError(
-            "`$(prefix(model.context, vn))`: a tilde-statement over a whole container cannot impute `missing` argument entries; write one tilde-statement per imputed entry, or `decondition` the whole argument",
-        ),
-    )
+    any(ismissing, value) && _throw_observed_missing(model, vn)
     # Densities reject a `Missing` element type even when no entry is `missing`.
     return _nonmissing_eltype(value)
+end
+@noinline function _throw_observed_missing(model::Model, vn::VarName)
+    throw(
+        ArgumentError(
+            "`$(prefix(model.context, vn))` is observed, since the value passed to the model holds data there, but the body holds `missing` at its tilde-statement",
+        ),
+    )
 end
 
 _nonmissing_eltype(value) = value

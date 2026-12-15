@@ -460,9 +460,7 @@ end
                 a[i] ~ to_submodel(whole(data[i]))
             end
         end
-        @test_throws "partly deconditioned" rand(
-            decondition(wholes(data), @varname(a[1:2].y[2]))
-        )
+        @test_throws "partly bound" rand(decondition(wholes(data), @varname(a[1:2].y[2])))
     end
 
     @testset "index forms that a submodel address cannot resolve" begin

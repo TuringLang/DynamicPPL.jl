@@ -113,7 +113,10 @@ function _model(::Val{T}, ::Val{lhs}, f, args, defaults, context) where {T,lhs}
                 ArgumentError("`$name` in `args_on_lhs` is not an argument or keyword name")
             )
     end
-    return Model{T,lhs}(f, args, defaults, context, NO_BINDINGS)
+    model = Model{T,lhs}(f, args, defaults, context, NO_BINDINGS)
+    return _with_role(
+        model, Condition, _argument_observations(model), VarNamedTuple(), Val(false)
+    )
 end
 
 """
@@ -141,10 +144,18 @@ end
     contextualize(model::Model, context::AbstractContext)
 
 Return a new `Model` with the same evaluation function and other arguments, but
-with its underlying context set to `context`.
+with its underlying context set to `context`. The model's bindings move to the prefix that
+`context` gives.
 """
 function contextualize(model::Model, context::AbstractContext)
-    return _rebuild(model; context)
+    old, new = last(extract_prefixes(model.context)), last(extract_prefixes(context))
+    old == new && return _rebuild(model; context)
+    rekey(values) = _prefix_values(_unprefix_values(values, old), new)
+    (; values, ignored) = model.bindings
+    bindings = merge(
+        model.bindings, (; values=map(rekey, values), ignored=map(rekey, ignored))
+    )
+    return _rebuild(model; context, bindings)
 end
 
 """
@@ -543,12 +554,7 @@ VarNamedTuple
 ```
 """
 function conditioned(model::Model)
-    # Bindings mark the argument positions they replace, so that whole argument values never
-    # meet bindings inside them in `merge`, which rejects such mixed depths.
-    (; values, ignored) = model.bindings
-    return merge(
-        _argument_observations(model, (values.observed, ignored.observed)), values.observed
-    )
+    return _resolve_markers(model, model.bindings.values.observed, Val(args_on_lhs(model)))
 end
 
 """
@@ -772,15 +778,12 @@ VarNamedTuple
                 └─ x => 1
 ```
 """
-function prefix(model::Model, x::VarName)
-    bindings = prefix_cond_and_fixed_variables(model.bindings, x)
-    return _rebuild(model; context=PrefixContext(x, model.context), bindings)
-end
+prefix(model::Model, x::VarName) = contextualize(model, PrefixContext(x, model.context))
 function prefix(model::Model, ::Val{sym}) where {sym}
-    return prefix(model, VarName{sym}())
+    return contextualize(model, PrefixContext(VarName{sym}(), model.context))
 end
 function prefix(model::Model, x)
-    return prefix(model, VarName{Symbol(x)}())
+    return contextualize(model, PrefixContext(VarName{Symbol(x)}(), model.context))
 end
 
 """
@@ -804,8 +807,8 @@ end
 
 # ── Bindings ──────────────────────────────────────────────────────────────────
 
-# Per role, `values` holds what `condition` or `fix` bound; `ignored` masks what `decondition`
-# or `unfix` removed from what `values` does not hold: argument observations and submodels'
+# Per role, `values` holds what `condition` or `fix` bound, and `FromArgument` markers for
+# argument observations; `ignored` masks what `decondition` or `unfix` removed from submodels'
 # own bindings, and `ignore_all` records that every name was removed. A bound value wins over
 # both. All are keyed by `prefix(model.context, vn)`; no name is bound in both roles.
 const NO_BINDINGS = (;
@@ -844,9 +847,9 @@ _bind(::Type{<:ConditionOrFix}, model::Model, ::VarNamedTuple{()}) = model
 function _bind(::Type{CF}, model::Model, new::VarNamedTuple) where {CF<:ConditionOrFix}
     new = _bind_fields(model, new, nothing)
     _check_binding(CF, model, new)
+    map(arg -> _check_argument_size(model, new, arg), Val.(args_on_lhs(model)))
     old, ignored, all = _role_bindings(model, CF)
-    values = merge(old, new)
-    map(arg -> _check_argument_size(model, values, arg), Val.(args_on_lhs(model)))
+    values = merge(_drop_markers(model, _cut_markers(model, old, new), new), new)
     return _with_role(model, CF, values, ignored, all)
 end
 
@@ -877,7 +880,6 @@ _as_fields(value::VarNamedTuple) = VarNamedTuple(map(_as_fields, value.data))
 
 function _check_binding(::Type{CF}, model::Model, new::VarNamedTuple) where {CF}
     other = CF === Fix ? model.bindings.values.observed : model.bindings.values.fixed
-    observations = CF === Fix ? _argument_observations(model) : VarNamedTuple()
     mapreduce(&, new; init=true) do (vn, value)
         _hasmissing(value) && _throw_binding(
             vn,
@@ -886,10 +888,12 @@ function _check_binding(::Type{CF}, model::Model, new::VarNamedTuple) where {CF}
             "` to make it latent",
         )
         overlaps(other, vn) && _throw_binding(
-            vn, " is already bound in the other role; remove that binding first"
-        )
-        overlaps(observations, vn) && _throw_binding(
-            vn, " is an argument observation; `decondition` it before fixing it"
+            vn,
+            if _is_marker(_node_at(other, vn))
+                " is an argument observation; `decondition` it before fixing it"
+            else
+                " is already bound in the other role; remove that binding first"
+            end,
         )
         inargnames(_unprefixed(model, vn), model) &&
             !_is_own_argument(model, vn) &&
@@ -899,6 +903,8 @@ function _check_binding(::Type{CF}, model::Model, new::VarNamedTuple) where {CF}
     return nothing
 end
 @noinline _throw_binding(vn, msg...) = throw(ArgumentError(string("`", vn, "`", msg...)))
+
+_is_marker(node) = node isa Union{FromArgument,VarNamedTuples.PartialArray{FromArgument}}
 
 _hasmissing(x) = x === missing || x === nothing
 _hasmissing(x::Union{AbstractArray,Tuple,NamedTuple}) = any(_hasmissing, x)
@@ -927,9 +933,8 @@ function _unbind(::Type{CF}, model::Model, names...) where {CF<:ConditionOrFix}
     foreach(vn -> _unprefixed(model, vn), keys(removed))
     map(arg -> _check_argument_size(model, removed, arg), Val.(args_on_lhs(model)))
     values, ignored, all = _role_bindings(model, CF)
-    return _with_role(
-        model, CF, _remove(values, removed), _merge_ignored(ignored, removed), all
-    )
+    values = _remove(_cut_markers(model, values, removed), removed)
+    return _with_role(model, CF, values, _merge_ignored(ignored, removed), all)
 end
 _removal(name::Symbol) = VarName{name}() => true
 _removal(name::VarName) = name => true
@@ -967,6 +972,7 @@ function _remove(values, mask, all::Val)
 end
 _remove(values::VarNamedTuple, ::VarNamedTuple{()}) = values
 function _remove(values::VarNamedTuple, removed::VarNamedTuple)
+    _apart(values, removed) && return values
     kept = _without(values, k -> _covers(removed, k))
     for k in keys(kept)
         overlaps(removed, k) && _throw_part_of_binding(k)
@@ -997,14 +1003,8 @@ end
     )
 end
 
-# A mask covers `vn` when it ignores all of it, and reaches `vn` when it ignores any part.
+# A mask covers `vn` when it ignores all of it.
 _covers(mask::VarNamedTuple, vn::VarName) = VarNamedTuples.covers(mask, vn)
-_reaches(mask::VarNamedTuple, vn::VarName) = overlaps(mask, vn)
-# The ignored addresses within `vn`. They are compared by storage, as `_reaches` compares
-# them: a field of a `ComponentVector` is stored by index.
-function _ignored_below(mask::VarNamedTuple, vn::VarName)
-    return filter(k -> overlaps(subset(mask, (k,)), vn), keys(mask))
-end
 
 # ── Binding inputs ────────────────────────────────────────────────────────────
 
@@ -1076,6 +1076,7 @@ function _binding_template(model::Model, vn::VarName, template::NamedTuple)
     for values in model.bindings.values
         haskey(values.data, sym) || continue
         node = values.data[sym]
+        node isa FromArgument && continue
         # A growable node spans only the positions bound so far, so it cannot size others.
         node isa VarNamedTuples.PartialArray &&
             node.data isa VarNamedTuples.GrowableArray || return node
@@ -1149,63 +1150,213 @@ function _is_own_argument(model::Model, vn::VarName)
     return AbstractPPL.getsym(_unprefixed(model, vn)) in args_on_lhs(model)
 end
 
-# Argument observations as listed by `conditioned`: the entries of each argument on the
-# left-hand side of `~` that a tilde observes, under the model's prefix, less the addresses
-# that `masks` remove.
-function _argument_observations(model::Model, masks=(model.bindings.ignored.observed,))
-    _ignores_all(model.bindings.ignore_all.observed) && return VarNamedTuple()
+# Marks an argument entry that a tilde-statement observes, as a value in `values.observed`;
+# the tilde reads the argument's value there, as the body holds it.
+struct FromArgument end
+# A marker stands for each entry below it, as a stored value does in `values[vn]`.
+Base.getindex(marker::FromArgument, ::Any...; kwargs...) = marker
+Base.getproperty(marker::FromArgument, ::Symbol) = marker
+
+# Markers for the entries of each argument on the left-hand side of `~` that are not
+# `missing`, under the model's prefix. The model is observed or latent per entry from here.
+function _argument_observations(model::Model)
     vnt = VarNamedTuple()
     for sym in args_on_lhs(model)
         value = arguments(model)[sym]
         _isabsent(value) && continue
-        vnt = _set_observed!!(vnt, value, VarName{sym}(), value, model, masks)
+        vnt = _set_observed!!(vnt, value, VarName{sym}(), value)
     end
     return _prefix_values(vnt, last(extract_prefixes(model.context)))
 end
-# Set `x` at `vn`, less its entries that `_allmissing` holds for and the addresses that
-# `masks` remove.
-function _set_observed!!(vnt, x, vn, template, model, masks)
-    pvn = prefix(model.context, vn)
-    (_allmissing(x) || any(m -> _covers(m, pvn), masks)) && return vnt
-    removed = any(m -> _reaches(m, pvn), masks)
-    _anymissing(x) || removed || return templated_setindex!!(vnt, x, vn, template)
-    # An array whose entries are each kept or dropped whole is set in one step.
-    cut = x isa AbstractArray ? _removed_entries(masks, pvn, x) : nothing
-    if cut !== nothing
-        keep = map((e, c) -> !c && !_allmissing(e), x, cut)
-        if !any(i -> keep[i] && _anymissing(x[i]), eachindex(x))
-            return templated_setindex!!(
-                vnt, VarNamedTuples.PartialArray(copy(x), keep), vn, template
-            )
-        end
+# Mark `x` at `vn`, less its entries that `_allmissing` holds for.
+function _set_observed!!(vnt, x, vn, template)
+    _allmissing(x) && return vnt
+    _anymissing(x) || return templated_setindex!!(vnt, FromArgument(), vn, template)
+    # An array whose entries are each kept or dropped whole is marked in one step.
+    if x isa AbstractArray && !any(e -> _anymissing(e) && !_allmissing(e), x)
+        keep = map(!_allmissing, x)
+        markers = VarNamedTuples.PartialArray(_fill_markers(x), keep)
+        return templated_setindex!!(vnt, markers, vn, template)
     end
     for (k, e) in _entries(x)
         vnt = _set_observed!!(
-            vnt, e, AbstractPPL.append_optic(vn, _child_optic(k)), template, model, masks
+            vnt, e, AbstractPPL.append_optic(vn, _child_optic(k)), template
         )
     end
     return vnt
 end
-# The entries of the array `x` at `vn` that masks remove whole, or `nothing` if a mask removes
-# part of an entry.
-function _removed_entries(masks::Tuple, vn::VarName, x::AbstractArray)
-    cut = fill!(similar(x, Bool), false)
-    for m in masks
-        _reaches(m, vn) && !_cut!(cut, m, vn) && return nothing
-    end
-    return cut
+_fill_markers(x::AbstractArray) = fill!(similar(x, FromArgument), FromArgument())
+
+# Split the argument markers in `values` that `edit` reaches in part into markers for the
+# entries, less those `edit` covers, so that `_remove` and `merge` meet no marker in part.
+# Names lie below `outer`, if given. Types follow the input types: evaluation runs this.
+function _cut_markers(
+    model::Model, values::VarNamedTuple, edit::VarNamedTuple, outer=nothing
+)
+    return _cut_markers(model, values, edit, outer, Val(args_on_lhs(model)))
 end
-# Set the entries of `cut` that `mask` removes whole; `false` if it removes part of an entry.
-function _cut!(cut::AbstractArray{Bool}, mask::VarNamedTuple, vn::VarName)
-    node = _node_at(mask, vn)
-    node isa VarNamedTuples.PartialArray && axes(node.mask) == axes(cut) || return false
-    for i in eachindex(cut)
-        node.mask[i] || continue
-        VarNamedTuples._covers(node.data[i], AbstractPPL.Iden()) || return false
-        cut[i] = true
+_cut_markers(::Model, values::VarNamedTuple, ::VarNamedTuple{()}, outer) = values
+_cut_markers(::Model, values::VarNamedTuple, ::VarNamedTuple, outer, ::Val{()}) = values
+function _cut_markers(model::Model, values, edit, outer, ::Val{syms}) where {syms}
+    sym = first(syms)
+    vn = prefix(model.context, VarName{sym}())
+    vn = outer === nothing ? vn : AbstractPPL.prefix(vn, outer)
+    optic = AbstractPPL.varname_to_optic(vn)
+    node, cut = _path_node(values, optic), _path_node(edit, optic)
+    if node !== nothing && cut isa _Partial
+        values = setindex!!(values, _cut(node, cut, arguments(model)[sym]), vn)
     end
-    return true
+    return _cut_markers(model, values, edit, outer, Val(Base.tail(syms)))
 end
+# A binding of a whole argument replaces the markers left in it, which `merge` would reject
+# as values set inside it.
+function _drop_markers(model::Model, values::VarNamedTuple, new::VarNamedTuple)
+    for sym in args_on_lhs(model)
+        vn = prefix(model.context, VarName{sym}())
+        _covers(new, vn) || continue
+        _only_markers(_path_node(values, AbstractPPL.varname_to_optic(vn))) || continue
+        values = subset(values, filter(k -> !subsumes(vn, k), keys(values)))
+    end
+    return values
+end
+_only_markers(node) = node isa FromArgument
+function _only_markers(pa::VarNamedTuples.PartialArray)
+    return all(i -> !pa.mask[i] || _only_markers(pa.data[i]), eachindex(pa.mask))
+end
+function _only_markers(pt::VarNamedTuples.PartialTuple)
+    return all(s -> !s.isset || _only_markers(s.value), pt.data)
+end
+_only_markers(vnt::VarNamedTuple) = all(_only_markers, values(vnt.data))
+# The node at `optic`, decided by type along record fields; an empty node is still returned.
+_path_node(x, ::AbstractPPL.Iden) = x
+function _path_node(vnt::VarNamedTuple, optic::AbstractPPL.Property{S}) where {S}
+    return haskey(vnt.data, S) ? _path_node(vnt.data[S], optic.child) : nothing
+end
+function _path_node(x, optic::AbstractPPL.AbstractOptic)
+    VarNamedTuples._overlaps(x, optic) || return nothing
+    return VarNamedTuples._getindex_optic(x, optic, nothing)
+end
+# `node` with its markers that `cut` covers removed, or `nothing` for a marker it covers, and
+# those it reaches in part split. Stored values stay for `_remove` and `merge`, and an emptied
+# array or tuple stays, keeping its type.
+const _Partial = Union{
+    VarNamedTuple,VarNamedTuples.PartialArray,VarNamedTuples.PartialTuple
+}
+_cut(node, cut, arg) = node
+_cut(::FromArgument, cut, arg) = nothing
+_cut(::FromArgument, cut::_Partial, arg) = _cut(_markers(arg), cut, arg)
+function _cut(node::VarNamedTuples.PartialArray, cut, arg)
+    cut isa VarNamedTuples.PartialArray &&
+        ndims(cut) != ndims(node) &&
+        throw(
+            ArgumentError(
+                "a removal indexes an argument array of $(ndims(node)) dimensions with " *
+                "$(ndims(cut)) indices; pass an `@of`/`of` template of the argument's shape",
+            ),
+        )
+    data, mask = copy(node.data), copy(node.mask)
+    for i in CartesianIndices(mask)
+        mask[i] || continue
+        c = _cut_at(cut, i)
+        c === nothing && continue
+        e = _cut(data[i], c, arg[i])
+        e === nothing ? (mask[i] = false) : (data = BangBang.setindex!!(data, e, i))
+    end
+    return VarNamedTuples.PartialArray(data, mask)
+end
+function _cut(node::VarNamedTuples.PartialTuple, cut, arg)
+    slots = ntuple(length(node.data)) do i
+        slot = node.data[i]
+        c = _cut_at(cut, i)
+        slot.isset && c !== nothing || return slot
+        e = _cut(slot.value, c, arg[i])
+        return e === nothing ? typeof(slot)() : VarNamedTuples.TupleSlot(e)
+    end
+    return VarNamedTuples.PartialTuple(slots)
+end
+function _cut(node::VarNamedTuple, cut, arg)
+    kept = NamedTuple()
+    for k in keys(node.data)
+        c = _cut_at(cut, k)
+        e = c === nothing ? node.data[k] : _cut(node.data[k], c, getproperty(arg, k))
+        e === nothing || (kept = merge(kept, NamedTuple{(k,)}((e,))))
+    end
+    return VarNamedTuple(kept)
+end
+_cut_at(cut, _) = cut
+# A growable `cut`, from a parent that lacks the argument's size, may be smaller.
+function _cut_at(cut::VarNamedTuples.PartialArray, i)
+    return checkbounds(Bool, cut.mask, i) && cut.mask[i] ? cut.data[i] : nothing
+end
+function _cut_at(cut::VarNamedTuples.PartialTuple, i)
+    return cut.data[i].isset ? cut.data[i].value : nothing
+end
+_cut_at(cut::VarNamedTuple, k::Symbol) = get(cut.data, k, nothing)
+# Markers for each entry of `x`, one level down.
+function _markers(x::AbstractArray)
+    return VarNamedTuples.PartialArray(_fill_markers(x), fill!(similar(x, Bool), true))
+end
+function _markers(x::Tuple)
+    return VarNamedTuples.PartialTuple(
+        map(_ -> VarNamedTuples.TupleSlot(FromArgument()), x)
+    )
+end
+function _markers(x)
+    names = propertynames(x)
+    return VarNamedTuple(NamedTuple{names}(map(_ -> FromArgument(), names)))
+end
+
+# Whether `cut` reaches nothing in `node` that the walk over every entry below must remove,
+# such as an argument's markers, which `_cut_markers` removes where `cut` reaches them in part.
+_apart(node, cut) = false
+_apart(::FromArgument, ::_Partial) = true
+function _apart(node::VarNamedTuple, cut::VarNamedTuple)
+    return all(
+        k -> !haskey(node.data, k) || _apart(node.data[k], cut.data[k]), keys(cut.data)
+    )
+end
+function _apart(node::VarNamedTuples.PartialArray, cut::VarNamedTuples.PartialArray)
+    ndims(node) == ndims(cut) || return false
+    return all(CartesianIndices(node.mask)) do i
+        c = node.mask[i] ? _cut_at(cut, i) : nothing
+        c === nothing || _apart(node.data[i], c)
+    end
+end
+# Replace the markers of each argument in `syms` by its values.
+_resolve_markers(::Model, values::VarNamedTuple, ::Val{()}) = values
+function _resolve_markers(model::Model, values::VarNamedTuple, ::Val{syms}) where {syms}
+    sym = first(syms)
+    vn = prefix(model.context, VarName{sym}())
+    node = _node_at(values, vn)
+    node === nothing ||
+        (values = setindex!!(values, _resolve(node, arguments(model)[sym]), vn))
+    return _resolve_markers(model, values, Val(Base.tail(syms)))
+end
+_resolve(node, arg) = node
+_resolve(::FromArgument, arg) = arg
+function _resolve(pa::VarNamedTuples.PartialArray{FromArgument}, arg)
+    return VarNamedTuples.PartialArray(copy(arg), copy(pa.mask))
+end
+function _resolve(pa::VarNamedTuples.PartialArray, arg)
+    data = [
+        pa.mask[i] ? _resolve(pa.data[i], arg[i]) : arg[i] for i in CartesianIndices(arg)
+    ]
+    return VarNamedTuples.PartialArray(data, copy(pa.mask))
+end
+function _resolve(pt::VarNamedTuples.PartialTuple, arg)
+    slots = ntuple(length(pt.data)) do i
+        slot = pt.data[i]
+        slot.isset ? VarNamedTuples.TupleSlot(_resolve(slot.value, arg[i])) : slot
+    end
+    return VarNamedTuples.PartialTuple(slots)
+end
+function _resolve(node::VarNamedTuple, arg)
+    names = keys(node.data)
+    return VarNamedTuple(
+        NamedTuple{names}(map(k -> _resolve(node.data[k], getproperty(arg, k)), names))
+    )
+end
+
 function _anymissing(x)
     x === missing && return true
     return _missing_in_type(typeof(x)) !== false &&
@@ -1400,18 +1551,17 @@ end
 """
     prepare_model_argument(model::Model, name::VarName, value)
 
-Return the value of the argument `name` that the model body sees: `value` itself, or a copy
-holding the conditioned and fixed values of `model` at `name` when any binding or removal
-touches it, so that evaluation never writes into the caller's argument. A `value` other than
-the model's own argument is already a copy, and is written into.
+Return the value of the argument `name` that the model body sees: `value` itself when it is
+observed whole, or a copy holding the conditioned and fixed values of `model` at `name`, so
+that evaluation never writes into the caller's argument. A `value` other than the model's
+own argument is already a copy, and is written into.
 """
 function prepare_model_argument(model::Model, name::VarName, value)
     vn = prefix(model.context, name)
-    (; values, ignored, ignore_all) = model.bindings
-    _touches(values.observed, ignored.observed, ignore_all.observed, vn) ||
-        _touches(values.fixed, ignored.fixed, ignore_all.fixed, vn) ||
-        return value
+    (; values) = model.bindings
     observed, fixed = _node_at(values.observed, vn), _node_at(values.fixed, vn)
+    # `fix` rejects any position under a marker.
+    observed isa FromArgument && return value
     _iswhole(observed) && return observed
     _iswhole(fixed) && return fixed
     base = if _isabsent(value)
@@ -1446,7 +1596,8 @@ end
 
 # Write the set positions of a binding node into `dest`.
 _write_bound(dest, value) = value
-_write_bound(dest, ::Nothing) = dest
+_write_bound(dest, ::Union{Nothing,FromArgument}) = dest
+_write_bound(dest, ::VarNamedTuples.PartialArray{FromArgument}) = dest
 function _write_bound(dest, node::VarNamedTuples.PartialArray)
     for i in eachindex(node.mask)
         node.mask[i] || continue
@@ -1468,9 +1619,6 @@ function _write_bound(dest, node::VarNamedTuple)
         )
     end
     return dest
-end
-function _touches(values::VarNamedTuple, mask, all::Val, vn::VarName)
-    return _ignores_all(all) || overlaps(values, vn) || _reaches(mask, vn)
 end
 
 function _check_fixed_tilde_size(value::Union{Real,AbstractArray}, dist::Distribution, vn)

@@ -19,13 +19,13 @@ An argument passed as `missing`, or as an empty tuple or record such as an empty
 
 **Arguments, scalar tilde-statements** such as `y ~ Normal()`, `y[i] ~ Normal()` or `r.a ~ Normal()`:
 
-  - If the value at the variable's address is `missing` when its tilde-statement runs, the variable is drawn; otherwise it is observed. If the body rebinds an argument, as in `y = reverse(y)`, the new value decides. The address can be anywhere in an argument: the whole argument, an array or matrix entry, a tuple element, a record or struct field, a splat entry, a keyword default, or an argument passed to a submodel.
+  - If the value passed at the variable's address is `missing`, the variable is drawn; otherwise it is observed. The model records this when it is constructed, so a body that rebinds an argument, as in `y = reverse(y)`, changes the values observed but not which addresses are observed. The address can be anywhere in an argument: the whole argument, an array or matrix entry, a tuple element, a record or struct field, a splat entry, a keyword default, or an argument passed to a submodel.
   - Until its tilde-statement runs, the model body sees the value passed in: `missing`, or the original data if that entry was deconditioned.
   - `nothing` has no special meaning. It is treated as data, so evaluating the density fails.
 
 **Arguments, multivariate tilde-statements** such as `y ~ MvNormal(...)`, a matrix-variate distribution, a slice `y[1:2] ~ MvNormal(...)` or a record `r ~ product_distribution(...)`:
 
-  - A value that is `missing`, or a non-empty array, tuple or record whose entries are all `missing`, is drawn jointly; this holds for a slice too. The check reaches into nested entries, so `(a = missing, b = [missing])` is drawn. A value with no `missing` entries is observed, and so is an empty array.
+  - A value passed as `missing`, or as a non-empty array, tuple or record whose entries are all `missing`, is drawn jointly; this holds for a slice too. The check reaches into nested entries, so `(a = missing, b = [missing])` is drawn. A value with no `missing` entries is observed, and so is an empty array.
   - A value that is only partly `missing` raises an `ArgumentError`, because one multivariate draw cannot keep some entries and replace others. Either give each entry to be imputed its own scalar tilde-statement, or `decondition` the whole argument so that it is drawn jointly.
   - As with scalars, `nothing`, whole or as an entry, is treated as data, and evaluating the density fails.
 
@@ -343,7 +343,6 @@ released = decondition(bound_child, @varname(z[1:2].x))
 
 A parent resolves its removals itself, without the shapes of a child's arguments.
 To remove `@varname(a.y[end])` within a child argument `y`, pass a template such as `@of(a = (y = of(Array, 3),))`; within an array of submodels, which a template cannot describe, name the positions.
-A literal range needs the template too where it must remove a whole observation: without one, `@varname(a.y[1:3])` cannot show that it covers all of `y ~ MvNormal(...)`, which then throws as partly deconditioned.
 
 `decondition` also makes argument observations latent, whole or by element.
 On a single multivariate tilde-statement, such as `y ~ MvNormal(...)`, removing one observed element throws when the statement runs, since it would be partly observed.
@@ -399,6 +398,7 @@ Each `~` resolves its address when it runs, so data-dependent indices work.
 
 **Does an argument observation see body transformations?** Yes.
 A tilde-statement on an observed argument uses its current value, so `y = 2 .* y` before `y[i] ~ ...` observes the doubled values.
+Which entries are observed follows the value passed, so a tilde-statement on an entry that the body sets to `missing` throws.
 This also holds when `condition` binds the argument, because the binding replaces the argument before the body runs.
 A conditioned local variable, by contrast, takes its bound value at the tilde-statement.
 

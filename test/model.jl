@@ -332,20 +332,23 @@ const GDEMO_DEFAULT = DynamicPPL.TestUtils.demo_assume_observe_literal()
                 parent = keys(rand(decondition(outer_argument(f, x), vn_a, with...)))
                 @test Set(parent) == Set(map(k -> AbstractPPL.prefix(k, @varname(a)), own))
             end
-            # Without a template, a shape the parent lacks throws there or at the child.
-            for (f, x, vn) in forms[[1, 3, 4, 5]]
+            # Without a template, a shape the parent lacks throws there or at the child,
+            # unless the removal's indices still match the argument's dimensions.
+            for (f, x, vn) in forms[[1, 3, 4]]
                 vn_a = AbstractPPL.prefix(vn, @varname(a))
                 @test_throws ArgumentError rand(decondition(outer_argument(f, x), vn_a))
             end
+            linear = decondition(outer_argument(linear_argument, M), @varname(a.x[1, 2]))
+            @test keys(rand(linear)) == [@varname(a.x[1, 2])]
             @test_throws BoundsError decondition(
                 outer_argument(matrix_argument, M), @varname(a.x[2:5]), of22
             )
-            masked_parent = decondition(
-                outer_argument(demo_argument, [1.0, 2.0, 3.0]),
-                @varname(a.x[[true, false, true]])
+            # A removal outside the child leaves its bindings, and their type, alone.
+            elsewhere = decondition(
+                outer_argument(demo_argument, [1.0, 2.0, 3.0]), @varname(b)
             )
             @inferred DynamicPPL.inherit_bindings(
-                masked_parent, to_submodel(demo_argument([1.0, 2.0, 3.0])), @varname(a)
+                elsewhere, to_submodel(demo_argument([1.0, 2.0, 3.0])), @varname(a)
             )
             # A removal within an argument that holds no observation is a no-op.
             @model mv_argument(x) = x ~ MvNormal(zeros(2), I)
@@ -365,7 +368,7 @@ const GDEMO_DEFAULT = DynamicPPL.TestUtils.demo_assume_observe_literal()
             end
             component = component_argument(ComponentVector(; a=1.0, b=[2.0, 3.0]))
             for vn in (@varname(x.b[1]), @varname(x[2]))
-                @test_throws "partly deconditioned" rand(decondition(component, vn))
+                @test_throws "partly bound" rand(decondition(component, vn))
             end
         end
 
@@ -1173,7 +1176,7 @@ end
     @test fix(record_local(), @varname(r.a) => 1.0, @varname(r.b) => 2.0)() ==
         (a=1.0, b=2.0)
     other = condition(decondition(record, @varname(r.a)), @varname(r.b) => 3.0)
-    @test_throws "partly deconditioned" other()
+    @test_throws "partly bound" other()
     # A whole fixed value applies even where part of the argument is deconditioned.
     partly = deconditioned_mv(Union{Missing,Float64}[1.0, missing])
     @test fix(decondition(partly, @varname(x[1])); x=[5.0, 6.0])() == [5.0, 6.0]
@@ -1292,14 +1295,14 @@ end
     x[2] = missing
     return x[2] ~ Normal(m)
 end
-@testset "argument roles follow the body's value at the tilde" begin
+@testset "argument roles follow the value passed to the model" begin
     rebound = tilde_rebound([missing, 1.0, 2.0])
-    @test keys(rand(rebound)) == [@varname(m)]
-    @test rebound() == [1.0, 2.0]
-    @test keys(rand(tilde_reversed([missing, 1.0]))) == [@varname(x[2])]
-    @test keys(rand(tilde_extended([1.0]))) == [@varname(x[2])]
+    @test keys(rand(rebound)) == [@varname(m), @varname(x[1])]
+    @test rebound()[2] == 2.0
+    @test_throws "holds `missing`" rand(tilde_reversed([missing, 1.0]))
+    @test_throws "holds `missing`" rand(tilde_extended([1.0]))
     overwritten = tilde_overwritten(Union{Missing,Float64}[1.0, 2.0])
-    @test keys(rand(overwritten)) == [@varname(m), @varname(x[2])]
+    @test_throws "holds `missing`" rand(overwritten)
 end
 
 @model binding_leaf(x=missing) = (x ~ Normal(); x)
@@ -1322,6 +1325,7 @@ struct BindingFields
     b::Float64
 end
 @model binding_fields(x) = (x.a ~ Normal(); x.b ~ Normal())
+@model binding_blanked(x) = (x = [missing, x[2]]; x ~ MvNormal(zeros(2), I))
 @testset "binding validation" begin
     template = AbstractPPL.@of(x = AbstractPPL.of(Array, 2))
     # A partly bound `missing` argument stays `missing`; its tildes read the bindings.
@@ -1347,23 +1351,25 @@ end
     @test_throws "not below model prefix p" decondition(observed, @varname(x))
     @test_throws "not below model prefix p" unfix(prefixed, @varname(x))
     @test keys(rand(decondition(observed))) == [@varname(p.x)]
-    @test_throws "cannot impute `missing`" binding_mv([1.0, missing])()
-    @test_throws "cannot impute `missing`" binding_mv((1.0, missing))()
-    @test_throws "whole container cannot impute" binding_whole([missing, 1.0], Normal())()
+    @test_throws "partly bound" binding_mv([1.0, missing])()
+    @test_throws "partly bound" binding_mv((1.0, missing))()
+    @test_throws "partly bound" binding_whole([missing, 1.0], Normal())()
+    # The value passed decides what is observed, not the body's value at the tilde.
+    @test_throws "holds `missing`" binding_blanked([1.0, 2.0])()
     # An argument whose element type admits `missing` is observed once no entry is.
     @test logjoint(binding_mv(Union{Missing,Float64}[1.0, 2.0]), (;)) ≈
         logpdf(MvNormal(zeros(2), I), [1.0, 2.0])
     filled = condition(binding_mv([1.0, missing]), @varname(x[2]) => 5.0)
     @test loglikelihood(filled, (;)) ≈ logpdf(MvNormal(zeros(2), I), [1.0, 5.0])
-    @test_throws "cannot impute `missing`" deconditioned_record((a=missing, b=1.0))()
-    @test_throws "cannot impute `missing`" binding_kwsplat(; a=missing, b=1.0)()
+    @test_throws "partly bound" deconditioned_record((a=missing, b=1.0))()
+    @test_throws "partly bound" binding_kwsplat(; a=missing, b=1.0)()
     # A non-empty value whose entries are all `missing` is latent, like `missing` itself.
     allmissing = binding_mv([missing, missing])
     @test keys(VarInfo(allmissing)) == [@varname(x)]
     params = rand(allmissing)
     @test logprior(allmissing, params) ≈ logpdf(MvNormal(zeros(2), I), params[@varname(x)])
     @test loglikelihood(allmissing, params) == 0
-    @test_throws "cannot impute `missing`" condition(allmissing, @varname(x[2]) => 5.0)()
+    @test_throws "partly bound" condition(allmissing, @varname(x[2]) => 5.0)()
     data = [missing, missing, 1.0]
     @test !any(ismissing, binding_slice(data)())
     @test isequal(data, [missing, missing, 1.0])

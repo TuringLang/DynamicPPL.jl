@@ -142,7 +142,7 @@ end
                 return x ~ MvNormal(zeros(length(x)), I)
             end
             model = demo_missing_in_multivariate([1.0, missing])
-            @test_throws "cannot impute `missing`" check_model(model)
+            @test_throws "partly bound" check_model(model)
         end
     end
 
