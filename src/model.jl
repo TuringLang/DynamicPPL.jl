@@ -1590,12 +1590,16 @@ function _add_values(model, vnt, (vn, value)::Pair{<:VarName}, template)
     overlaps(vnt, vn) &&
         throw(ArgumentError("`$vn` occurs more than once in one binding call"))
     _has_index(AbstractPPL.getoptic(vn)) || return setindex!!(vnt, value, vn)
-    root_template = _binding_template(model, vn, template)
-    _indexes_record(root_template, AbstractPPL.getoptic(vn)) && throw(
+    optic = AbstractPPL.Property{AbstractPPL.getsym(vn)}(AbstractPPL.getoptic(vn))
+    (
+        _indexes_record(model.bindings.observed, optic) ||
+        _indexes_record(model.bindings.fixed, optic)
+    ) && throw(
         ArgumentError(
             "`$vn` indexes a value bound field by field; name its fields instead"
         ),
     )
+    root_template = _binding_template(model, vn, template)
     root_template isa NoTemplate &&
         AbstractPPL.is_dynamic(AbstractPPL.getoptic(vn)) &&
         throw(

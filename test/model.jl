@@ -403,6 +403,10 @@ const GDEMO_DEFAULT = DynamicPPL.TestUtils.demo_assume_observe_literal()
             end
             fields = condition(record(), @varname(x.a) => 1.0, @varname(x.b) => [2.0, 3.0])
             @test_throws "field by field" decondition(fields, @varname(x[1]))
+            of_record = AbstractPPL.@of(
+                x = AbstractPPL.of(ComponentVector(; a=0.0, b=[0.0, 0.0]))
+            )
+            @test_throws "field by field" decondition(fields, @varname(x[1]), of_record)
             @test listed(decondition(fields, @varname(x.a))) == [@varname(x.b)]
             # A parent's removal reaches a submodel's binding on the same terms.
             @model outer() =
