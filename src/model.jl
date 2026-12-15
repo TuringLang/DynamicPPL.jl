@@ -852,7 +852,22 @@ function _bind(::Type{CF}, model::Model, new::VarNamedTuple) where {CF<:Conditio
     map(arg -> _check_argument_size(model, bound, arg), Val.(args_on_lhs(model)))
     old, in_submodels = _role_bindings(model, CF)
     values = merge(_drop_markers(model, _cut_markers(model, old, bound), bound), bound)
-    return _with_role(model, CF, values, in_submodels)
+    return _with_role(model, CF, _narrow_markers(model, values), in_submodels)
+end
+# `merge` widens an array of markers and bound values to `Any`; a `Union` with the argument's
+# eltype keeps evaluation inferred.
+function _narrow_markers(model::Model, values::VarNamedTuple)
+    for sym in args_on_lhs(model)
+        vn = VarName{sym}()
+        node, E = _node_at(values, vn), eltype(arguments(model)[sym])
+        node isa VarNamedTuples.PartialArray{Any} || continue
+        T = Union{FromArgument,E}
+        all(i -> !node.mask[i] || node.data[i] isa T, eachindex(node.mask)) || continue
+        data = similar(node.data, T)
+        foreach(i -> node.mask[i] && (data[i] = node.data[i]), eachindex(node.mask))
+        values = setindex!!(values, VarNamedTuples.PartialArray(data, node.mask), vn)
+    end
+    return values
 end
 
 # A `NamedTuple` bound at a variable, record or submodel address binds its fields, as
