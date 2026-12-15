@@ -1444,9 +1444,10 @@ function _indexes_record(node::VarNamedTuple, optic::AbstractPPL.Property{S}) wh
 end
 # `values` itself when nothing is dropped: models compare their bindings by identity.
 _without(values::VarNamedTuple{()}, drop) = values
+# `keys` allocates a vector of abstract names, so it is built only when something is dropped.
 function _without(values::VarNamedTuple, drop)
-    ks = keys(values)
-    return any(drop, ks) ? subset(values, filter(!drop, ks)) : values
+    dropped = mapfoldl(identity, (found, (k, _)) -> found || drop(k), values; init=false)
+    return dropped ? subset(values, filter(!drop, keys(values))) : values
 end
 @noinline function _throw_part_of_binding(vn)
     throw(
