@@ -201,6 +201,7 @@ function inherit_bindings(
         AbstractPPL.prefix(own_prefix, vn)
     end
     (; values, in_submodels) = parent.bindings
+    values = (; conditioned=_without_markers(parent, values.conditioned), values.fixed)
     inside = map(v -> _values_below(v, address), values)
     removed = map(mask -> _removals_below(mask, address), in_submodels)
     own = child.bindings
@@ -222,6 +223,22 @@ function inherit_bindings(
     )
     return to_submodel(model, AutoPrefix)
 end
+
+# Markers stand for the model's own arguments, which its submodels do not see.
+function _without_markers(model::Model, values::VarNamedTuple)
+    return _without_markers(model, values, Val(args_on_lhs(model)))
+end
+_without_markers(::Model, values::VarNamedTuple, ::Val{()}) = values
+function _without_markers(model::Model, values::VarNamedTuple, ::Val{syms}) where {syms}
+    sym = first(syms)
+    rest = _without_markers(model, values, Val(Base.tail(syms)))
+    haskey(rest.data, sym) || return rest
+    node = _unmarked(rest.data[sym], arguments(model)[sym])
+    data = Base.structdiff(rest.data, NamedTuple{(sym,)})
+    return VarNamedTuple(node === nothing ? data : merge(data, NamedTuple{(sym,)}((node,))))
+end
+_unmarked(node, arg) = _cut(node, true, arg)
+_unmarked(::VarNamedTuples.PartialArray{FromArgument}, arg) = nothing
 
 # A function barrier: Julia 1.10 splits the small `Union` that `merge` returns only at a
 # call, so building the `NamedTuple` inline leaves the submodel's type abstract.

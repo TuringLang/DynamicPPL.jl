@@ -257,6 +257,10 @@ end
         @model second(x) = x[2] ~ Normal()
         @model first(x) = (x[1] ~ Normal(); s ~ to_submodel(second([missing, x[2]]), false))
         @test keys(rand(decondition(first([1.0, 2.0]), @varname(x[2])))) == [@varname(x[2])]
+        # A parent's argument observations stay with the parent.
+        @model local_second() = (x = zeros(2); x[2] ~ Normal())
+        @model local_first(x) = (x[1] ~ Normal(); s ~ to_submodel(local_second(), false))
+        @test keys(rand(local_first([1.0, 2.0]))) == [@varname(x[2])]
     end
 
     @testset "binding one element of a child's array argument" begin
