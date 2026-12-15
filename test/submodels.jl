@@ -494,8 +494,16 @@ end
         @test_throws "1-dimensional indices" rand(
             decondition(grid(cells), @varname(a[3].y[1]))
         )
+        # A range that covers a child's own binding is checked as one that overlaps it.
+        @model bound() = y ~ Normal()
+        @model function bound_column()
+            a = Matrix{Float64}(undef, 2, 1)
+            for i in 1:2
+                a[i, 1] ~ to_submodel(condition(bound(); y=3.0))
+            end
+        end
         @test_throws "1-dimensional indices" rand(
-            decondition(grid(cells), @varname(a[1:2].y[1]))
+            decondition(bound_column(), @varname(a[1:2].y))
         )
         @test latent_ys(decondition(grid(cells), @varname(a[1:2, 2].y[1]))) ==
             Set([@varname(a[1, 2].y[1]), @varname(a[2, 2].y[1])])
