@@ -494,6 +494,9 @@ end
         @test_throws "1-dimensional indices" rand(
             decondition(grid(cells), @varname(a[3].y[1]))
         )
+        @test_throws "1-dimensional indices" rand(
+            decondition(grid(cells), @varname(a[1:2].y[1]))
+        )
         @test latent_ys(decondition(grid(cells), @varname(a[1:2, 2].y[1]))) ==
             Set([@varname(a[1, 2].y[1]), @varname(a[2, 2].y[1])])
     end

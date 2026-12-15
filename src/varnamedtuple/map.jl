@@ -639,6 +639,7 @@ function _covers(vnt::VarNamedTuple, optic::AbstractPPL.Property{S}) where {S}
     return haskey(vnt.data, S) && _covers(vnt.data[S], optic.child)
 end
 function _covers(pa::PartialArray, optic::AbstractPPL.Index)
+    _check_index_form(pa, optic.ix, nothing; colon=true)
     coptic = AbstractPPL.concretize_top_level(optic, pa.data)
     checkbounds(Bool, pa.mask, coptic.ix...) || return false
     mask = view(pa.mask, coptic.ix...; coptic.kw...)
