@@ -1165,6 +1165,9 @@ end
 @model deconditioned_mv(x) = x ~ MvNormal(zeros(2), I)
 @model deconditioned_record(r) = r ~ product_distribution((a=Normal(), b=Normal()))
 @model record_local() = (r ~ product_distribution((a=Normal(), b=Normal())); r)
+@model absent_entries(x=missing) = (
+    x = coalesce(x, zeros(2)); x[1] ~ Normal(); x[2] ~ Normal()
+)
 @testset "rebinding deconditioned arguments" begin
     mv = decondition(deconditioned_mv(zeros(2)))
     @test_throws "partly bound" condition(mv, @varname(x[1]) => 0.5)()
@@ -1182,6 +1185,11 @@ end
     # A whole fixed value applies even where part of the argument is deconditioned.
     partly = deconditioned_mv(Union{Missing,Float64}[1.0, missing])
     @test fix(decondition(partly, @varname(x[1])); x=[5.0, 6.0])() == [5.0, 6.0]
+    # A binding within an absent argument never reads the argument.
+    absent = condition(absent_entries(), @varname(x[1]) => 5.0)
+    @test conditioned(absent)[@varname(x[1])] == 5.0
+    @test keys(rand(decondition(absent, @varname(x[1])))) ==
+        [@varname(x[1]), @varname(x[2])]
 end
 
 @model fixed_size() = x ~ MvNormal(zeros(2), I)

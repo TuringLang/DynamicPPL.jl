@@ -1288,6 +1288,12 @@ function _only_markers(pt::VarNamedTuples.PartialTuple)
     return all(s -> !s.isset || _only_markers(s.value), pt.data)
 end
 _only_markers(vnt::VarNamedTuple) = all(_only_markers, values(vnt.data))
+_marked(node) = node isa FromArgument
+function _marked(pa::VarNamedTuples.PartialArray)
+    return any(i -> pa.mask[i] && _marked(pa.data[i]), eachindex(pa.mask))
+end
+_marked(pt::VarNamedTuples.PartialTuple) = any(s -> s.isset && _marked(s.value), pt.data)
+_marked(vnt::VarNamedTuple) = any(_marked, values(vnt.data))
 # The node at `optic`, decided by type along record fields; an empty node is still returned.
 _path_node(x, ::AbstractPPL.Iden) = x
 function _path_node(vnt::VarNamedTuple, optic::AbstractPPL.Property{S}) where {S}
@@ -1324,7 +1330,7 @@ function _cut!!(data, mask, cut, arg)
     for i in CartesianIndices(mask)
         mask[i] || continue
         c = _cut_at(cut, i)
-        c === nothing && continue
+        (c === nothing || !_marked(data[i])) && continue
         e = _cut(data[i], c, arg[i])
         e === nothing ? (mask[i] = false) : (data = BangBang.setindex!!(data, e, i))
     end
@@ -1334,7 +1340,7 @@ function _cut(node::VarNamedTuples.PartialTuple, cut, arg)
     slots = ntuple(length(node.data)) do i
         slot = node.data[i]
         c = _cut_at(cut, i)
-        slot.isset && c !== nothing || return slot
+        slot.isset && c !== nothing && _marked(slot.value) || return slot
         e = _cut(slot.value, c, arg[i])
         return e === nothing ? typeof(slot)() : VarNamedTuples.TupleSlot(e)
     end
@@ -1344,7 +1350,8 @@ function _cut(node::VarNamedTuple, cut, arg)
     kept = NamedTuple()
     for k in keys(node.data)
         c = _cut_at(cut, k)
-        e = c === nothing ? node.data[k] : _cut(node.data[k], c, getproperty(arg, k))
+        e = node.data[k]
+        c === nothing || !_marked(e) || (e = _cut(e, c, getproperty(arg, k)))
         e === nothing || (kept = merge(kept, NamedTuple{(k,)}((e,))))
     end
     return VarNamedTuple(kept)
@@ -1399,12 +1406,11 @@ function _resolve_markers(model::Model, values::VarNamedTuple, ::Val{syms}) wher
         (values = setindex!!(values, _resolve(node, arguments(model)[sym]), vn))
     return _resolve_markers(model, values, Val(Base.tail(syms)))
 end
+# Only entries with markers read the argument, which may lack those bound explicitly.
 _resolve(node, arg) = node
 _resolve(::FromArgument, arg) = arg
-function _resolve(pa::VarNamedTuples.PartialArray{FromArgument}, arg)
-    return VarNamedTuples.PartialArray(copy(arg), copy(pa.mask))
-end
 function _resolve(pa::VarNamedTuples.PartialArray, arg)
+    _marked(pa) || return pa
     data = [
         pa.mask[i] ? _resolve(pa.data[i], arg[i]) : arg[i] for i in CartesianIndices(arg)
     ]
@@ -1413,15 +1419,21 @@ end
 function _resolve(pt::VarNamedTuples.PartialTuple, arg)
     slots = ntuple(length(pt.data)) do i
         slot = pt.data[i]
-        slot.isset ? VarNamedTuples.TupleSlot(_resolve(slot.value, arg[i])) : slot
+        slot.isset && _marked(slot.value) || return slot
+        return VarNamedTuples.TupleSlot(_resolve(slot.value, arg[i]))
     end
     return VarNamedTuples.PartialTuple(slots)
 end
 function _resolve(node::VarNamedTuple, arg)
     names = keys(node.data)
-    return VarNamedTuple(
-        NamedTuple{names}(map(k -> _resolve(node.data[k], getproperty(arg, k)), names))
-    )
+    resolved = map(names) do k
+        if _marked(node.data[k])
+            _resolve(node.data[k], getproperty(arg, k))
+        else
+            node.data[k]
+        end
+    end
+    return VarNamedTuple(NamedTuple{names}(resolved))
 end
 
 function _anymissing(x)
