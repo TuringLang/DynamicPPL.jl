@@ -23,9 +23,12 @@ elements of `x1` and `x2` to merge those.
 Unlike `Base.merge`, this function is defined for all types, and by default returns the
 second argument. It is overridden for `PartialArray` and `VarNamedTuple`, since they are
 nested containers, and the `recursive` argument allows us to control whether we want to
-merge its nested values as well.
+merge its nested values as well. A `Function` passed as `recursive` combines leaf values while
+merging these containers recursively.
 """
-_merge(_, x2, _) = x2
+function _merge(x1, x2, recurse::R) where {R<:Union{Val,Function}}
+    return recurse isa Val ? x2 : recurse(x1, x2)
+end
 
 """
     ArrayLikeBlock{T,I,N,S}
@@ -733,7 +736,9 @@ function _has_compatible_vector_axes(v1::AbstractVector, v2::AbstractVector)
         properties,
     )
 end
-function _merge(pa1::PartialArray, pa2::PartialArray, recurse::Val)
+function _merge(
+    pa1::PartialArray, pa2::PartialArray, recurse::R
+) where {R<:Union{Val,Function}}
     # Growable storage records a minimum extent, even when the other array has a template.
     if (pa1.data isa GrowableArray || pa2.data isa GrowableArray) &&
         ndims(pa1) == ndims(pa2)
@@ -794,11 +799,13 @@ at `ind` set, this function will attempt to merge the values recursively.
 
 Returns the value to be set at `ind`, plus the value of the mask at `ind`.
 """
-function _merge_element(x1::PartialArray, x2::PartialArray, ind, ::Val{true})
+function _merge_element(
+    x1::PartialArray, x2::PartialArray, ind, recurse::R
+) where {R<:Union{Val{true},Function}}
     m1 = x1.mask[ind]
     m2 = x2.mask[ind]
     return if m1 && m2
-        _merge(x1.data[ind], x2.data[ind], Val(true)), true
+        _merge(x1.data[ind], x2.data[ind], recurse), true
     else
         _merge_element(x1, x2, ind, Val(false))
     end

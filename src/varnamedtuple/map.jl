@@ -6,14 +6,14 @@ Base.merge(x1::VarNamedTuple) = x1
 
 # This needs to be a generated function for type stability.
 @generated function _merge(
-    vnt1::VarNamedTuple{names1}, vnt2::VarNamedTuple{names2}, ::Val{true}
-) where {names1,names2}
+    vnt1::VarNamedTuple{names1}, vnt2::VarNamedTuple{names2}, recurse::R
+) where {names1,names2,R<:Union{Val{true},Function}}
     all_names = union(names1, names2)
     exs = Expr[]
     push!(exs, :(data = (;)))
     for name in all_names
         val_expr = if name in names1 && name in names2
-            :(_merge(vnt1.data.$name, vnt2.data.$name, Val(true)))
+            :(_merge(vnt1.data.$name, vnt2.data.$name, recurse))
         elseif name in names1
             :(vnt1.data.$name)
         else

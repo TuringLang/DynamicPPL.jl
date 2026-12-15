@@ -85,7 +85,9 @@ function Base.length(pt::PartialTuple)
     return len
 end
 
-function _merge(pt1::PartialTuple, pt2::PartialTuple, recurse::Val{true})
+function _merge(
+    pt1::PartialTuple, pt2::PartialTuple, recurse::R
+) where {R<:Union{Val{true},Function}}
     length(pt1.data) == length(pt2.data) ||
         throw(ArgumentError("Cannot merge PartialTuples of different lengths"))
     return PartialTuple(
@@ -108,7 +110,9 @@ end
 
 # Matching nodes have their own methods; a tuple node and an array node cannot be merged.
 function _merge(
-    ::Union{PartialTuple,PartialArray}, ::Union{PartialTuple,PartialArray}, ::Val
+    ::Union{PartialTuple,PartialArray},
+    ::Union{PartialTuple,PartialArray},
+    ::Union{Val,Function},
 )
     throw(ArgumentError("Cannot merge tuple and array nodes; give the tuple's template."))
 end
