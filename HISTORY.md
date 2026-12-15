@@ -80,7 +80,7 @@ Conditioned and fixed values live on `Model`, not in a `CondFixContext`; a model
 
 `condition` and `decondition` of a model argument, whole or by element, now take effect; previously they were ignored. For `@model f(y) = (y[1] ~ Normal(); y[2] ~ Normal())`, `condition(f([1.0, 2.0]), @varname(y[1]) => 5.0)` observes `y[1] = 5.0` instead of `1.0`, and `decondition(f([1.0, 2.0]), @varname(y[1]))` draws `y[1]`. `decondition(m)` without names also makes argument observations latent. The model body sees a copy of the argument with the bound values written in; the caller's argument is unchanged.
 
-Whether an argument entry is observed is decided when the model is constructed, from the value passed: an entry that is not `missing` stays observed if the body sets it to `missing`, so its tilde-statement throws an `ArgumentError`, where the value at the tilde-statement previously decided. The tilde-statement still observes the value that the body holds, so `y = log.(y)` before `y ~ D` observes the transformed data.
+Whether an argument entry is observed is decided when the model is constructed, from the value passed: an entry that is not `missing` stays observed if the body sets it to `missing`, so its tilde-statement throws an `ArgumentError`, where the value at the tilde-statement previously decided. The tilde-statement still observes the value that the body holds, so `y = log.(y)` before `y ~ D` observes the transformed data. The rule that a whole argument passed as `missing` is drawn even when the body assigns it first now applies to each entry: for `x = [1.0, missing]`, `x[2] = 0.5` before `x[2] ~ D` draws `x[2]` rather than observing `0.5`.
 
 `contextualize` keeps a model's bindings, moving them with the model's prefix when the new context changes it.
 

@@ -1317,6 +1317,7 @@ end
     x[2] = missing
     return x[2] ~ Normal(m)
 end
+@model tilde_filled(x) = (x[2] = 0.5; x[1] ~ Normal(); x[2] ~ Normal())
 @testset "argument roles follow the value passed to the model" begin
     rebound = tilde_rebound([missing, 1.0, 2.0])
     @test keys(rand(rebound)) == [@varname(m), @varname(x[1])]
@@ -1325,6 +1326,8 @@ end
     @test_throws "holds `missing`" rand(tilde_extended([1.0]))
     overwritten = tilde_overwritten(Union{Missing,Float64}[1.0, 2.0])
     @test_throws "holds `missing`" rand(overwritten)
+    # An entry passed as `missing` is drawn over a value the body assigns.
+    @test keys(rand(tilde_filled(Union{Missing,Float64}[1.0, missing]))) == [@varname(x[2])]
 end
 
 @model binding_leaf(x=missing) = (x ~ Normal(); x)
