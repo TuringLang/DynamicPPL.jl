@@ -940,13 +940,7 @@ function _unbind(::Type{CF}, model::Model, names...) where {CF<:ConditionOrFix}
     values = _remove(
         _cut_markers(model, values, removed), removed, k -> prefix(model.context, k)
     )
-    beyond = _beyond_arguments(model, removed)
-    return _with_role(model, CF, values, _merge_in_submodels(in_submodels, beyond))
-end
-# An argument is never a submodel's address, so a removal within one concerns only markers.
-_beyond_arguments(::Model, all::AllAddresses) = all
-function _beyond_arguments(model::Model, removed::VarNamedTuple)
-    return VarNamedTuple(Base.structdiff(removed.data, NamedTuple{args_on_lhs(model)}))
+    return _with_role(model, CF, values, _merge_in_submodels(in_submodels, removed))
 end
 _removal(name::Symbol) = VarName{name}() => true
 _removal(name::VarName) = name => true
@@ -968,15 +962,59 @@ end
 _unblock(pt::VarNamedTuples.PartialTuple) = VarNamedTuples._map_slots(_unblock, pt)
 
 # Add the removed addresses `new` to `old`: one around earlier ones replaces them, and one that
-# an earlier one covers adds nothing.
+# an earlier one covers adds nothing. Types follow the input types: evaluation runs this.
 _merge_in_submodels(old::VarNamedTuple, ::VarNamedTuple{()}) = old
 _merge_in_submodels(::VarNamedTuple{()}, new::VarNamedTuple) = new
 _merge_in_submodels(old::VarNamedTuple{()}, ::VarNamedTuple{()}) = old
 _merge_in_submodels(::AllAddresses, ::Union{VarNamedTuple,AllAddresses}) = AllAddresses()
 _merge_in_submodels(::VarNamedTuple, ::AllAddresses) = AllAddresses()
-function _merge_in_submodels(old::VarNamedTuple, new::VarNamedTuple)
-    new = _without(new, k -> _covers(old, k))
-    return merge(_without(old, k -> _covers(new, k)), new)
+_merge_in_submodels(old::VarNamedTuple, new::VarNamedTuple) = _merge_masks(old, new)
+_merge_masks(old, new) = merge(old, new)
+# A removal holds `true` (converted to its template's eltype) at its address, which covers
+# every address below it. `old` stays itself where it covers `new`: models compare their
+# bindings by identity.
+_merge_masks(::Real, new) = true
+_merge_masks(old, ::Real) = _covers_all(old) ? old : true
+_merge_masks(::Real, ::Real) = true
+_covers_all(node) = node isa Real
+# A growable array spans only the positions removed so far.
+function _covers_all(pa::VarNamedTuples.PartialArray)
+    pa.data isa VarNamedTuples.GrowableArray && return false
+    return all(i -> pa.mask[i] && _covers_all(pa.data[i]), eachindex(pa.mask))
+end
+@generated function _merge_masks(old::VarNamedTuple{A}, new::VarNamedTuple{B}) where {A,B}
+    names = (A..., filter(!in(A), B)...)
+    fields = map(names) do k
+        k in B || return :(old.data.$k)
+        return k in A ? :(_merge_masks(old.data.$k, new.data.$k)) : :(new.data.$k)
+    end
+    return :(VarNamedTuple(NamedTuple{$names}(($(fields...),))))
+end
+function _merge_masks(old::VarNamedTuples.PartialTuple, new::VarNamedTuples.PartialTuple)
+    slots = map(old.data, new.data) do o, n
+        o.isset && n.isset || return o.isset ? o : n
+        return VarNamedTuples.TupleSlot(_merge_masks(o.value, n.value))
+    end
+    return VarNamedTuples.PartialTuple(slots)
+end
+function _merge_masks(old::VarNamedTuples.PartialArray, new::VarNamedTuples.PartialArray)
+    extent = map(max, size(old.mask), size(new.mask))
+    old = VarNamedTuples.grow_to_indices!!(old, extent...)
+    new = VarNamedTuples.grow_to_indices!!(new, extent...)
+    size(old.mask) == size(new.mask) ||
+        throw(ArgumentError("removals index the same array with different shapes"))
+    data = similar(new.data, promote_type(eltype(old.data), eltype(new.data)))
+    mask = map(|, old.mask, new.mask)
+    for i in eachindex(mask)
+        mask[i] || continue
+        e = if old.mask[i] && new.mask[i]
+            _merge_masks(old.data[i], new.data[i])
+        else
+            old.mask[i] ? old.data[i] : new.data[i]
+        end
+        data = BangBang.setindex!!(data, e, i)
+    end
+    return VarNamedTuples.PartialArray(data, mask)
 end
 
 # Remove the values that `removed` covers. A value it reaches in part throws rather than

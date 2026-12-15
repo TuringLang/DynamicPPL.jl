@@ -253,6 +253,10 @@ end
 
         vnt = rand(g(missing))
         @test Set(keys(vnt)) == Set([@varname(a.x), @varname(a.y)])
+        # Without a prefix the child shares the parent's names, removals included.
+        @model second(x) = x[2] ~ Normal()
+        @model first(x) = (x[1] ~ Normal(); s ~ to_submodel(second([missing, x[2]]), false))
+        @test keys(rand(decondition(first([1.0, 2.0]), @varname(x[2])))) == [@varname(x[2])]
     end
 
     @testset "binding one element of a child's array argument" begin
@@ -468,6 +472,11 @@ end
             # Evaluation copies an argument before writing draws into it.
             @test caller == data
         end
+        # A removal around an earlier one replaces it.
+        twice = decondition(
+            decondition(schools(data), @varname(a[2].y[1])), @varname(a[2].y)
+        )
+        @test Set(keys(rand(twice))) ⊇ Set([@varname(a[2].y[1]), @varname(a[2].y[2])])
         @model whole(y) = y ~ product_distribution([Normal(), Normal()])
         @model function wholes(data)
             a = Vector{Any}(undef, length(data))

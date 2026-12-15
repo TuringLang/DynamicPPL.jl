@@ -217,12 +217,8 @@ function inherit_bindings(
         child,
         merge(inside.conditioned, conditioned),
         merge(inside.fixed, fixed),
-        _merge_in_submodels(
-            _beyond_arguments(child, removed.deconditioned), own.in_submodels.deconditioned
-        ),
-        _merge_in_submodels(
-            _beyond_arguments(child, removed.unfixed), own.in_submodels.unfixed
-        ),
+        _merge_in_submodels(removed.deconditioned, own.in_submodels.deconditioned),
+        _merge_in_submodels(removed.unfixed, own.in_submodels.unfixed),
     )
     return to_submodel(model, AutoPrefix)
 end
