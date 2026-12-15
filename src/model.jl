@@ -1306,16 +1306,21 @@ const _Partial = Union{
 _cut(node, cut, arg) = node
 _cut(::FromArgument, cut, arg) = nothing
 _cut(::FromArgument, cut::_Partial, arg) = _cut(_markers(arg), cut, arg)
+function _cut(::FromArgument, cut::VarNamedTuples.PartialArray, arg::AbstractArray)
+    return _cut!!(_fill_markers(arg), fill!(similar(arg, Bool), true), cut, arg)
+end
 function _cut(node::VarNamedTuples.PartialArray, cut, arg)
+    return _cut!!(copy(node.data), copy(node.mask), cut, arg)
+end
+function _cut!!(data, mask, cut, arg)
     cut isa VarNamedTuples.PartialArray &&
-        ndims(cut) != ndims(node) &&
+        ndims(cut) != ndims(mask) &&
         throw(
             ArgumentError(
-                "a removal indexes an argument array of $(ndims(node)) dimensions with " *
+                "a removal indexes an argument array of $(ndims(mask)) dimensions with " *
                 "$(ndims(cut)) indices; pass an `@of`/`of` template of the argument's shape",
             ),
         )
-    data, mask = copy(node.data), copy(node.mask)
     for i in CartesianIndices(mask)
         mask[i] || continue
         c = _cut_at(cut, i)
