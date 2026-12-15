@@ -1143,7 +1143,8 @@ function _binding_template(model::Model, vn::VarName, template::NamedTuple)
     for values in model.bindings.values
         haskey(values.data, name) || continue
         node = values.data[name]
-        node isa FromArgument && continue
+        # Markers stand for the argument, whose eltype sets the precision of its entries.
+        _marked(node) && continue
         # A growable node spans only the positions bound so far, so it cannot size others.
         node isa VarNamedTuples.PartialArray &&
             node.data isa VarNamedTuples.GrowableArray || return _skip_prefix(model, node)

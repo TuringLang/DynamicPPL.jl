@@ -1192,6 +1192,8 @@ end
     @test conditioned(absent)[@varname(x[1])] == 5.0
     @test keys(rand(decondition(absent, @varname(x[1])))) ==
         [@varname(x[1]), @varname(x[2])]
+    narrow = decondition(absent_entries(Float32[1, 2]), @varname(x[1]))
+    @test_throws "not exactly representable" condition(narrow, @varname(x[1]) => 0.1)
 end
 
 @model fixed_size() = x ~ MvNormal(zeros(2), I)
