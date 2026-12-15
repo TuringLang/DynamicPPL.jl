@@ -248,16 +248,15 @@ end
 
 # Markers stand for the model's own arguments, which its submodels do not see.
 function _without_markers(model::Model, values::VarNamedTuple)
-    return _without_markers(model, values, Val(args_on_lhs(model)))
-end
-_without_markers(::Model, values::VarNamedTuple, ::Val{()}) = values
-function _without_markers(model::Model, values::VarNamedTuple, ::Val{syms}) where {syms}
-    sym = first(syms)
-    rest = _without_markers(model, values, Val(Base.tail(syms)))
-    haskey(rest.data, sym) || return rest
-    node = _unmarked(rest.data[sym], arguments(model)[sym])
-    data = Base.structdiff(rest.data, NamedTuple{(sym,)})
-    return VarNamedTuple(node === nothing ? data : merge(data, NamedTuple{(sym,)}((node,))))
+    return _map_arguments(model, values) do values, vn, arg
+        sym = AbstractPPL.getsym(vn)
+        haskey(values.data, sym) || return values
+        node = _unmarked(values.data[sym], arg)
+        data = Base.structdiff(values.data, NamedTuple{(sym,)})
+        return VarNamedTuple(
+            node === nothing ? data : merge(data, NamedTuple{(sym,)}((node,)))
+        )
+    end
 end
 _unmarked(node, arg) = _cut(node, true, arg)
 _unmarked(::VarNamedTuples.PartialArray{FromArgument}, arg) = nothing

@@ -545,9 +545,10 @@ VarNamedTuple
 ```
 """
 function conditioned(model::Model)
-    values = _resolve_markers(
-        model, model.bindings.values.conditioned, Val(args_on_lhs(model))
-    )
+    values = _map_arguments(model, model.bindings.values.conditioned) do values, vn, arg
+        node = _node_at(values, vn)
+        return node === nothing ? values : setindex!!(values, _resolve(node, arg), vn)
+    end
     return _prefix_values(values, last(extract_prefixes(model.context)))
 end
 
@@ -829,17 +830,16 @@ function _role_bindings(model::Model, ::Type{CF}) where {CF}
     bound, removed = _role(CF)
     return values[bound], in_submodels[removed]
 end
-function _with_role(model::Model, ::Type{CF}, values, in_submodels) where {CF}
-    bound, removed = _role(CF)
-    (; bindings) = model
-    return _rebuild(
-        model;
-        bindings=(;
-            values=merge(bindings.values, NamedTuple{(bound,)}((values,))),
-            in_submodels=merge(
-                bindings.in_submodels, NamedTuple{(removed,)}((in_submodels,))
-            ),
-        ),
+function _with_role(
+    model::Model, ::Type{CF}, values, in_submodels
+) where {CF<:Union{Condition,Fix}}
+    old = model.bindings
+    return _with_bindings(
+        model,
+        CF === Condition ? values : old.values.conditioned,
+        CF === Fix ? values : old.values.fixed,
+        CF === Condition ? in_submodels : old.in_submodels.deconditioned,
+        CF === Fix ? in_submodels : old.in_submodels.unfixed,
     )
 end
 
@@ -857,17 +857,15 @@ end
 # `merge` widens an array of markers and bound values to `Any`; a `Union` with the argument's
 # eltype keeps evaluation inferred.
 function _narrow_markers(model::Model, values::VarNamedTuple)
-    for sym in args_on_lhs(model)
-        vn = VarName{sym}()
-        node, E = _node_at(values, vn), eltype(arguments(model)[sym])
-        node isa VarNamedTuples.PartialArray{Any} || continue
-        T = Union{FromArgument,E}
-        all(i -> !node.mask[i] || node.data[i] isa T, eachindex(node.mask)) || continue
+    return _map_arguments(model, values) do values, vn, arg
+        node = _node_at(values, vn)
+        node isa VarNamedTuples.PartialArray{Any} || return values
+        T = Union{FromArgument,eltype(arg)}
+        all(i -> !node.mask[i] || node.data[i] isa T, eachindex(node.mask)) || return values
         data = similar(node.data, T)
         foreach(i -> node.mask[i] && (data[i] = node.data[i]), eachindex(node.mask))
-        values = setindex!!(values, VarNamedTuples.PartialArray(data, node.mask), vn)
+        return setindex!!(values, VarNamedTuples.PartialArray(data, node.mask), vn)
     end
-    return values
 end
 
 # A `NamedTuple` bound at a variable, record or submodel address binds its fields, as
@@ -1262,38 +1260,41 @@ function _set_observed!!(vnt, x, vn, template)
 end
 _fill_markers(x::AbstractArray) = fill!(similar(x, FromArgument), FromArgument())
 
-# Split the argument markers in `values` that `edit` reaches in part into markers for the
-# entries, less those `edit` covers, so that `_remove` and `merge` meet no marker in part.
-# Types follow the input types: evaluation runs this.
+function _map_arguments(f, model::Model, values::VarNamedTuple)
+    return _map_arguments(f, model, values, Val(args_on_lhs(model)))
+end
+_map_arguments(f, ::Model, values::VarNamedTuple, ::Val{()}) = values
+function _map_arguments(f, model::Model, values::VarNamedTuple, ::Val{syms}) where {syms}
+    values = _map_arguments(f, model, values, Val(Base.tail(syms)))
+    sym = first(syms)
+    return f(values, VarName{sym}(), arguments(model)[sym])
+end
+
+# Split partially reached argument markers so `_remove` and `merge` meet only whole markers.
 function _cut_markers(model::Model, values::VarNamedTuple, edit::VarNamedTuple)
-    return _cut_markers(model, values, edit, Val(args_on_lhs(model)))
+    return _map_arguments(model, values) do values, vn, arg
+        optic = AbstractPPL.varname_to_optic(vn)
+        node, cut = _path_node(values, optic), _path_node(edit, optic)
+        return if node !== nothing && cut isa _Partial
+            setindex!!(values, _cut(node, cut, arg), vn)
+        else
+            values
+        end
+    end
 end
 function _cut_markers(
     ::Model, values::VarNamedTuple, ::Union{VarNamedTuple{()},AllAddresses}
 )
     return values
 end
-_cut_markers(::Model, values::VarNamedTuple, ::VarNamedTuple, ::Val{()}) = values
-function _cut_markers(model::Model, values, edit, ::Val{syms}) where {syms}
-    sym = first(syms)
-    vn = VarName{sym}()
-    optic = AbstractPPL.varname_to_optic(vn)
-    node, cut = _path_node(values, optic), _path_node(edit, optic)
-    if node !== nothing && cut isa _Partial
-        values = setindex!!(values, _cut(node, cut, arguments(model)[sym]), vn)
-    end
-    return _cut_markers(model, values, edit, Val(Base.tail(syms)))
-end
 # A binding of a whole argument replaces the markers left in it, which `merge` would reject
 # as values set inside it.
 function _drop_markers(model::Model, values::VarNamedTuple, new::VarNamedTuple)
-    for sym in args_on_lhs(model)
-        vn = VarName{sym}()
-        _covers(new, vn) || continue
-        _only_markers(_path_node(values, AbstractPPL.varname_to_optic(vn))) || continue
-        values = subset(values, filter(k -> !subsumes(vn, k), keys(values)))
+    return _map_arguments(model, values) do values, vn, arg
+        _covers(new, vn) || return values
+        _only_markers(_path_node(values, AbstractPPL.varname_to_optic(vn))) || return values
+        return subset(values, filter(k -> !subsumes(vn, k), keys(values)))
     end
-    return values
 end
 _only_markers(node) = node isa FromArgument
 function _only_markers(pa::VarNamedTuples.PartialArray)
@@ -1406,16 +1407,6 @@ function _apart(node::VarNamedTuples.PartialArray, cut::VarNamedTuples.PartialAr
         c = node.mask[i] ? _cut_at(cut, i) : nothing
         c === nothing || _apart(node.data[i], c)
     end
-end
-# Replace the markers of each argument in `syms` by its values.
-_resolve_markers(::Model, values::VarNamedTuple, ::Val{()}) = values
-function _resolve_markers(model::Model, values::VarNamedTuple, ::Val{syms}) where {syms}
-    sym = first(syms)
-    vn = VarName{sym}()
-    node = _node_at(values, vn)
-    node === nothing ||
-        (values = setindex!!(values, _resolve(node, arguments(model)[sym]), vn))
-    return _resolve_markers(model, values, Val(Base.tail(syms)))
 end
 # Only entries with markers read the argument, which may lack those bound explicitly.
 _resolve(node, arg) = node
