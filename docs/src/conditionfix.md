@@ -343,6 +343,7 @@ released = decondition(bound_child, @varname(z[1:2].x))
 
 A parent resolves its removals itself, without the shapes of a child's arguments.
 To remove `@varname(a.y[end])` within a child argument `y`, pass a template such as `@of(a = (y = of(Array, 3),))`; within an array of submodels, which a template cannot describe, name the positions.
+A literal range needs the template too where it must remove a whole observation: without one, `@varname(a.y[1:3])` cannot show that it covers all of `y ~ MvNormal(...)`, which then throws as partly deconditioned.
 
 `decondition` also makes argument observations latent, whole or by element.
 On a single multivariate tilde-statement, such as `y ~ MvNormal(...)`, removing one observed element throws when the statement runs, since it would be partly observed.
