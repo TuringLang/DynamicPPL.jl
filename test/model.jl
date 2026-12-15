@@ -157,10 +157,10 @@ const GDEMO_DEFAULT = DynamicPPL.TestUtils.demo_assume_observe_literal()
             expected_values = @vnt begin
                 y := 2
             end
-            @test condition(model, (y=2,)).bindings.observed == expected_values
-            @test condition(model; y=2).bindings.observed == expected_values
-            @test condition(model; y=2).bindings.observed == expected_values
-            @test (model | (y=2,)).bindings.observed == expected_values
+            @test condition(model, (y=2,)).bindings.values.observed == expected_values
+            @test condition(model; y=2).bindings.values.observed == expected_values
+            @test condition(model; y=2).bindings.values.observed == expected_values
+            @test (model | (y=2,)).bindings.values.observed == expected_values
             conditioned_model = condition(model, (y=2,))
             @test keys(VarInfo(conditioned_model)) == [@varname(x)]
         end
@@ -170,11 +170,12 @@ const GDEMO_DEFAULT = DynamicPPL.TestUtils.demo_assume_observe_literal()
             expected_values = @vnt begin
                 y := 2
             end
-            @test condition(model, Dict(@varname(y) => 2)).bindings.observed ==
+            @test condition(model, Dict(@varname(y) => 2)).bindings.values.observed ==
                 expected_values
-            @test condition(model, @varname(y) => 2).bindings.observed == expected_values
-            @test (model | (@varname(y) => 2,)).bindings.observed == expected_values
-            @test (model | (@varname(y) => 2)).bindings.observed == expected_values
+            @test condition(model, @varname(y) => 2).bindings.values.observed ==
+                expected_values
+            @test (model | (@varname(y) => 2,)).bindings.values.observed == expected_values
+            @test (model | (@varname(y) => 2)).bindings.values.observed == expected_values
             conditioned_model = condition(model, Dict(@varname(y) => 2))
             @test keys(VarInfo(conditioned_model)) == [@varname(x)]
 
@@ -185,7 +186,7 @@ const GDEMO_DEFAULT = DynamicPPL.TestUtils.demo_assume_observe_literal()
             end
             @test condition(
                 model, (@varname(x) => 1, @varname(y) => 2)
-            ).bindings.observed == expected_values
+            ).bindings.values.observed == expected_values
             conditioned_model = condition(model, (@varname(x) => 1, @varname(y) => 2))
             @test keys(VarInfo(conditioned_model)) == []
         end
@@ -197,10 +198,10 @@ const GDEMO_DEFAULT = DynamicPPL.TestUtils.demo_assume_observe_literal()
             end
             @test condition(model, (@vnt begin
                 y := 2
-            end)).bindings.observed == expected_values
+            end)).bindings.values.observed == expected_values
             @test (model | (@vnt begin
                 y := 2
-            end)).bindings.observed == expected_values
+            end)).bindings.values.observed == expected_values
         end
 
         @testset "deconditioning" begin

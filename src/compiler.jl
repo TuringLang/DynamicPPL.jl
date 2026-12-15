@@ -137,15 +137,15 @@ Return `true` if `decondition` has removed the argument observation at `vn` and 
 """
 function isdeconditioned(model::Model, vn::VarName)
     vn = prefix(model.context, vn)
-    (; observed, deconditioned) = model.bindings
-    if _covers(deconditioned, vn)
+    observed, drops = _role_bindings(model, Condition)
+    if _covers(drops, vn)
         overlaps(observed, vn) || return true
         VarNamedTuples.covers(observed, vn) || throw(_partly_bound(vn))
         return false
     end
     incomplete(m) = !VarNamedTuples.covers(observed, m)
-    _reaches(deconditioned, vn) &&
-        any(incomplete, _marked_below(deconditioned, vn)) &&
+    _reaches(drops, vn) &&
+        any(incomplete, _dropped_below(drops, vn)) &&
         throw(
             ArgumentError(
                 "`$vn` is partly deconditioned: one tilde-statement cannot mix observed and latent positions",
@@ -159,7 +159,7 @@ end
 @inline function _ismissing_at_tilde(model::Model, vn::VarName, live)
     live === missing && return true
     return _allmissing(live) &&
-           !overlaps(model.bindings.observed, prefix(model.context, vn))
+           !overlaps(model.bindings.values.observed, prefix(model.context, vn))
 end
 # A non-empty container whose entries are all `missing` is `missing` as a whole. The type
 # check avoids reading arrays that cannot hold `missing`, whose entries may be unassigned.
@@ -170,13 +170,15 @@ function _allmissing(x::Union{AbstractArray,Tuple,NamedTuple})
 end
 
 # `vn` is the name at the tilde-statement; bindings are keyed by its prefixed form.
-hasconditioned(model::Model, vn::VarName) = _isbound(model.bindings.observed, model, vn)
-hasfixed(model::Model, vn::VarName) = _isbound(model.bindings.fixed, model, vn)
+function hasconditioned(model::Model, vn::VarName)
+    return _isbound(model.bindings.values.observed, model, vn)
+end
+hasfixed(model::Model, vn::VarName) = _isbound(model.bindings.values.fixed, model, vn)
 function getconditioned(model::Model, vn::VarName)
-    return _bound_value(model.bindings.observed[prefix(model.context, vn)])
+    return _bound_value(model.bindings.values.observed[prefix(model.context, vn)])
 end
 function getfixed(model::Model, vn::VarName)
-    return _bound_value(model.bindings.fixed[prefix(model.context, vn)])
+    return _bound_value(model.bindings.values.fixed[prefix(model.context, vn)])
 end
 
 # An argument supplies whatever its binding leaves unbound, so only a complete binding binds
