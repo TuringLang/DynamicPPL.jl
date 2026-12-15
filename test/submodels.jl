@@ -403,13 +403,16 @@ end
             return @allocations logjoint(model, (;))
         end
         @test allocations(40) <= 2.5 * allocations(20)
-        # A removal reaches every child, including those beyond the extent of its index.
-        for (vn, latent) in
-            ((@varname(x[2].b), 2:2), (@varname(x[2:3]), 2:3), (@varname(x[:]), 1:3))
-            released = decondition(many_outer(3), vn)
+        # A removal reaches every child it names; `:` needs the template that `condition`
+        # would need.
+        of3 = @of(x = of(Array, 3))
+        for (vn, latent, template...) in
+            ((@varname(x[2].b), 2:2), (@varname(x[2:3]), 2:3), (@varname(x[:]), 1:3, of3))
+            released = decondition(many_outer(3), vn, template...)
             @test Set(keys(rand(released))) ==
                 Set([[@varname(x[i].a) for i in 1:3]; [@varname(x[i].b) for i in latent]])
         end
+        @test_throws "no template" decondition(many_outer(3), @varname(x[:]))
     end
 
     @testset "removing a child's argument observation below an indexed prefix" begin
@@ -439,7 +442,7 @@ end
         data = [[1.0, 2.0], [3.0, 4.0]]
         for (vn, parts) in (
             (@varname(a[1:2].y[2]), (@varname(a[1].y[2]), @varname(a[2].y[2]))),
-            (@varname(a[:].y), (@varname(a[1].y), @varname(a[2].y))),
+            (@varname(a[[1, 2]].y), (@varname(a[1].y), @varname(a[2].y))),
         )
             caller = deepcopy(data)
             model = decondition(schools(caller), vn)
@@ -464,31 +467,34 @@ end
 
     @testset "index forms that a submodel address cannot resolve" begin
         data = [[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]]
+        # As for `condition`, `begin`, `end`, `:` and `CartesianIndex` need the shape that
+        # only a template gives, including within a child's argument.
         unresolved = (
             @varname(a[end].y[1]),
             @varname(a[begin:2].y[1]),
-            @varname(a[[true, false, true]].y[2]),
             @varname(a[end]),
+            @varname(a[:].y),
             @varname(a[CartesianIndex(2)].y[1]),
             @varname(a[[CartesianIndex(2)]].y[1]),
+            @varname(a[[1, 3]].y[end]),
         )
         for vn in unresolved, remove in (decondition, unfix)
-            @test_throws "cannot be matched to the submodel" rand(remove(schools(data), vn))
+            @test_throws ArgumentError remove(schools(data), vn)
         end
         @test_throws "need the shape" condition(schools(data), @varname(a[end].α) => 0.5)
-        # Within the child's argument, `end` and masks resolve against the argument.
+        # A mask selects positions as it does for `condition`.
         latent_ys(model) = Set(filter(k -> occursin(".y", string(k)), keys(rand(model))))
-        @test latent_ys(decondition(schools(data), @varname(a[[1, 3]].y[end]))) ==
-            Set([@varname(a[1].y[2]), @varname(a[3].y[2])])
+        @test latent_ys(
+            decondition(schools(data), @varname(a[[true, false, true]].y[2]))
+        ) == Set([@varname(a[1].y[2]), @varname(a[3].y[2])])
         @test latent_ys(decondition(schools(data), @varname(a[2].y[[true, false]]))) ==
             Set([@varname(a[2].y[1])])
         cells = [[1.0, 2.0] for i in 1:2, j in 1:2]
-        for vn in (@varname(a[3].y[1]), @varname(a[1, CartesianIndex(2)].y[1]))
-            @test_throws "cannot be matched to the submodel" rand(
-                decondition(grid(cells), vn)
-            )
-        end
-        @test latent_ys(decondition(grid(cells), @varname(a[:, 2].y[1]))) ==
+        # A linear index into a matrix of submodels names none of them.
+        @test_throws "1-dimensional indices" rand(
+            decondition(grid(cells), @varname(a[3].y[1]))
+        )
+        @test latent_ys(decondition(grid(cells), @varname(a[1:2, 2].y[1]))) ==
             Set([@varname(a[1, 2].y[1]), @varname(a[2, 2].y[1])])
     end
 

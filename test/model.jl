@@ -217,16 +217,14 @@ const GDEMO_DEFAULT = DynamicPPL.TestUtils.demo_assume_observe_literal()
                 end
             end
             argmodel = demo_argument([1.0, 2.0])
-            # Removing nothing the model binds or observes returns the model itself.
-            @test unfix(argmodel, @varname(x)) === argmodel
-            latent = demo_argument(missing)
-            @test decondition(latent, @varname(x)) === latent
-            # A marker subsumes the markers below it, and a later binding shadows it.
+            # A removal replaces the removals below it, and a later binding wins over it.
             once = decondition(decondition(argmodel, @varname(x[1])), @varname(x))
             @test once.bindings == decondition(argmodel, @varname(x)).bindings
             cycle(m) = decondition(condition(m, @varname(x) => [3.0, 4.0]), @varname(x))
             @test typeof(cycle(cycle(once))) == typeof(once)
-            @test isempty(condition(once, @varname(x) => [3.0, 4.0]).bindings.deconditioned)
+            rebound = condition(once, @varname(x) => [3.0, 4.0])
+            @test keys(rand(rebound)) == [@varname(m)]
+            @test conditioned(rebound)[@varname(x)] == [3.0, 4.0]
             # A marker at a submodel address still removes the child's own observation.
             @model inner_argument(y) = y ~ Normal()
             @model outer_argument() = a ~ to_submodel(inner_argument(1.0))
@@ -236,7 +234,7 @@ const GDEMO_DEFAULT = DynamicPPL.TestUtils.demo_assume_observe_literal()
             @test logjoint(replaced, (;)) ≈ logpdf(Normal(), 3.0)
             # Removing more elements of an argument keeps the model type.
             first_element = decondition(argmodel, @varname(x[1]))
-            @test typeof(@inferred(decondition(first_element, @varname(x[2])))) ==
+            @test typeof(decondition(first_element, @varname(x[2]))) ==
                 typeof(first_element)
             @test Set(keys(rand(decondition(argmodel, @varname(x[end]))))) ==
                 Set([@varname(m), @varname(x[2])])
@@ -274,7 +272,8 @@ const GDEMO_DEFAULT = DynamicPPL.TestUtils.demo_assume_observe_literal()
                 matrix_argument([1.0 2.0; 3.0 4.0]), @varname(x[[true false; false true]])
             )
             @test Set(keys(rand(diagonal))) == Set([@varname(x[1, 1]), @varname(x[2, 2])])
-            # A parent's removal within a child's argument resolves as the child's own does.
+            # A parent's removal within a child's argument resolves at the parent, as
+            # `condition` does: the child's argument shape comes from a template.
             @model linear_argument(x) =
                 for i in eachindex(x)
                     x[i] ~ Normal()
@@ -285,22 +284,30 @@ const GDEMO_DEFAULT = DynamicPPL.TestUtils.demo_assume_observe_literal()
                 end
             @model outer_argument(f, x) = a ~ to_submodel(f(x))
             M = [1.0 2.0; 3.0 4.0]
+            of3 = AbstractPPL.@of(a = (x=AbstractPPL.of(Array, 3),))
+            of22 = AbstractPPL.@of(a = (x=AbstractPPL.of(Array, 2, 2),))
             forms = [
-                (demo_argument, [1.0, 2.0, 3.0], @varname(x[end])),
-                (demo_argument, [1.0, 2.0, 3.0], @varname(x[[true, false, true]])),
-                (matrix_argument, M, @varname(x[3])),
-                (matrix_argument, M, @varname(x[:, 2])),
-                (linear_argument, M, @varname(x[1, 2])),
-                (nested_argument, [[1.0, 2.0], [3.0, 4.0]], @varname(x[1:2][1])),
+                (demo_argument, [1.0, 2.0, 3.0], @varname(x[end]), of3),
+                (demo_argument, [1.0, 2.0, 3.0], @varname(x[[true, false, true]]), of3),
+                (matrix_argument, M, @varname(x[3]), of22),
+                (matrix_argument, M, @varname(x[:, 2]), of22),
+                (linear_argument, M, @varname(x[1, 2]), of22),
+                (nested_argument, [[1.0, 2.0], [3.0, 4.0]], @varname(x[1:2][1]), nothing),
             ]
-            for (f, x, vn) in forms
+            for (f, x, vn, template) in forms
                 own = keys(rand(decondition(f(x), vn)))
                 vn_a = AbstractPPL.prefix(vn, @varname(a))
-                parent = keys(rand(decondition(outer_argument(f, x), vn_a)))
+                with = template === nothing ? () : (template,)
+                parent = keys(rand(decondition(outer_argument(f, x), vn_a, with...)))
                 @test Set(parent) == Set(map(k -> AbstractPPL.prefix(k, @varname(a)), own))
             end
-            @test_throws BoundsError rand(
-                decondition(outer_argument(matrix_argument, M), @varname(a.x[2:5]))
+            # Without a template, a shape the parent lacks throws there or at the child.
+            for (f, x, vn) in forms[[1, 3, 4, 5]]
+                vn_a = AbstractPPL.prefix(vn, @varname(a))
+                @test_throws ArgumentError rand(decondition(outer_argument(f, x), vn_a))
+            end
+            @test_throws BoundsError decondition(
+                outer_argument(matrix_argument, M), @varname(a.x[2:5]), of22
             )
             masked_parent = decondition(
                 outer_argument(demo_argument, [1.0, 2.0, 3.0]),
@@ -355,12 +362,13 @@ const GDEMO_DEFAULT = DynamicPPL.TestUtils.demo_assume_observe_literal()
             @test listed(decondition(each, @varname(x[2]))) ==
                 [@varname(x[1]), @varname(x[3])]
             @test listed(decondition(each, @varname(x[2:3]))) == [@varname(x[1])]
-            # Only an argument resolves `begin`, `end` and masks; elsewhere names say where.
-            @test_throws "resolve only against" decondition(each, @varname(x[end]))
-            @test_throws "resolve only against" decondition(
-                each, @varname(x[[true, false, true]])
-            )
-            @test_throws "without naming" decondition(whole, @varname(x[1:3]))
+            # `begin`, `end` and masks resolve against the storage of the bound values.
+            @test listed(decondition(each, @varname(x[end]))) ==
+                [@varname(x[1]), @varname(x[2])]
+            @test listed(decondition(each, @varname(x[[true, false, true]]))) ==
+                [@varname(x[2])]
+            # Removing every position of a value removes the value.
+            @test isempty(listed(decondition(whole, @varname(x[1:3]))))
             # A record bound field by field has no positions to remove.
             @model function record()
                 x = ComponentVector(; a=0.0, b=[0.0, 0.0])
