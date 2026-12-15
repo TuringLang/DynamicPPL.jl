@@ -781,7 +781,7 @@ function prefix(model::Model, ::Val{sym}) where {sym}
     return contextualize(model, PrefixContext(VarName{sym}(), model.context))
 end
 function prefix(model::Model, x)
-    return contextualize(model, PrefixContext(VarName{Symbol(x)}(), model.context))
+    return prefix(model, VarName{Symbol(x)}())
 end
 
 """
