@@ -897,6 +897,7 @@ function _check_binding(::Type{CF}, model::Model, new::VarNamedTuple) where {CF}
     other = CF === Fix ? model.bindings.values.conditioned : model.bindings.values.fixed
     mapreduce(&, new; init=true) do (vn, value)
         name = _unprefixed(model, vn)
+        # Only user values reach here: argument observations are markers, never `missing`.
         _hasmissing(value) && _throw_binding(
             vn,
             ": a binding cannot hold `missing` or `nothing`; use `",
