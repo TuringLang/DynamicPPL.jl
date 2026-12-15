@@ -285,6 +285,11 @@ end
             @test isempty(keys(rand(op(nt_outer(1.0), (s=(a=0.3,),)))))
             @test keys(rand(op(nt_record(), (r=(a=0.3,),)))) == [@varname(r.b)]
         end
+        @model nt_indexed() = (
+            s = Vector{Any}(undef, 2); s[2] ~ to_submodel(nt_inner(missing))
+        )
+        @test keys(rand(condition(nt_indexed(), @varname(s[2]) => (a=0.3,)))) ==
+            [@varname(s[2].y)]
     end
 
     @testset "submodel LHS cannot be an argument" begin

@@ -250,6 +250,8 @@ _values_below(values::VarNamedTuple, ::Nothing) = values
 function _values_below(values::VarNamedTuple, address::VarName)
     node = _path_node(values, AbstractPPL.varname_to_optic(address))
     node === nothing && return VarNamedTuple()
+    # Below an index a bound `NamedTuple` stays whole; its fields are the submodel's names.
+    node isa NamedTuple && return _as_fields(node)
     node isa VarNamedTuple || throw(
         ArgumentError(
             "`$address` is a submodel's address; bind the submodel's variables below it instead",
