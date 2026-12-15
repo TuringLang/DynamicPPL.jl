@@ -1109,10 +1109,11 @@ function _add_values(model, vnt, (vn, value)::Pair{<:VarName}, template)
     overlaps(vnt, vn) &&
         throw(ArgumentError("`$vn` occurs more than once in one binding call"))
     name = _unprefixed(model, vn)
+    arg = get(arguments(model), AbstractPPL.getsym(name), nothing)
     # An argument array holds its fields by position, as its markers do, so that `x.a` and
     # `x[1]` of a `ComponentVector` reach the same entries.
     _has_index(AbstractPPL.getoptic(vn)) ||
-        get(arguments(model), AbstractPPL.getsym(name), nothing) isa AbstractArray ||
+        arg isa AbstractArray ||
         return setindex!!(vnt, value, vn)
     optic = AbstractPPL.Property{AbstractPPL.getsym(name)}(AbstractPPL.getoptic(name))
     (
@@ -1132,7 +1133,13 @@ function _add_values(model, vnt, (vn, value)::Pair{<:VarName}, template)
                 "template with `@of`, or name the positions instead",
             ),
         )
-    value = _convert_exact(_eltype(root_template, AbstractPPL.getoptic(vn)), value, vn)
+    # An argument array sets the precision, as its markers may be the template.
+    T = if arg isa AbstractArray
+        _eltype(arg, AbstractPPL.getoptic(name))
+    else
+        _eltype(root_template, AbstractPPL.getoptic(vn))
+    end
+    value = _convert_exact(T, value, vn)
     new = templated_setindex!!(vnt, value, vn, root_template)
     _isexact(new[vn], value) || throw(
         ArgumentError("`$vn`: $(repr(value)) is not exactly representable in its storage"),
@@ -1147,8 +1154,11 @@ function _binding_template(model::Model, vn::VarName, template::NamedTuple)
     for values in model.bindings.values
         haskey(values.data, name) || continue
         node = values.data[name]
-        # Markers stand for the argument, whose eltype sets the precision of its entries.
-        _marked(node) && continue
+        node isa FromArgument && continue
+        # Markers keep the argument's array type, such as a `ComponentVector`'s fields.
+        node isa VarNamedTuples.PartialArray &&
+            FromArgument <: eltype(node) &&
+            return _skip_prefix(model, node.data)
         # A growable node spans only the positions bound so far, so it cannot size others.
         node isa VarNamedTuples.PartialArray &&
             node.data isa VarNamedTuples.GrowableArray || return _skip_prefix(model, node)
