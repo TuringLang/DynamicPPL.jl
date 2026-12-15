@@ -177,9 +177,9 @@ end
     inherit_bindings(parent::Model, right, vn::VarName)
 
 Return `right`, or for a submodel at `vn`, the submodel whose model also holds the bindings
-and ignored addresses of `parent`. Names are absolute: the child's own bindings take the
-prefix the child receives at `vn`, and `parent`'s ignored addresses apply to them. A parent binding cannot
-replace one of the child's, including its argument observations.
+and removals of `parent`. Names are absolute: the child's own bindings take the prefix the
+child receives at `vn`, and `parent`'s removals apply to them. A parent binding cannot replace
+one of the child's, including its argument observations.
 """
 inherit_bindings(::Model, right, ::VarName) = right
 function inherit_bindings(
@@ -196,26 +196,28 @@ function inherit_bindings(
         last(extract_prefixes(parent.context))
     end
     child = submodel.model
-    (; values, ignored, ignore_all) = parent.bindings
-    _check_namespace(values.observed, vn_prefix)
+    (; values, in_submodels, ignore_all) = parent.bindings
+    _check_namespace(values.conditioned, vn_prefix)
     _check_namespace(values.fixed, vn_prefix)
     own = prefix_cond_and_fixed_variables(child.bindings, vn_prefix)
     # Only the parent's removals within the child can reach the child's bindings.
-    removed = map(mask -> _below(mask, vn_prefix), ignored)
-    observed = _cut_markers(child, own.values.observed, removed.observed, vn_prefix)
-    observed = _remove(observed, removed.observed, ignore_all.observed)
-    fixed = _remove(own.values.fixed, removed.fixed, ignore_all.fixed)
+    removed = map(mask -> _below(mask, vn_prefix), in_submodels)
+    conditioned = _cut_markers(
+        child, own.values.conditioned, removed.deconditioned, vn_prefix
+    )
+    conditioned = _remove(conditioned, removed.deconditioned, ignore_all.conditioned)
+    fixed = _remove(own.values.fixed, removed.unfixed, ignore_all.fixed)
     inside = map(v -> _below(v, vn_prefix), values)
-    _check_disjoint(inside.observed, observed)
-    _check_disjoint(inside.observed, fixed)
-    _check_disjoint(inside.fixed, observed)
+    _check_disjoint(inside.conditioned, conditioned)
+    _check_disjoint(inside.conditioned, fixed)
+    _check_disjoint(inside.fixed, conditioned)
     _check_disjoint(inside.fixed, fixed)
     model = _with_bindings(
         child,
-        _merge_below(values.observed, observed, vn_prefix),
+        _merge_below(values.conditioned, conditioned, vn_prefix),
         _merge_below(values.fixed, fixed, vn_prefix),
-        _merge_ignored(ignored.observed, own.ignored.observed),
-        _merge_ignored(ignored.fixed, own.ignored.fixed),
+        _merge_in_submodels(in_submodels.deconditioned, own.in_submodels.deconditioned),
+        _merge_in_submodels(in_submodels.unfixed, own.in_submodels.unfixed),
         map((a, b) -> Val(_ignores_all(a) | _ignores_all(b)), ignore_all, own.ignore_all),
     )
     return to_submodel(model, AutoPrefix)
@@ -223,26 +225,27 @@ end
 
 # A function barrier: Julia 1.10 splits the small `Union` that `_merge_below` returns only
 # at a call, so building the `NamedTuple` inline leaves the submodel's type abstract.
-function _with_bindings(child::Model, observed, fixed, ignore_observed, ignore_fixed, all)
-    values = (; observed, fixed)
-    ignored = (;
-        observed=_ignored_unless(all.observed, ignore_observed),
-        fixed=_ignored_unless(all.fixed, ignore_fixed),
+function _with_bindings(child::Model, conditioned, fixed, deconditioned, unfixed, all)
+    values = (; conditioned, fixed)
+    in_submodels = (;
+        deconditioned=_in_submodels_unless(all.conditioned, deconditioned),
+        unfixed=_in_submodels_unless(all.fixed, unfixed),
     )
-    return _rebuild(child; bindings=(; values, ignored, ignore_all=all))
+    return _rebuild(child; bindings=(; values, in_submodels, ignore_all=all))
 end
 
 """
     prefix_cond_and_fixed_variables(bindings::NamedTuple, prefix)
 
-Prefix the conditioned and fixed values and the ignore masks in `bindings` with `prefix`,
+Prefix the conditioned and fixed values and the removals in `bindings` with `prefix`,
 a `VarName` or `nothing`.
 """
 prefix_cond_and_fixed_variables(bindings::NamedTuple, ::Nothing) = bindings
 function prefix_cond_and_fixed_variables(bindings::NamedTuple, vn_prefix::VarName)
     prefixed(group) = map(values -> _prefix_values(values, vn_prefix), group)
     return merge(
-        bindings, (; values=prefixed(bindings.values), ignored=prefixed(bindings.ignored))
+        bindings,
+        (; values=prefixed(bindings.values), in_submodels=prefixed(bindings.in_submodels)),
     )
 end
 _prefix_values(values::VarNamedTuple, ::Nothing) = values

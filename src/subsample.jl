@@ -648,7 +648,7 @@ function _unprefix_observation(context::AbstractParentContext, observation::VarN
 end
 
 function _conditioned_independent_observation(model::Model)
-    values = model.bindings.values.observed
+    values = model.bindings.values.conditioned
     length(values) == 1 || throw(
         ArgumentError(
             "the model must have exactly one fully conditioned variable; found $(collect(keys(values)))",

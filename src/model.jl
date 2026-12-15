@@ -151,9 +151,9 @@ function contextualize(model::Model, context::AbstractContext)
     old, new = last(extract_prefixes(model.context)), last(extract_prefixes(context))
     old == new && return _rebuild(model; context)
     rekey(values) = _prefix_values(_unprefix_values(values, old), new)
-    (; values, ignored) = model.bindings
+    (; values, in_submodels) = model.bindings
     bindings = merge(
-        model.bindings, (; values=map(rekey, values), ignored=map(rekey, ignored))
+        model.bindings, (; values=map(rekey, values), in_submodels=map(rekey, in_submodels))
     )
     return _rebuild(model; context, bindings)
 end
@@ -554,7 +554,9 @@ VarNamedTuple
 ```
 """
 function conditioned(model::Model)
-    return _resolve_markers(model, model.bindings.values.observed, Val(args_on_lhs(model)))
+    return _resolve_markers(
+        model, model.bindings.values.conditioned, Val(args_on_lhs(model))
+    )
 end
 
 """
@@ -807,40 +809,47 @@ end
 
 # ── Bindings ──────────────────────────────────────────────────────────────────
 
-# Per role, `values` holds what `condition` or `fix` bound, and `FromArgument` markers for
-# argument observations; `ignored` masks what `decondition` or `unfix` removed from submodels'
-# own bindings, and `ignore_all` records that every name was removed. A bound value wins over
-# both. All are keyed by `prefix(model.context, vn)`; no name is bound in both roles.
+# Bindings are keyed by `prefix(model.context, vn)`; no name is bound in both roles, and a
+# bound value wins over a removal.
 const NO_BINDINGS = (;
-    values=(; observed=VarNamedTuple(), fixed=VarNamedTuple()),
-    ignored=(; observed=VarNamedTuple(), fixed=VarNamedTuple()),
-    ignore_all=(; observed=Val(false), fixed=Val(false)),
+    # What `condition` and `fix` bound, and `FromArgument` markers for argument observations.
+    values=(; conditioned=VarNamedTuple(), fixed=VarNamedTuple()),
+    # `true` at each address whose submodel bindings `decondition` or `unfix` removed.
+    # Kept as removals: a submodel's own bindings exist only once the body builds it.
+    in_submodels=(; deconditioned=VarNamedTuple(), unfixed=VarNamedTuple()),
+    # Whether every name was removed.
+    ignore_all=(; conditioned=Val(false), fixed=Val(false)),
 )
 
-# The field that holds a role in `values`, `ignored` and `ignore_all`.
-_role(::Type{Condition}) = :observed
-_role(::Type{Fix}) = :fixed
+# The fields that hold a role: its values, then its removals in `in_submodels`.
+_role(::Type{Condition}) = (:conditioned, :deconditioned)
+_role(::Type{Fix}) = (:fixed, :unfixed)
 function _role_bindings(model::Model, ::Type{CF}) where {CF}
-    (; values, ignored, ignore_all) = model.bindings
-    return values[_role(CF)], ignored[_role(CF)], ignore_all[_role(CF)]
+    (; values, in_submodels, ignore_all) = model.bindings
+    bound, removed = _role(CF)
+    return values[bound], in_submodels[removed], ignore_all[bound]
 end
-function _with_role(model::Model, ::Type{CF}, values, ignored, all) where {CF}
-    role(group, x) = merge(group, NamedTuple{(_role(CF),)}((x,)))
+function _with_role(model::Model, ::Type{CF}, values, in_submodels, all) where {CF}
+    bound, removed = _role(CF)
     (; bindings) = model
     return _rebuild(
         model;
         bindings=(;
-            values=role(bindings.values, values),
-            ignored=role(bindings.ignored, _ignored_unless(all, ignored)),
-            ignore_all=role(bindings.ignore_all, all),
+            values=merge(bindings.values, NamedTuple{(bound,)}((values,))),
+            in_submodels=merge(
+                bindings.in_submodels,
+                NamedTuple{(removed,)}((_in_submodels_unless(all, in_submodels),)),
+            ),
+            ignore_all=merge(bindings.ignore_all, NamedTuple{(bound,)}((all,))),
         ),
     )
 end
 # A flag is a `Val`, not a `Bool`: as a type it keeps `conditioned` and submodel evaluation
-# inferred. Models that ignore every name must compare and hash alike, so the mask is then empty.
+# inferred. Models that remove every name must compare and hash alike, so the mask is then
+# empty.
 _ignores_all(::Val{B}) where {B} = B
-_ignored_unless(::Val{true}, ::VarNamedTuple) = VarNamedTuple()
-_ignored_unless(::Val{false}, ignored::VarNamedTuple) = ignored
+_in_submodels_unless(::Val{true}, ::VarNamedTuple) = VarNamedTuple()
+_in_submodels_unless(::Val{false}, in_submodels::VarNamedTuple) = in_submodels
 
 # Values enter a role only here, where every input is checked.
 _bind(::Type{<:ConditionOrFix}, model::Model, ::VarNamedTuple{()}) = model
@@ -848,9 +857,9 @@ function _bind(::Type{CF}, model::Model, new::VarNamedTuple) where {CF<:Conditio
     new = _bind_fields(model, new, nothing)
     _check_binding(CF, model, new)
     map(arg -> _check_argument_size(model, new, arg), Val.(args_on_lhs(model)))
-    old, ignored, all = _role_bindings(model, CF)
+    old, in_submodels, all = _role_bindings(model, CF)
     values = merge(_drop_markers(model, _cut_markers(model, old, new), new), new)
-    return _with_role(model, CF, values, ignored, all)
+    return _with_role(model, CF, values, in_submodels, all)
 end
 
 # A `NamedTuple` bound at a variable, record or submodel address binds its fields, as
@@ -879,7 +888,7 @@ _as_fields(value::NamedTuple) = VarNamedTuple(map(_as_fields, value))
 _as_fields(value::VarNamedTuple) = VarNamedTuple(map(_as_fields, value.data))
 
 function _check_binding(::Type{CF}, model::Model, new::VarNamedTuple) where {CF}
-    other = CF === Fix ? model.bindings.values.observed : model.bindings.values.fixed
+    other = CF === Fix ? model.bindings.values.conditioned : model.bindings.values.fixed
     mapreduce(&, new; init=true) do (vn, value)
         _hasmissing(value) && _throw_binding(
             vn,
@@ -932,9 +941,9 @@ function _unbind(::Type{CF}, model::Model, names...) where {CF<:ConditionOrFix}
     removed = _unblock(_make_condfix_values(model, map(_removal, names)...))
     foreach(vn -> _unprefixed(model, vn), keys(removed))
     map(arg -> _check_argument_size(model, removed, arg), Val.(args_on_lhs(model)))
-    values, ignored, all = _role_bindings(model, CF)
+    values, in_submodels, all = _role_bindings(model, CF)
     values = _remove(_cut_markers(model, values, removed), removed)
-    return _with_role(model, CF, values, _merge_ignored(ignored, removed), all)
+    return _with_role(model, CF, values, _merge_in_submodels(in_submodels, removed), all)
 end
 _removal(name::Symbol) = VarName{name}() => true
 _removal(name::VarName) = name => true
@@ -955,12 +964,12 @@ function _unblock(pa::VarNamedTuples.PartialArray)
 end
 _unblock(pt::VarNamedTuples.PartialTuple) = VarNamedTuples._map_slots(_unblock, pt)
 
-# Add the ignored addresses `new` to `old`: one around earlier ones replaces them, and one that
+# Add the removed addresses `new` to `old`: one around earlier ones replaces them, and one that
 # an earlier one covers adds nothing.
-_merge_ignored(old::VarNamedTuple, ::VarNamedTuple{()}) = old
-_merge_ignored(::VarNamedTuple{()}, new::VarNamedTuple) = new
-_merge_ignored(old::VarNamedTuple{()}, ::VarNamedTuple{()}) = old
-function _merge_ignored(old::VarNamedTuple, new::VarNamedTuple)
+_merge_in_submodels(old::VarNamedTuple, ::VarNamedTuple{()}) = old
+_merge_in_submodels(::VarNamedTuple{()}, new::VarNamedTuple) = new
+_merge_in_submodels(old::VarNamedTuple{()}, ::VarNamedTuple{()}) = old
+function _merge_in_submodels(old::VarNamedTuple, new::VarNamedTuple)
     new = _without(new, k -> _covers(old, k))
     return merge(_without(old, k -> _covers(new, k)), new)
 end
@@ -1003,7 +1012,7 @@ end
     )
 end
 
-# A mask covers `vn` when it ignores all of it.
+# A mask covers `vn` when it removes all of it.
 _covers(mask::VarNamedTuple, vn::VarName) = VarNamedTuples.covers(mask, vn)
 
 # ── Binding inputs ────────────────────────────────────────────────────────────
@@ -1045,7 +1054,7 @@ function _add_values(model, vnt, (vn, value)::Pair{<:VarName}, template)
     _has_index(AbstractPPL.getoptic(vn)) || return setindex!!(vnt, value, vn)
     optic = AbstractPPL.Property{AbstractPPL.getsym(vn)}(AbstractPPL.getoptic(vn))
     (
-        _indexes_record(model.bindings.values.observed, optic) ||
+        _indexes_record(model.bindings.values.conditioned, optic) ||
         _indexes_record(model.bindings.values.fixed, optic)
     ) && throw(
         ArgumentError(
@@ -1150,7 +1159,7 @@ function _is_own_argument(model::Model, vn::VarName)
     return AbstractPPL.getsym(_unprefixed(model, vn)) in args_on_lhs(model)
 end
 
-# Marks an argument entry that a tilde-statement observes, as a value in `values.observed`;
+# Marks an argument entry that a tilde-statement observes, as a value in `values.conditioned`;
 # the tilde reads the argument's value there, as the body holds it.
 struct FromArgument end
 # A marker stands for each entry below it, as a stored value does in `values[vn]`.
@@ -1559,13 +1568,13 @@ own argument is already a copy, and is written into.
 function prepare_model_argument(model::Model, name::VarName, value)
     vn = prefix(model.context, name)
     (; values) = model.bindings
-    observed, fixed = _node_at(values.observed, vn), _node_at(values.fixed, vn)
+    conditioned, fixed = _node_at(values.conditioned, vn), _node_at(values.fixed, vn)
     # `fix` rejects any position under a marker.
-    observed isa FromArgument && return value
-    _iswhole(observed) && return observed
+    conditioned isa FromArgument && return value
+    _iswhole(conditioned) && return conditioned
     _iswhole(fixed) && return fixed
     base = if _isabsent(value)
-        something(_storage(observed), _storage(fixed), value)
+        something(_storage(conditioned), _storage(fixed), value)
     elseif value === arguments(model)[AbstractPPL.getsym(name)]
         deepcopy(value)
     else
@@ -1573,7 +1582,7 @@ function prepare_model_argument(model::Model, name::VarName, value)
     end
     # Without storage, the tilde-statements read the bindings themselves.
     _isabsent(base) && return value
-    return _write_bound(_write_bound(base, observed), fixed)
+    return _write_bound(_write_bound(base, conditioned), fixed)
 end
 
 function _node_at(values::VarNamedTuple, vn::VarName)

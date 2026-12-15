@@ -133,11 +133,11 @@ end
 
 # `vn` is the name at the tilde-statement; bindings are keyed by its prefixed form.
 function hasconditioned(model::Model, vn::VarName)
-    return _isbound(model.bindings.values.observed, model, vn)
+    return _isbound(model.bindings.values.conditioned, model, vn)
 end
 hasfixed(model::Model, vn::VarName) = _isbound(model.bindings.values.fixed, model, vn)
 function getconditioned(model::Model, vn::VarName)
-    return _bound_value(model.bindings.values.observed[prefix(model.context, vn)])
+    return _bound_value(model.bindings.values.conditioned[prefix(model.context, vn)])
 end
 function getfixed(model::Model, vn::VarName)
     return _bound_value(model.bindings.values.fixed[prefix(model.context, vn)])
