@@ -505,6 +505,17 @@ end
         @test_throws "1-dimensional indices" rand(
             decondition(bound_column(), @varname(a[1:2].y))
         )
+        # An integer index of any type addresses a submodel.
+        @model function bound_row(c)
+            a = zeros(2)
+            for i in 1:2
+                a[i] ~ to_submodel(c)
+            end
+        end
+        vn = @varname(a[Int32(1)].y)
+        @test keys(rand(decondition(bound_row(condition(bound(); y=3.0)), vn))) ==
+            [@varname(a[1].y)]
+        @test keys(rand(condition(bound_row(bound()), vn => 3.0))) == [@varname(a[2].y)]
         @test latent_ys(decondition(grid(cells), @varname(a[1:2, 2].y[1]))) ==
             Set([@varname(a[1, 2].y[1]), @varname(a[2, 2].y[1])])
     end
