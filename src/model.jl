@@ -1108,8 +1108,12 @@ end
 function _add_values(model, vnt, (vn, value)::Pair{<:VarName}, template)
     overlaps(vnt, vn) &&
         throw(ArgumentError("`$vn` occurs more than once in one binding call"))
-    _has_index(AbstractPPL.getoptic(vn)) || return setindex!!(vnt, value, vn)
     name = _unprefixed(model, vn)
+    # An argument array holds its fields by position, as its markers do, so that `x.a` and
+    # `x[1]` of a `ComponentVector` reach the same entries.
+    _has_index(AbstractPPL.getoptic(vn)) ||
+        get(arguments(model), AbstractPPL.getsym(name), nothing) isa AbstractArray ||
+        return setindex!!(vnt, value, vn)
     optic = AbstractPPL.Property{AbstractPPL.getsym(name)}(AbstractPPL.getoptic(name))
     (
         _indexes_record(model.bindings.values.conditioned, optic) ||
@@ -1312,9 +1316,19 @@ const _Partial = Union{
 }
 _cut(node, cut, arg) = node
 _cut(::FromArgument, cut, arg) = nothing
-_cut(::FromArgument, cut::_Partial, arg) = _cut(_markers(arg), cut, arg)
-function _cut(::FromArgument, cut::VarNamedTuples.PartialArray, arg::AbstractArray)
+# A marker splits as `cut` names the argument: by field, such as a `ComponentVector`'s, or
+# by position.
+function _cut(::FromArgument, cut::VarNamedTuple, arg)
+    names = propertynames(arg)
+    markers = VarNamedTuple(NamedTuple{names}(map(_ -> FromArgument(), names)))
+    return _cut(markers, cut, arg)
+end
+function _cut(::FromArgument, cut::VarNamedTuples.PartialArray, arg)
     return _cut!!(_fill_markers(arg), fill!(similar(arg, Bool), true), cut, arg)
+end
+function _cut(::FromArgument, cut::VarNamedTuples.PartialTuple, arg)
+    markers = map(_ -> VarNamedTuples.TupleSlot(FromArgument()), arg)
+    return _cut(VarNamedTuples.PartialTuple(markers), cut, arg)
 end
 function _cut(node::VarNamedTuples.PartialArray, cut, arg)
     return _cut!!(copy(node.data), copy(node.mask), cut, arg)
@@ -1366,20 +1380,6 @@ function _cut_at(cut::VarNamedTuples.PartialTuple, i)
     return cut.data[i].isset ? cut.data[i].value : nothing
 end
 _cut_at(cut::VarNamedTuple, k::Symbol) = get(cut.data, k, nothing)
-# Markers for each entry of `x`, one level down.
-function _markers(x::AbstractArray)
-    return VarNamedTuples.PartialArray(_fill_markers(x), fill!(similar(x, Bool), true))
-end
-function _markers(x::Tuple)
-    return VarNamedTuples.PartialTuple(
-        map(_ -> VarNamedTuples.TupleSlot(FromArgument()), x)
-    )
-end
-function _markers(x)
-    names = propertynames(x)
-    return VarNamedTuple(NamedTuple{names}(map(_ -> FromArgument(), names)))
-end
-
 # Whether `cut` reaches nothing in `node` that the walk over every entry below must remove,
 # such as an argument's markers, which `_cut_markers` removes where `cut` reaches them in part.
 _apart(node, cut) = false
