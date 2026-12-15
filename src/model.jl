@@ -1401,6 +1401,7 @@ _removal(template::Type{<:AbstractPPL.OfType}) = template
 # submodel whose prefix lies inside it, must find its positions.
 _unblock(x) = x
 _unblock(vnt::VarNamedTuple) = VarNamedTuple(map(_unblock, vnt.data))
+_unblock(pa::VarNamedTuples.PartialArray{<:Number}) = pa
 function _unblock(pa::VarNamedTuples.PartialArray)
     set = map(view(pa.data, pa.mask)) do x
         _unblock(x isa VarNamedTuples.ArrayLikeBlock ? copy(x.block) : x)
@@ -1416,6 +1417,8 @@ _unblock(pt::VarNamedTuples.PartialTuple) = VarNamedTuples._map_slots(_unblock, 
 _merge_removals(::Nothing, new) = nothing
 _merge_removals(::VarNamedTuple, ::Nothing) = nothing
 _merge_removals(old::VarNamedTuple, ::VarNamedTuple{()}) = old
+_merge_removals(::VarNamedTuple{()}, new::VarNamedTuple) = new
+_merge_removals(old::VarNamedTuple{()}, ::VarNamedTuple{()}) = old
 function _merge_removals(old::VarNamedTuple, new::VarNamedTuple)
     new = _without(new, k -> _covers(old, k))
     return merge(_without(old, k -> _covers(new, k)), new)
