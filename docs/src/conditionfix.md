@@ -322,13 +322,26 @@ We have already used `decondition` to change a variable's role.
 `decondition(model, names...)` and `unfix(model, names...)` remove the selected role from the model and from its submodels, including those it constructs during evaluation.
 With no names, they remove all bindings in that role.
 Removing a whole name covers its descendants; removing one indexed position does not remove its siblings.
-A bound value is removed whole: after `condition(m; y=y_data)`, removing `@varname(y[1])` throws an `ArgumentError`.
+A bound value is removed only whole: after `condition(m; y=y_data)`, removing `@varname(y[1])` throws an `ArgumentError`, and removing `@varname(y[1:3])`, every position, removes it.
 To remove elements one by one, bind them separately.
 
 ```@example conditionfix
 @assert isempty(conditioned(decondition(observed)))
 @assert isempty(fixed(unfix(changed_role)))
+@assert isempty(conditioned(decondition(observed, @varname(y[1:3]))))
 ```
+
+Removed names take the address forms that `condition` accepts, and resolve against the same storage: a template passed last, an existing binding of the same root, or the model argument of that name.
+So `begin`, `end`, `:` and Boolean masks resolve wherever a binding would; without storage, the first three throw.
+A range at a submodel address reaches each submodel in it:
+
+```@example conditionfix
+released = decondition(bound_child, @varname(z[1:2].x))
+@assert Set(keys(rand(Xoshiro(1), released))) == Set([@varname(z[i].x) for i in 1:3])
+```
+
+A parent resolves its removals itself, without the shapes of a child's arguments.
+To remove `@varname(a.y[end])` within a child argument `y`, pass a template such as `@of(a = (y = of(Array, 3),))`; within an array of submodels, which a template cannot describe, name the positions.
 
 `decondition` also makes argument observations latent, whole or by element.
 On a single multivariate tilde-statement, such as `y ~ MvNormal(...)`, removing one observed element throws when the statement runs, since it would be partly observed.

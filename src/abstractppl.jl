@@ -91,10 +91,12 @@ that `m` leaves unbound, and `names(o)` are their `VarName`s.
     can know it.
   - E1: `==`, `isequal` and `hash` agree, and `m == m′` implies `m ≃ m′`.
   - S1: replacing `p ~ to_submodel(c)` in a parent by `p ~ to_submodel(decondition(c, vn))`
-    gives a model `≃` to `decondition(parent, prefix(vn, p))`; likewise `unfix`. Where
-    `decondition(c, vn)` throws, the parent throws when evaluated. `condition` and `fix`
-    compose so only at addresses that `c` leaves unbound: a parent binding cannot replace
-    one of the child's.
+    gives a model `≃` to `decondition(parent, prefix(vn, p))`; likewise `unfix`. The
+    parent resolves `prefix(vn, p)` against its own storage, so an index that needs the
+    shape of an argument of `c`, such as `end`, needs a template there. Where
+    `decondition(c, vn)` throws and the parent resolves the name to the same storage, the
+    parent throws when constructed or evaluated. `condition` and `fix` compose so only at
+    addresses that `c` leaves unbound: a parent binding cannot replace one of the child's.
 
 [`DynamicPPL.TestUtils.test_model_laws`](@ref) checks these laws for a model.
 
