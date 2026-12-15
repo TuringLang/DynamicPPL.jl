@@ -74,10 +74,17 @@ that `m` leaves unbound, and `names(o)` are their `VarName`s.
   - U1: binding a name that the model cannot contain throws `ArgumentError` where the model
     can know it.
   - E1: `==`, `isequal` and `hash` agree, and `m == m′` implies `m ≃ m′`.
+  - S1: let a parent contain `s ~ to_submodel(c)` and bind nothing at or overlapping
+    `vn′ = AbstractPPL.prefix(vn, @varname(s))`. Replacing `c` by `decondition(c, vn)` gives
+    a model `≃` to `decondition(parent, vn′)`, which throws `ArgumentError` on reaching `s`
+    where `decondition(c, vn)` throws; likewise `unfix`. A parent binding cannot replace one
+    of the child's.
 
 Provisional: this interface may change when it moves to AbstractPPL. DynamicPPL's `Model`
 does not yet satisfy C3 for a binding inside an earlier one, D1 for a variable passed as
-`missing`, R1 for an address inside a bound value, X1, X2, A1–A4 or U1.
+`missing`, R1 for an address inside a bound value, X1, X2, A1–A4, U1 or S1 for a submodel's
+own `condition` and `fix` bindings, which the parent's `decondition` and `unfix` leave in
+place and its `condition` and `fix` can replace.
 """
 function conditioned end
 
