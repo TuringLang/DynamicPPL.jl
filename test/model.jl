@@ -221,6 +221,10 @@ const GDEMO_DEFAULT = DynamicPPL.TestUtils.demo_assume_observe_literal()
             # A removal replaces the removals below it, and a later binding wins over it.
             once = decondition(decondition(argmodel, @varname(x[1])), @varname(x))
             @test once.bindings == decondition(argmodel, @varname(x)).bindings
+            # Models that remove every name compare and hash alike.
+            everything = decondition(argmodel)
+            @test decondition(everything, @varname(x[1])) == everything
+            @test hash(decondition(everything, @varname(x[1]))) == hash(everything)
             cycle(m) = decondition(condition(m, @varname(x) => [3.0, 4.0]), @varname(x))
             @test typeof(cycle(cycle(once))) == typeof(once)
             rebound = condition(once, @varname(x) => [3.0, 4.0])

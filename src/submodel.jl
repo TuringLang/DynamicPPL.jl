@@ -196,12 +196,12 @@ function inherit_bindings(
         last(extract_prefixes(parent.context))
     end
     child = submodel.model
-    (; values, ignored) = parent.bindings
+    (; values, ignored, ignore_all) = parent.bindings
     _check_namespace(values.observed, vn_prefix)
     _check_namespace(values.fixed, vn_prefix)
     own = prefix_cond_and_fixed_variables(child.bindings, vn_prefix)
-    observed = _remove(own.values.observed, ignored.observed)
-    fixed = _remove(own.values.fixed, ignored.fixed)
+    observed = _remove(own.values.observed, ignored.observed, ignore_all.observed)
+    fixed = _remove(own.values.fixed, ignored.fixed, ignore_all.fixed)
     _check_disjoint(values.observed, observed)
     _check_disjoint(values.observed, fixed)
     _check_disjoint(values.fixed, observed)
@@ -212,6 +212,7 @@ function inherit_bindings(
         _merge_below(values.fixed, fixed, vn_prefix),
         _merge_ignored(ignored.observed, own.ignored.observed),
         _merge_ignored(ignored.fixed, own.ignored.fixed),
+        map((a, b) -> Val(_ignores_all(a) | _ignores_all(b)), ignore_all, own.ignore_all),
     )
     _check_child_arguments(values, model, vn_prefix)
     return to_submodel(model, AutoPrefix)
@@ -219,10 +220,13 @@ end
 
 # A function barrier: Julia 1.10 splits the small `Union` that `_merge_below` returns only
 # at a call, so building the `NamedTuple` inline leaves the submodel's type abstract.
-function _with_bindings(child::Model, observed, fixed, ignore_observed, ignore_fixed)
+function _with_bindings(child::Model, observed, fixed, ignore_observed, ignore_fixed, all)
     values = (; observed, fixed)
-    ignored = (; observed=ignore_observed, fixed=ignore_fixed)
-    return _rebuild(child; bindings=(; values, ignored))
+    ignored = (;
+        observed=_ignored_unless(all.observed, ignore_observed),
+        fixed=_ignored_unless(all.fixed, ignore_fixed),
+    )
+    return _rebuild(child; bindings=(; values, ignored, ignore_all=all))
 end
 
 """
@@ -233,10 +237,11 @@ a `VarName` or `nothing`.
 """
 prefix_cond_and_fixed_variables(bindings::NamedTuple, ::Nothing) = bindings
 function prefix_cond_and_fixed_variables(bindings::NamedTuple, vn_prefix::VarName)
-    return map(group -> map(values -> _prefix_values(values, vn_prefix), group), bindings)
+    prefixed(group) = map(values -> _prefix_values(values, vn_prefix), group)
+    return merge(
+        bindings, (; values=prefixed(bindings.values), ignored=prefixed(bindings.ignored))
+    )
 end
-# A mask that ignores every name keeps doing so under a prefix.
-_prefix_values(::Nothing, ::VarName) = nothing
 _prefix_values(values::VarNamedTuple, ::Nothing) = values
 _prefix_values(values::VarNamedTuple{()}, ::VarName) = values
 function _prefix_values(values::VarNamedTuple, vn_prefix::VarName)

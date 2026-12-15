@@ -137,8 +137,8 @@ Return `true` if `decondition` has removed the argument observation at `vn` and 
 """
 function isdeconditioned(model::Model, vn::VarName)
     vn = prefix(model.context, vn)
-    observed, ignored = _role_bindings(model, Condition)
-    if _covers(ignored, vn)
+    observed, ignored, all = _role_bindings(model, Condition)
+    if _ignores_all(all) || _covers(ignored, vn)
         overlaps(observed, vn) || return true
         VarNamedTuples.covers(observed, vn) || throw(_partly_bound(vn))
         return false
