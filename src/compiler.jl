@@ -38,14 +38,14 @@ model.
 
 Let `expr` be `:(x[1])`. It is an assumption in the following cases:
     1. `x` is not among the input data to the model,
-    2. `x` is among the input data to the model but was passed as `missing`, or as an
-       empty tuple or record such as an empty splat, even if the body rebinds it, or
+    2. `x` is among the input data to the model but with a value `missing`, or
     3. `x` is among the input data to the model with a value other than missing,
        but `x[1] === missing`.
 
-Here `x[1]` is the value the model body holds at the tilde. A non-empty array, tuple or
-`NamedTuple` whose entries are all `missing` counts as `missing`, unless `condition` binds
-any of it.
+Case 2 depends on the value passed, even if the body rebinds `x`; an empty tuple or record,
+such as an empty splat, counts as `missing`. In case 3, `x[1]` is the value the model body
+holds at the tilde; a non-empty array, tuple or `NamedTuple` whose entries are all `missing`
+counts as `missing`, unless `condition` binds any of it.
 
 When `expr` is not an expression or symbol (i.e., a literal), this expands to `false`.
 
@@ -327,20 +327,20 @@ definition.
 Return the body and the root symbols of the left-hand sides of its tilde-statements.
 """
 function generate_mainbody(mod, expr, warn, warn_threads)
-    roots = Symbol[]
-    return generate_mainbody!(mod, Symbol[], roots, expr, warn, warn_threads), roots
+    found = (; warned=Symbol[], lhs_roots=Symbol[])
+    return generate_mainbody!(mod, found, expr, warn, warn_threads), found.lhs_roots
 end
 
-generate_mainbody!(mod, found, roots, x, warn, warn_threads) = x
-function generate_mainbody!(mod, found, roots, sym::Symbol, warn, warn_threads)
-    if warn && sym in INTERNALNAMES && sym ∉ found
+generate_mainbody!(mod, found, x, warn, warn_threads) = x
+function generate_mainbody!(mod, found, sym::Symbol, warn, warn_threads)
+    if warn && sym in INTERNALNAMES && sym ∉ found.warned
         @warn "you are using the internal variable `$sym`"
-        push!(found, sym)
+        push!(found.warned, sym)
     end
 
     return sym
 end
-function generate_mainbody!(mod, found, roots, expr::Expr, warn, warn_threads)
+function generate_mainbody!(mod, found, expr::Expr, warn, warn_threads)
     # Do not touch interpolated expressions
     expr.head === :$ && return expr.args[1]
 
@@ -352,7 +352,7 @@ function generate_mainbody!(mod, found, roots, expr::Expr, warn, warn_threads)
     # Do we don't want escaped expressions because we unfortunately
     # escape the entire body afterwards.
     Meta.isexpr(expr, :escape) &&
-        return generate_mainbody!(mod, found, roots, expr.args[1], warn, warn_threads)
+        return generate_mainbody!(mod, found, expr.args[1], warn, warn_threads)
 
     # If it's a macro, we expand it
     if Meta.isexpr(expr, :macrocall)
@@ -371,7 +371,7 @@ function generate_mainbody!(mod, found, roots, expr::Expr, warn, warn_threads)
             )
         end
         return generate_mainbody!(
-            mod, found, roots, macroexpand(mod, expr; recursive=true), warn, warn_threads
+            mod, found, macroexpand(mod, expr; recursive=true), warn, warn_threads
         )
     end
 
@@ -380,12 +380,7 @@ function generate_mainbody!(mod, found, roots, expr::Expr, warn, warn_threads)
     if args_dottilde !== nothing
         L, R = args_dottilde
         return generate_mainbody!(
-            mod,
-            found,
-            roots,
-            Base.remove_linenums!(generate_dot_tilde(L, R)),
-            warn,
-            warn_threads,
+            mod, found, Base.remove_linenums!(generate_dot_tilde(L, R)), warn, warn_threads
         )
     end
 
@@ -393,9 +388,9 @@ function generate_mainbody!(mod, found, roots, expr::Expr, warn, warn_threads)
     args_tilde = getargs_tilde(expr)
     if args_tilde !== nothing
         L, R = args_tilde
-        left = generate_mainbody!(mod, found, roots, L, warn, warn_threads)
-        right = generate_mainbody!(mod, found, roots, R, warn, warn_threads)
-        isliteral(left) || push!(roots, get_top_level_symbol(left))
+        left = generate_mainbody!(mod, found, L, warn, warn_threads)
+        right = generate_mainbody!(mod, found, R, warn, warn_threads)
+        isliteral(left) || push!(found.lhs_roots, get_top_level_symbol(left))
         return Base.remove_linenums!(generate_tilde(left, right))
     end
 
@@ -405,17 +400,15 @@ function generate_mainbody!(mod, found, roots, expr::Expr, warn, warn_threads)
         L, R = args_assign
         return Base.remove_linenums!(
             generate_assign(
-                generate_mainbody!(mod, found, roots, L, warn, warn_threads),
-                generate_mainbody!(mod, found, roots, R, warn, warn_threads),
+                generate_mainbody!(mod, found, L, warn, warn_threads),
+                generate_mainbody!(mod, found, R, warn, warn_threads),
             ),
         )
     end
 
     return Expr(
         expr.head,
-        map(
-            x -> generate_mainbody!(mod, found, roots, x, warn, warn_threads), expr.args
-        )...,
+        map(x -> generate_mainbody!(mod, found, x, warn, warn_threads), expr.args)...,
     )
 end
 
