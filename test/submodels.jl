@@ -438,6 +438,21 @@ end
               sum(logpdf.(Normal(θ[@varname(a[2].α)], 1), [5.0, 4.0]))
     end
 
+    @testset "a child keeps its own bindings under its own names" begin
+        data = [[1.0, 2.0], [3.0, 4.0]]
+        entry(p, c) = @allocations DynamicPPL.inherit_bindings(p, c, @varname(a[2]))
+        parent, child = schools(data), to_submodel(school(data[2], 0.0))
+        entry(parent, child)
+        @test entry(parent, child) == 0
+        # Names below field and index prefixes, three levels down.
+        @model outer_field(data) = s ~ to_submodel(districts(data))
+        vn = @varname(s.d[1].a[2].y[1])
+        @test_throws "replace the submodel's binding of `$vn`" rand(
+            condition(outer_field(data), vn => 5.0)
+        )
+        @test vn in keys(rand(decondition(outer_field(data), vn)))
+    end
+
     @testset "a removal through a range of submodels reaches their arguments" begin
         data = [[1.0, 2.0], [3.0, 4.0]]
         for (vn, parts) in (

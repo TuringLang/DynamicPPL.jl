@@ -177,9 +177,9 @@ end
     inherit_bindings(parent::Model, right, vn::VarName)
 
 Return `right`, or for a submodel at `vn`, the submodel whose model also holds the bindings
-and removals of `parent`. Names are absolute: the child's own bindings take the prefix the
-child receives at `vn`, and `parent`'s removals apply to them. A parent binding cannot replace
-one of the child's, including its argument observations.
+and removals of `parent` below the submodel's address. Names are the submodel's own: those
+of `parent` lose the address. `parent`'s removals apply to the child's own bindings. A
+parent binding cannot replace one of the child's, including its argument observations.
 """
 inherit_bindings(::Model, right, ::VarName) = right
 function inherit_bindings(
@@ -190,108 +190,93 @@ function inherit_bindings(
             "`$(prefix(parent.context, vn))`: submodel LHS cannot be an argument"
         ),
     )
-    vn_prefix = if AutoPrefix
-        prefix(parent.context, vn)
-    else
-        last(extract_prefixes(parent.context))
-    end
     child = submodel.model
+    # The child's names, as the parent's tilde-statements would write them.
+    own_prefix = last(extract_prefixes(child.context))
+    address = if !AutoPrefix
+        own_prefix
+    elseif own_prefix === nothing
+        vn
+    else
+        AbstractPPL.prefix(own_prefix, vn)
+    end
     (; values, in_submodels) = parent.bindings
-    _check_namespace(values.conditioned, vn_prefix)
-    _check_namespace(values.fixed, vn_prefix)
-    own = prefix_cond_and_fixed_variables(child.bindings, vn_prefix)
-    # Only the parent's removals within the child can reach the child's bindings.
-    removed = map(mask -> _below(mask, vn_prefix), in_submodels)
-    conditioned = _cut_markers(
-        child, own.values.conditioned, removed.deconditioned, vn_prefix
-    )
-    conditioned = _remove(conditioned, removed.deconditioned)
-    fixed = _remove(own.values.fixed, removed.unfixed)
-    inside = map(v -> _below(v, vn_prefix), values)
-    _check_disjoint(inside.conditioned, conditioned)
-    _check_disjoint(inside.conditioned, fixed)
-    _check_disjoint(inside.fixed, conditioned)
-    _check_disjoint(inside.fixed, fixed)
+    inside = map(v -> _values_below(v, address), values)
+    removed = map(mask -> _removals_below(mask, address), in_submodels)
+    own = child.bindings
+    conditioned = _cut_markers(child, own.values.conditioned, removed.deconditioned)
+    # Errors name the child's variables as its output does.
+    absolute(k) = prefix(parent.context, _prefixed(k, address))
+    conditioned = _remove(conditioned, removed.deconditioned, absolute)
+    fixed = _remove(own.values.fixed, removed.unfixed, absolute)
+    _check_disjoint(inside.conditioned, conditioned, absolute)
+    _check_disjoint(inside.conditioned, fixed, absolute)
+    _check_disjoint(inside.fixed, conditioned, absolute)
+    _check_disjoint(inside.fixed, fixed, absolute)
     model = _with_bindings(
         child,
-        _merge_below(values.conditioned, conditioned, vn_prefix),
-        _merge_below(values.fixed, fixed, vn_prefix),
-        _merge_in_submodels(in_submodels.deconditioned, own.in_submodels.deconditioned),
-        _merge_in_submodels(in_submodels.unfixed, own.in_submodels.unfixed),
+        merge(inside.conditioned, conditioned),
+        merge(inside.fixed, fixed),
+        _merge_in_submodels(
+            _beyond_arguments(child, removed.deconditioned), own.in_submodels.deconditioned
+        ),
+        _merge_in_submodels(
+            _beyond_arguments(child, removed.unfixed), own.in_submodels.unfixed
+        ),
     )
     return to_submodel(model, AutoPrefix)
 end
 
-# A function barrier: Julia 1.10 splits the small `Union` that `_merge_below` returns only
-# at a call, so building the `NamedTuple` inline leaves the submodel's type abstract.
+# A function barrier: Julia 1.10 splits the small `Union` that `merge` returns only at a
+# call, so building the `NamedTuple` inline leaves the submodel's type abstract.
 function _with_bindings(child::Model, conditioned, fixed, deconditioned, unfixed)
     values = (; conditioned, fixed)
     in_submodels = (; deconditioned, unfixed)
     return _rebuild(child; bindings=(; values, in_submodels))
 end
 
-"""
-    prefix_cond_and_fixed_variables(bindings::NamedTuple, prefix)
+_prefixed(vn::VarName, ::Nothing) = vn
+_prefixed(vn::VarName, address::VarName) = AbstractPPL.prefix(vn, address)
 
-Prefix the conditioned and fixed values and the removals in `bindings` with `prefix`,
-a `VarName` or `nothing`.
-"""
-prefix_cond_and_fixed_variables(bindings::NamedTuple, ::Nothing) = bindings
-function prefix_cond_and_fixed_variables(bindings::NamedTuple, vn_prefix::VarName)
-    prefixed(group) = map(values -> _prefix_values(values, vn_prefix), group)
-    return merge(
-        bindings,
-        (; values=prefixed(bindings.values), in_submodels=prefixed(bindings.in_submodels)),
-    )
-end
-_prefix_values(all::AllAddresses, _) = all
 _prefix_values(values::VarNamedTuple, ::Nothing) = values
 _prefix_values(values::VarNamedTuple{()}, ::VarName) = values
 function _prefix_values(values::VarNamedTuple, vn_prefix::VarName)
     return setindex!!(VarNamedTuple(), values, vn_prefix)
 end
-_below(all::AllAddresses, _) = all
-_below(mask::VarNamedTuple, ::Nothing) = mask
-function _below(mask::VarNamedTuple, vn_prefix::VarName)
-    node = _path_node(mask, AbstractPPL.varname_to_optic(vn_prefix))
-    node === nothing && return VarNamedTuple()
-    return node isa VarNamedTuple ? _prefix_values(node, vn_prefix) : mask
-end
-_unprefix_values(all::AllAddresses, _) = all
 _unprefix_values(values::VarNamedTuple, ::Nothing) = values
 function _unprefix_values(values::VarNamedTuple, vn_prefix::VarName)
     return something(_node_at(values, vn_prefix), VarNamedTuple())
 end
 
-# A binding at the submodel's address must hold the child's variables, not a value.
-_check_namespace(::VarNamedTuple, ::Nothing) = nothing
-function _check_namespace(values::VarNamedTuple, vn::VarName)
-    haskey(values, vn) || return nothing
-    values[vn] isa Union{VarNamedTuple,NamedTuple} || throw(
+# The parent's values below the submodel's address, under the child's names. A value bound
+# at or above the address would have to hold the child's variables, not a value.
+_values_below(values::VarNamedTuple, ::Nothing) = values
+function _values_below(values::VarNamedTuple, address::VarName)
+    node = _path_node(values, AbstractPPL.varname_to_optic(address))
+    node === nothing && return VarNamedTuple()
+    node isa VarNamedTuple || throw(
         ArgumentError(
-            "`$vn` is a submodel's address; bind the submodel's variables below it instead",
+            "`$address` is a submodel's address; bind the submodel's variables below it instead",
         ),
     )
-    return nothing
+    return node
+end
+# A removal at or above the submodel's address removes every name in the child.
+_removals_below(mask, ::Nothing) = mask
+_removals_below(all::AllAddresses, ::VarName) = all
+function _removals_below(mask::VarNamedTuple, address::VarName)
+    node = _path_node(mask, AbstractPPL.varname_to_optic(address))
+    node === nothing && return VarNamedTuple()
+    return node isa VarNamedTuple ? node : AllAddresses()
 end
 
-# The child reads only names below `vn_prefix`; merging the parent's whole table there would
-# cost its size on every submodel entry, quadratic in the number of children.
-_merge_below(parent::VarNamedTuple, ::VarNamedTuple{()}, vn_prefix) = parent
-function _merge_below(parent::VarNamedTuple, child::VarNamedTuple, vn_prefix)
-    vn_prefix === nothing && return merge(parent, child)
-    node = _node_at(parent, vn_prefix)
-    node === nothing && return child
-    return setindex!!(VarNamedTuple(), merge(node, _node_at(child, vn_prefix)), vn_prefix)
-end
-
-_check_disjoint(::VarNamedTuple, ::VarNamedTuple{()}) = nothing
-_check_disjoint(::VarNamedTuple{()}, ::VarNamedTuple) = nothing
-_check_disjoint(::VarNamedTuple{()}, ::VarNamedTuple{()}) = nothing
+_check_disjoint(::VarNamedTuple, ::VarNamedTuple{()}, absolute) = nothing
+_check_disjoint(::VarNamedTuple{()}, ::VarNamedTuple, absolute) = nothing
+_check_disjoint(::VarNamedTuple{()}, ::VarNamedTuple{()}, absolute) = nothing
 # Walks the parent's side, which is small next to a child's argument observations.
-function _check_disjoint(parent::VarNamedTuple, child::VarNamedTuple)
+function _check_disjoint(parent::VarNamedTuple, child::VarNamedTuple, absolute)
     mapreduce(&, parent; init=true) do (vn, _)
-        overlaps(child, vn) && _throw_replaced(vn)
+        overlaps(child, vn) && _throw_replaced(absolute(vn))
         return true
     end
     return nothing
@@ -337,7 +322,6 @@ function _evaluate!!(
     eval_context = setleafcontext(parent_context, submodel_context)
 
     # (4) Finally, we need to store that context inside the submodel.
-    # `inherit_bindings` keyed its bindings by this context's prefix already.
     model = _rebuild(submodel.model; context=eval_context)
 
     # Evaluate the wrapped model. These two lines are a verbatim copy of the body of

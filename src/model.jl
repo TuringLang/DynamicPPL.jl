@@ -146,14 +146,7 @@ with its underlying context set to `context`. The model's bindings move to the p
 `context` gives.
 """
 function contextualize(model::Model, context::AbstractContext)
-    old, new = last(extract_prefixes(model.context)), last(extract_prefixes(context))
-    old == new && return _rebuild(model; context)
-    rekey(values) = _prefix_values(_unprefix_values(values, old), new)
-    (; values, in_submodels) = model.bindings
-    bindings = merge(
-        model.bindings, (; values=map(rekey, values), in_submodels=map(rekey, in_submodels))
-    )
-    return _rebuild(model; context, bindings)
+    return _rebuild(model; context)
 end
 
 """
@@ -552,9 +545,10 @@ VarNamedTuple
 ```
 """
 function conditioned(model::Model)
-    return _resolve_markers(
+    values = _resolve_markers(
         model, model.bindings.values.conditioned, Val(args_on_lhs(model))
     )
+    return _prefix_values(values, last(extract_prefixes(model.context)))
 end
 
 """
@@ -745,7 +739,11 @@ julia> # Now `a.x` will be sampled.
  a.x
 ```
 """
-fixed(model::Model) = model.bindings.values.fixed
+function fixed(model::Model)
+    return _prefix_values(
+        model.bindings.values.fixed, last(extract_prefixes(model.context))
+    )
+end
 
 """
     prefix(model::Model, x::VarName)
@@ -807,8 +805,9 @@ end
 
 # ── Bindings ──────────────────────────────────────────────────────────────────
 
-# Bindings are keyed by `prefix(model.context, vn)`; no name is bound in both roles, and a
-# bound value wins over a removal.
+# Bindings are keyed by the names at the model's tilde-statements, before any prefix: a
+# submodel keeps its own as built. No name is bound in both roles, and a bound value wins over
+# a removal.
 const NO_BINDINGS = (;
     # What `condition` and `fix` bound, and `FromArgument` markers for argument observations.
     values=(; conditioned=VarNamedTuple(), fixed=VarNamedTuple()),
@@ -847,11 +846,12 @@ end
 # Values enter a role only here, where every input is checked.
 _bind(::Type{<:ConditionOrFix}, model::Model, ::VarNamedTuple{()}) = model
 function _bind(::Type{CF}, model::Model, new::VarNamedTuple) where {CF<:ConditionOrFix}
-    new = _bind_fields(model, new, nothing)
-    _check_binding(CF, model, new)
-    map(arg -> _check_argument_size(model, new, arg), Val.(args_on_lhs(model)))
+    fields = _bind_fields(model, new, nothing)
+    _check_binding(CF, model, fields)
+    bound = _unprefix_values(fields, last(extract_prefixes(model.context)))
+    map(arg -> _check_argument_size(model, bound, arg), Val.(args_on_lhs(model)))
     old, in_submodels = _role_bindings(model, CF)
-    values = merge(_drop_markers(model, _cut_markers(model, old, new), new), new)
+    values = merge(_drop_markers(model, _cut_markers(model, old, bound), bound), bound)
     return _with_role(model, CF, values, in_submodels)
 end
 
@@ -883,22 +883,23 @@ _as_fields(value::VarNamedTuple) = VarNamedTuple(map(_as_fields, value.data))
 function _check_binding(::Type{CF}, model::Model, new::VarNamedTuple) where {CF}
     other = CF === Fix ? model.bindings.values.conditioned : model.bindings.values.fixed
     mapreduce(&, new; init=true) do (vn, value)
+        name = _unprefixed(model, vn)
         _hasmissing(value) && _throw_binding(
             vn,
             ": a binding cannot hold `missing` or `nothing`; use `",
             CF === Fix ? :unfix : :decondition,
             "` to make it latent",
         )
-        overlaps(other, vn) && _throw_binding(
+        overlaps(other, name) && _throw_binding(
             vn,
-            if _is_marker(_node_at(other, vn))
+            if _is_marker(_node_at(other, name))
                 " is an argument observation; `decondition` it before fixing it"
             else
                 " is already bound in the other role; remove that binding first"
             end,
         )
-        inargnames(_unprefixed(model, vn), model) &&
-            !_is_own_argument(model, vn) &&
+        inargnames(name, model) &&
+            !(AbstractPPL.getsym(name) in args_on_lhs(model)) &&
             _throw_binding(vn, " is a covariate; covariates cannot be bound")
         return true
     end
@@ -916,7 +917,7 @@ _hasmissing(::AbstractArray{<:Number}) = false
 # the binding must have the argument's shape.
 function _check_argument_size(model::Model, values::VarNamedTuple, ::Val{sym}) where {sym}
     arg = arguments(model)[sym]
-    node = _node_at(values, prefix(model.context, VarName{sym}()))
+    node = _node_at(values, VarName{sym}())
     arg isa AbstractArray && node isa VarNamedTuples.PartialArray || return nothing
     size(node.data) == size(arg) || throw(
         ArgumentError(
@@ -931,12 +932,21 @@ function _unbind(::Type{CF}, model::Model) where {CF<:ConditionOrFix}
 end
 # Removed names enter as bindings do, so they resolve against the same storage.
 function _unbind(::Type{CF}, model::Model, names...) where {CF<:ConditionOrFix}
-    removed = _unblock(_make_condfix_values(model, map(_removal, names)...))
-    foreach(vn -> _unprefixed(model, vn), keys(removed))
+    given = _unblock(_make_condfix_values(model, map(_removal, names)...))
+    foreach(vn -> _unprefixed(model, vn), keys(given))
+    removed = _unprefix_values(given, last(extract_prefixes(model.context)))
     map(arg -> _check_argument_size(model, removed, arg), Val.(args_on_lhs(model)))
     values, in_submodels = _role_bindings(model, CF)
-    values = _remove(_cut_markers(model, values, removed), removed)
-    return _with_role(model, CF, values, _merge_in_submodels(in_submodels, removed))
+    values = _remove(
+        _cut_markers(model, values, removed), removed, k -> prefix(model.context, k)
+    )
+    beyond = _beyond_arguments(model, removed)
+    return _with_role(model, CF, values, _merge_in_submodels(in_submodels, beyond))
+end
+# An argument is never a submodel's address, so a removal within one concerns only markers.
+_beyond_arguments(::Model, all::AllAddresses) = all
+function _beyond_arguments(model::Model, removed::VarNamedTuple)
+    return VarNamedTuple(Base.structdiff(removed.data, NamedTuple{args_on_lhs(model)}))
 end
 _removal(name::Symbol) = VarName{name}() => true
 _removal(name::VarName) = name => true
@@ -971,13 +981,14 @@ end
 
 # Remove the values that `removed` covers. A value it reaches in part throws rather than
 # split: blocks, records or values of unknown extent can hold more or less than it removes.
-_remove(::VarNamedTuple, ::AllAddresses) = VarNamedTuple()
-_remove(values::VarNamedTuple, ::VarNamedTuple{()}) = values
-function _remove(values::VarNamedTuple, removed::VarNamedTuple)
+# `absolute` gives the error the name that output uses.
+_remove(::VarNamedTuple, ::AllAddresses, absolute) = VarNamedTuple()
+_remove(values::VarNamedTuple, ::VarNamedTuple{()}, absolute) = values
+function _remove(values::VarNamedTuple, removed::VarNamedTuple, absolute)
     _apart(values, removed) && return values
     kept = _without(values, k -> _covers(removed, k))
     for k in keys(kept)
-        overlaps(removed, k) && _throw_part_of_binding(k)
+        overlaps(removed, k) && _throw_part_of_binding(absolute(k))
     end
     return kept
 end
@@ -1045,7 +1056,8 @@ function _add_values(model, vnt, (vn, value)::Pair{<:VarName}, template)
     overlaps(vnt, vn) &&
         throw(ArgumentError("`$vn` occurs more than once in one binding call"))
     _has_index(AbstractPPL.getoptic(vn)) || return setindex!!(vnt, value, vn)
-    optic = AbstractPPL.Property{AbstractPPL.getsym(vn)}(AbstractPPL.getoptic(vn))
+    name = _unprefixed(model, vn)
+    optic = AbstractPPL.Property{AbstractPPL.getsym(name)}(AbstractPPL.getoptic(name))
     (
         _indexes_record(model.bindings.values.conditioned, optic) ||
         _indexes_record(model.bindings.values.fixed, optic)
@@ -1073,27 +1085,26 @@ end
 
 # Storage for the root of `vn`, in the order the docstring of `_make_condfix_values` gives.
 function _binding_template(model::Model, vn::VarName, template::NamedTuple)
-    sym = AbstractPPL.getsym(vn)
-    haskey(template, sym) && return template[sym]
+    haskey(template, AbstractPPL.getsym(vn)) && return template[AbstractPPL.getsym(vn)]
+    name = AbstractPPL.getsym(_unprefixed(model, vn))
     for values in model.bindings.values
-        haskey(values.data, sym) || continue
-        node = values.data[sym]
+        haskey(values.data, name) || continue
+        node = values.data[name]
         node isa FromArgument && continue
         # A growable node spans only the positions bound so far, so it cannot size others.
         node isa VarNamedTuples.PartialArray &&
-            node.data isa VarNamedTuples.GrowableArray || return node
+            node.data isa VarNamedTuples.GrowableArray || return _skip_prefix(model, node)
     end
-    return _argument_template(model, vn)
-end
-function _argument_template(model::Model, vn::VarName)
-    name = AbstractPPL.getsym(_unprefixed(model, vn))
     arg = get(arguments(model), name, nothing)
     arg isa Union{AbstractArray,Tuple,NamedTuple} && !_isabsent(arg) || return NoTemplate()
+    return _skip_prefix(model, arg)
+end
+# The template skips the prefix, as `PrefixContext` does for a tilde-statement.
+function _skip_prefix(model::Model, template)
     own_prefix = last(extract_prefixes(model.context))
-    own_prefix === nothing && return arg
-    # The template skips the prefix, as `PrefixContext` does for a tilde-statement.
+    own_prefix === nothing && return template
     n = optic_skip_length(AbstractPPL.getoptic(own_prefix)) + 1
-    return SkipTemplate{n}(arg)
+    return SkipTemplate{n}(template)
 end
 
 _has_index(::AbstractPPL.Iden) = false
@@ -1146,12 +1157,6 @@ function _unprefixed(model::Model, vn::VarName)
     return AbstractPPL.unprefix(vn, own_prefix)
 end
 
-# Only the model's own tilde-statements address an argument on the left-hand side of `~`:
-# `inherit_bindings` rejects an argument as a submodel's address.
-function _is_own_argument(model::Model, vn::VarName)
-    return AbstractPPL.getsym(_unprefixed(model, vn)) in args_on_lhs(model)
-end
-
 # Marks an argument entry that a tilde-statement observes, as a value in `values.conditioned`;
 # the tilde reads the argument's value there, as the body holds it.
 struct FromArgument end
@@ -1160,7 +1165,7 @@ Base.getindex(marker::FromArgument, ::Any...; kwargs...) = marker
 Base.getproperty(marker::FromArgument, ::Symbol) = marker
 
 # Markers for the entries of each argument on the left-hand side of `~` that are not
-# `missing`, under the model's prefix. The model is observed or latent per entry from here.
+# `missing`. The model is observed or latent per entry from here.
 function _argument_observations(model::Model)
     vnt = VarNamedTuple()
     for sym in args_on_lhs(model)
@@ -1168,7 +1173,7 @@ function _argument_observations(model::Model)
         _isabsent(value) && continue
         vnt = _set_observed!!(vnt, value, VarName{sym}(), value)
     end
-    return _prefix_values(vnt, last(extract_prefixes(model.context)))
+    return vnt
 end
 # Mark `x` at `vn`, less its entries that `_allmissing` holds for.
 function _set_observed!!(vnt, x, vn, template)
@@ -1191,34 +1196,31 @@ _fill_markers(x::AbstractArray) = fill!(similar(x, FromArgument), FromArgument()
 
 # Split the argument markers in `values` that `edit` reaches in part into markers for the
 # entries, less those `edit` covers, so that `_remove` and `merge` meet no marker in part.
-# Names lie below `outer`, if given. Types follow the input types: evaluation runs this.
-function _cut_markers(
-    model::Model, values::VarNamedTuple, edit::VarNamedTuple, outer=nothing
-)
-    return _cut_markers(model, values, edit, outer, Val(args_on_lhs(model)))
+# Types follow the input types: evaluation runs this.
+function _cut_markers(model::Model, values::VarNamedTuple, edit::VarNamedTuple)
+    return _cut_markers(model, values, edit, Val(args_on_lhs(model)))
 end
 function _cut_markers(
-    ::Model, values::VarNamedTuple, ::Union{VarNamedTuple{()},AllAddresses}, outer
+    ::Model, values::VarNamedTuple, ::Union{VarNamedTuple{()},AllAddresses}
 )
     return values
 end
-_cut_markers(::Model, values::VarNamedTuple, ::VarNamedTuple, outer, ::Val{()}) = values
-function _cut_markers(model::Model, values, edit, outer, ::Val{syms}) where {syms}
+_cut_markers(::Model, values::VarNamedTuple, ::VarNamedTuple, ::Val{()}) = values
+function _cut_markers(model::Model, values, edit, ::Val{syms}) where {syms}
     sym = first(syms)
-    vn = prefix(model.context, VarName{sym}())
-    vn = outer === nothing ? vn : AbstractPPL.prefix(vn, outer)
+    vn = VarName{sym}()
     optic = AbstractPPL.varname_to_optic(vn)
     node, cut = _path_node(values, optic), _path_node(edit, optic)
     if node !== nothing && cut isa _Partial
         values = setindex!!(values, _cut(node, cut, arguments(model)[sym]), vn)
     end
-    return _cut_markers(model, values, edit, outer, Val(Base.tail(syms)))
+    return _cut_markers(model, values, edit, Val(Base.tail(syms)))
 end
 # A binding of a whole argument replaces the markers left in it, which `merge` would reject
 # as values set inside it.
 function _drop_markers(model::Model, values::VarNamedTuple, new::VarNamedTuple)
     for sym in args_on_lhs(model)
-        vn = prefix(model.context, VarName{sym}())
+        vn = VarName{sym}()
         _covers(new, vn) || continue
         _only_markers(_path_node(values, AbstractPPL.varname_to_optic(vn))) || continue
         values = subset(values, filter(k -> !subsumes(vn, k), keys(values)))
@@ -1316,6 +1318,7 @@ end
 # such as an argument's markers, which `_cut_markers` removes where `cut` reaches them in part.
 _apart(node, cut) = false
 _apart(::FromArgument, ::_Partial) = true
+_apart(::VarNamedTuples.PartialArray{FromArgument}, ::VarNamedTuples.PartialArray) = true
 function _apart(node::VarNamedTuple, cut::VarNamedTuple)
     return all(
         k -> !haskey(node.data, k) || _apart(node.data[k], cut.data[k]), keys(cut.data)
@@ -1332,7 +1335,7 @@ end
 _resolve_markers(::Model, values::VarNamedTuple, ::Val{()}) = values
 function _resolve_markers(model::Model, values::VarNamedTuple, ::Val{syms}) where {syms}
     sym = first(syms)
-    vn = prefix(model.context, VarName{sym}())
+    vn = VarName{sym}()
     node = _node_at(values, vn)
     node === nothing ||
         (values = setindex!!(values, _resolve(node, arguments(model)[sym]), vn))
@@ -1563,9 +1566,8 @@ that evaluation never writes into the caller's argument. A `value` other than th
 own argument is already a copy, and is written into.
 """
 function prepare_model_argument(model::Model, name::VarName, value)
-    vn = prefix(model.context, name)
     (; values) = model.bindings
-    conditioned, fixed = _node_at(values.conditioned, vn), _node_at(values.fixed, vn)
+    conditioned, fixed = _node_at(values.conditioned, name), _node_at(values.fixed, name)
     # `fix` rejects any position under a marker.
     conditioned isa FromArgument && return value
     _iswhole(conditioned) && return conditioned

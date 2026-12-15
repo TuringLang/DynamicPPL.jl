@@ -633,20 +633,6 @@ function _strict_independent_ldf(
     )
 end
 
-_unprefix_observation(::AbstractContext, observation::VarName) = observation
-function _unprefix_observation(context::PrefixContext, observation::VarName)
-    unprefixed = try
-        AbstractPPL.unprefix(observation, context.vn_prefix)
-    catch e
-        e isa ArgumentError || rethrow()
-        observation
-    end
-    return _unprefix_observation(childcontext(context), unprefixed)
-end
-function _unprefix_observation(context::AbstractParentContext, observation::VarName)
-    return _unprefix_observation(childcontext(context), observation)
-end
-
 function _conditioned_independent_observation(model::Model)
     values = model.bindings.values.conditioned
     length(values) == 1 || throw(
@@ -654,14 +640,14 @@ function _conditioned_independent_observation(model::Model)
             "the model must have exactly one fully conditioned variable; found $(collect(keys(values)))",
         ),
     )
-    observation = only(keys(values))
-    unprefixed_observation = _unprefix_observation(model.context, observation)
-    inargnames(unprefixed_observation, model) && throw(
+    name = only(keys(values))
+    observation = prefix(model.context, name)
+    inargnames(name, model) && throw(
         ArgumentError(
             "the independent observation `$observation` must be supplied through `condition`, not as a model argument",
         ),
     )
-    data = values[observation]
+    data = values[name]
     data isa AbstractArray{<:Real} || throw(
         ArgumentError(
             "the independent observation `$observation` must be fully conditioned on an array of real numbers; got $(typeof(data))",

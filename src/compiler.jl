@@ -131,38 +131,37 @@ function _allmissing(x::Union{AbstractArray,Tuple,NamedTuple})
     return _missing_in_type(typeof(x)) !== false && !isempty(x) && all(_allmissing, x)
 end
 
-# `vn` is the name at the tilde-statement; bindings are keyed by its prefixed form.
+# `vn` is the name at the tilde-statement, by which bindings are keyed.
 function hasconditioned(model::Model, vn::VarName)
     return _isbound(model.bindings.values.conditioned, model, vn)
 end
 hasfixed(model::Model, vn::VarName) = _isbound(model.bindings.values.fixed, model, vn)
 function getconditioned(model::Model, vn::VarName)
-    return _bound_value(model.bindings.values.conditioned[prefix(model.context, vn)])
+    return _bound_value(model.bindings.values.conditioned[vn])
 end
 function getfixed(model::Model, vn::VarName)
-    return _bound_value(model.bindings.values.fixed[prefix(model.context, vn)])
+    return _bound_value(model.bindings.values.fixed[vn])
 end
 
 # An argument supplies whatever its binding leaves unbound, so only a complete binding binds
 # it; a local record bound field by field is instead the whole record.
 _isbound(::VarNamedTuple{()}, ::Model, ::VarName) = false
 function _isbound(values::VarNamedTuple, model::Model, vn::VarName)
-    pvn = prefix(model.context, vn)
     if inargnames(vn, model)
         # A growable array has no known extent, so it never covers an argument, which may
         # hold positions it lacks.
-        VarNamedTuples.covers(values, pvn) && return true
-        overlaps(values, pvn) || return false
+        VarNamedTuples.covers(values, vn) && return true
+        overlaps(values, vn) || return false
         _covers_record(values, model, vn) && return true
-        throw(_partly_bound(pvn))
+        throw(_partly_bound(prefix(model.context, vn)))
     end
-    haskey(values, pvn) && return true
-    overlaps(values, pvn) && throw(_partly_bound(pvn))
+    haskey(values, vn) && return true
+    overlaps(values, vn) && throw(_partly_bound(prefix(model.context, vn)))
     return false
 end
 # A record bound field by field covers the argument at `vn` when it binds each of its fields.
 function _covers_record(values::VarNamedTuple, model::Model, vn::VarName)
-    node = _record_at(values, AbstractPPL.varname_to_optic(prefix(model.context, vn)))
+    node = _record_at(values, AbstractPPL.varname_to_optic(vn))
     arg = arguments(model)[AbstractPPL.getsym(vn)]
     # An absent argument has no fields to cover.
     (node === nothing || _isabsent(arg)) && return false
