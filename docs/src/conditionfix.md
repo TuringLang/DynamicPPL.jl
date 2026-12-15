@@ -260,6 +260,7 @@ Bindings of an argument apply before the model body runs: the body sees a copy o
 A tilde-statement on an observed argument uses the value that the body holds at that point; one on a fixed argument restores its bound value.
 Local variables, such as `y` in `linear_regression`, obtain their bindings at the tilde-statement itself.
 Bound values are used in place, not copied, so the model body must not mutate a value supplied through `condition` or `fix`.
+Bound values are written into an argument before the body runs, so a body that reorders or rebinds a bound argument, as `y = reverse(y)` does after `fix(m, @varname(y[1]) => 0.5)`, gets the bound value at its original position; this is the user's responsibility.
 
 ## Submodels
 
