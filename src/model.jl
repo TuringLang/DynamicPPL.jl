@@ -522,9 +522,9 @@ VarNamedTuple
 function conditioned(model::Model)
     # Bindings mark the argument positions they replace, so that whole argument values never
     # meet bindings inside them in `merge`, which rejects such mixed depths.
-    (; values, drops) = model.bindings
+    (; values, ignored) = model.bindings
     return merge(
-        _argument_observations(model, (values.observed, drops.observed)), values.observed
+        _argument_observations(model, (values.observed, ignored.observed)), values.observed
     )
 end
 
@@ -959,9 +959,9 @@ the model's own argument is already a copy, and is written into.
 """
 function prepare_model_argument(model::Model, name::VarName, value)
     vn = prefix(model.context, name)
-    (; values, drops) = model.bindings
-    _touches(values.observed, drops.observed, vn) ||
-        _touches(values.fixed, drops.fixed, vn) ||
+    (; values, ignored) = model.bindings
+    _touches(values.observed, ignored.observed, vn) ||
+        _touches(values.fixed, ignored.fixed, vn) ||
         return value
     observed, fixed = _node_at(values.observed, vn), _node_at(values.fixed, vn)
     _iswhole(observed) && return observed
@@ -1284,27 +1284,27 @@ end
 
 # ── Bindings ──────────────────────────────────────────────────────────────────
 
-# Per role, `values` holds what `condition` or `fix` bound; `drops` masks what `decondition` or
-# `unfix` removed from what `values` does not hold: argument observations and submodels' own
-# bindings. A mask is `nothing` once every name is dropped, and a bound value wins over it.
+# Per role, `values` holds what `condition` or `fix` bound; `ignored` masks what `decondition`
+# or `unfix` removed from what `values` does not hold: argument observations and submodels'
+# own bindings. A mask is `nothing` once every name is ignored, and a bound value wins over it.
 # All are keyed by `prefix(model.context, vn)`; no name is bound in both roles.
 const NO_BINDINGS = (;
     values=(; observed=VarNamedTuple(), fixed=VarNamedTuple()),
-    drops=(; observed=VarNamedTuple(), fixed=VarNamedTuple()),
+    ignored=(; observed=VarNamedTuple(), fixed=VarNamedTuple()),
 )
 
-# The field that holds a role in both `values` and `drops`.
+# The field that holds a role in both `values` and `ignored`.
 _role(::Type{Condition}) = :observed
 _role(::Type{Fix}) = :fixed
 function _role_bindings(model::Model, ::Type{CF}) where {CF}
-    (; values, drops) = model.bindings
-    return values[_role(CF)], drops[_role(CF)]
+    (; values, ignored) = model.bindings
+    return values[_role(CF)], ignored[_role(CF)]
 end
-function _with_role(model::Model, ::Type{CF}, values, drops) where {CF}
+function _with_role(model::Model, ::Type{CF}, values, ignored) where {CF}
     role(group, x) = merge(group, NamedTuple{(_role(CF),)}((x,)))
     b = model.bindings
     return _rebuild(
-        model; bindings=(; values=role(b.values, values), drops=role(b.drops, drops))
+        model; bindings=(; values=role(b.values, values), ignored=role(b.ignored, ignored))
     )
 end
 
@@ -1313,10 +1313,10 @@ _bind(::Type{<:ConditionOrFix}, model::Model, ::VarNamedTuple{()}) = model
 function _bind(::Type{CF}, model::Model, new::VarNamedTuple) where {CF<:ConditionOrFix}
     new = _bind_fields(model, new, nothing)
     _check_binding(CF, model, new)
-    old, drops = _role_bindings(model, CF)
+    old, ignored = _role_bindings(model, CF)
     values = merge(old, new)
     map(arg -> _check_argument_size(model, values, arg), Val.(args_on_lhs(model)))
-    return _with_role(model, CF, values, drops)
+    return _with_role(model, CF, values, ignored)
 end
 
 # A `NamedTuple` bound at a variable, record or submodel address binds its fields, as
@@ -1387,7 +1387,7 @@ function _check_argument_size(model::Model, values::VarNamedTuple, ::Val{sym}) w
     return nothing
 end
 
-# Removing everything leaves the drop mask that covers every name.
+# Removing everything leaves the ignore mask that covers every name.
 function _unbind(::Type{CF}, model::Model) where {CF<:ConditionOrFix}
     return _with_role(model, CF, VarNamedTuple(), nothing)
 end
@@ -1396,8 +1396,8 @@ function _unbind(::Type{CF}, model::Model, names...) where {CF<:ConditionOrFix}
     removed = _unblock(_make_condfix_values(model, map(_removal, names)...))
     foreach(vn -> _unprefixed(model, vn), keys(removed))
     map(arg -> _check_argument_size(model, removed, arg), Val.(args_on_lhs(model)))
-    values, drops = _role_bindings(model, CF)
-    return _with_role(model, CF, _remove(values, removed), _merge_drops(drops, removed))
+    values, ignored = _role_bindings(model, CF)
+    return _with_role(model, CF, _remove(values, removed), _merge_ignored(ignored, removed))
 end
 _removal(name::Symbol) = VarName{name}() => true
 _removal(name::VarName) = name => true
@@ -1418,14 +1418,14 @@ function _unblock(pa::VarNamedTuples.PartialArray)
 end
 _unblock(pt::VarNamedTuples.PartialTuple) = VarNamedTuples._map_slots(_unblock, pt)
 
-# Add the drops `new` to `old`: one around earlier drops replaces them, and one that an
-# earlier drop covers adds nothing.
-_merge_drops(::Nothing, new) = nothing
-_merge_drops(::VarNamedTuple, ::Nothing) = nothing
-_merge_drops(old::VarNamedTuple, ::VarNamedTuple{()}) = old
-_merge_drops(::VarNamedTuple{()}, new::VarNamedTuple) = new
-_merge_drops(old::VarNamedTuple{()}, ::VarNamedTuple{()}) = old
-function _merge_drops(old::VarNamedTuple, new::VarNamedTuple)
+# Add the ignored addresses `new` to `old`: one around earlier ones replaces them, and one that
+# an earlier one covers adds nothing.
+_merge_ignored(::Nothing, new) = nothing
+_merge_ignored(::VarNamedTuple, ::Nothing) = nothing
+_merge_ignored(old::VarNamedTuple, ::VarNamedTuple{()}) = old
+_merge_ignored(::VarNamedTuple{()}, new::VarNamedTuple) = new
+_merge_ignored(old::VarNamedTuple{()}, ::VarNamedTuple{()}) = old
+function _merge_ignored(old::VarNamedTuple, new::VarNamedTuple)
     new = _without(new, k -> _covers(old, k))
     return merge(_without(old, k -> _covers(new, k)), new)
 end
@@ -1465,14 +1465,14 @@ end
     )
 end
 
-# A mask covers `vn` when it drops all of it, and reaches `vn` when it drops any part.
+# A mask covers `vn` when it ignores all of it, and reaches `vn` when it ignores any part.
 _covers(::Nothing, ::VarName) = true
 _covers(mask::VarNamedTuple, vn::VarName) = VarNamedTuples.covers(mask, vn)
 _reaches(::Nothing, ::VarName) = true
 _reaches(mask::VarNamedTuple, vn::VarName) = overlaps(mask, vn)
-# The dropped addresses within `vn`. They are compared by storage, as `_reaches` compares
+# The ignored addresses within `vn`. They are compared by storage, as `_reaches` compares
 # them: a field of a `ComponentVector` is stored by index.
-function _dropped_below(mask::VarNamedTuple, vn::VarName)
+function _ignored_below(mask::VarNamedTuple, vn::VarName)
     return filter(k -> overlaps(subset(mask, (k,)), vn), keys(mask))
 end
 
@@ -1498,7 +1498,7 @@ end
 # Argument observations as listed by `conditioned`: the entries of each argument on the
 # left-hand side of `~` that a tilde observes, under the model's prefix, less the addresses
 # that `masks` remove.
-function _argument_observations(model::Model, masks=(model.bindings.drops.observed,))
+function _argument_observations(model::Model, masks=(model.bindings.ignored.observed,))
     vnt = VarNamedTuple()
     for sym in args_on_lhs(model)
         value = arguments(model)[sym]

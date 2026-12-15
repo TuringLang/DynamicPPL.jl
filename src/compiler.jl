@@ -137,15 +137,15 @@ Return `true` if `decondition` has removed the argument observation at `vn` and 
 """
 function isdeconditioned(model::Model, vn::VarName)
     vn = prefix(model.context, vn)
-    observed, drops = _role_bindings(model, Condition)
-    if _covers(drops, vn)
+    observed, ignored = _role_bindings(model, Condition)
+    if _covers(ignored, vn)
         overlaps(observed, vn) || return true
         VarNamedTuples.covers(observed, vn) || throw(_partly_bound(vn))
         return false
     end
     incomplete(m) = !VarNamedTuples.covers(observed, m)
-    _reaches(drops, vn) &&
-        any(incomplete, _dropped_below(drops, vn)) &&
+    _reaches(ignored, vn) &&
+        any(incomplete, _ignored_below(ignored, vn)) &&
         throw(
             ArgumentError(
                 "`$vn` is partly deconditioned: one tilde-statement cannot mix observed and latent positions",

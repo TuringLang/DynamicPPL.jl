@@ -177,8 +177,8 @@ end
     inherit_bindings(parent::Model, right, vn::VarName)
 
 Return `right`, or for a submodel at `vn`, the submodel whose model also holds the bindings
-and drops of `parent`. Names are absolute: the child's own bindings take the prefix the
-child receives at `vn`, and `parent`'s drops apply to them. A parent binding cannot
+and ignored addresses of `parent`. Names are absolute: the child's own bindings take the
+prefix the child receives at `vn`, and `parent`'s ignored addresses apply to them. A parent binding cannot
 replace one of the child's, including its argument observations.
 """
 inherit_bindings(::Model, right, ::VarName) = right
@@ -196,12 +196,12 @@ function inherit_bindings(
         last(extract_prefixes(parent.context))
     end
     child = submodel.model
-    (; values, drops) = parent.bindings
+    (; values, ignored) = parent.bindings
     _check_namespace(values.observed, vn_prefix)
     _check_namespace(values.fixed, vn_prefix)
     own = prefix_cond_and_fixed_variables(child.bindings, vn_prefix)
-    observed = _remove(own.values.observed, drops.observed)
-    fixed = _remove(own.values.fixed, drops.fixed)
+    observed = _remove(own.values.observed, ignored.observed)
+    fixed = _remove(own.values.fixed, ignored.fixed)
     _check_disjoint(values.observed, observed)
     _check_disjoint(values.observed, fixed)
     _check_disjoint(values.fixed, observed)
@@ -210,8 +210,8 @@ function inherit_bindings(
         child,
         _merge_below(values.observed, observed, vn_prefix),
         _merge_below(values.fixed, fixed, vn_prefix),
-        _merge_drops(drops.observed, own.drops.observed),
-        _merge_drops(drops.fixed, own.drops.fixed),
+        _merge_ignored(ignored.observed, own.ignored.observed),
+        _merge_ignored(ignored.fixed, own.ignored.fixed),
     )
     _check_child_arguments(values, model, vn_prefix)
     return to_submodel(model, AutoPrefix)
@@ -219,23 +219,23 @@ end
 
 # A function barrier: Julia 1.10 splits the small `Union` that `_merge_below` returns only
 # at a call, so building the `NamedTuple` inline leaves the submodel's type abstract.
-function _with_bindings(child::Model, observed, fixed, drop_observed, drop_fixed)
+function _with_bindings(child::Model, observed, fixed, ignore_observed, ignore_fixed)
     values = (; observed, fixed)
-    drops = (; observed=drop_observed, fixed=drop_fixed)
-    return _rebuild(child; bindings=(; values, drops))
+    ignored = (; observed=ignore_observed, fixed=ignore_fixed)
+    return _rebuild(child; bindings=(; values, ignored))
 end
 
 """
     prefix_cond_and_fixed_variables(bindings::NamedTuple, prefix)
 
-Prefix the conditioned and fixed values and the drop masks in `bindings` with `prefix`,
+Prefix the conditioned and fixed values and the ignore masks in `bindings` with `prefix`,
 a `VarName` or `nothing`.
 """
 prefix_cond_and_fixed_variables(bindings::NamedTuple, ::Nothing) = bindings
 function prefix_cond_and_fixed_variables(bindings::NamedTuple, vn_prefix::VarName)
     return map(group -> map(values -> _prefix_values(values, vn_prefix), group), bindings)
 end
-# A mask that drops every name keeps doing so under a prefix.
+# A mask that ignores every name keeps doing so under a prefix.
 _prefix_values(::Nothing, ::VarName) = nothing
 _prefix_values(values::VarNamedTuple, ::Nothing) = values
 _prefix_values(values::VarNamedTuple{()}, ::VarName) = values
@@ -292,7 +292,7 @@ function _check_child_arguments(pv::NamedTuple, child::Model, vn_prefix)
         overlaps(pv.observed, vn_prefix) ||
         overlaps(pv.fixed, vn_prefix) ||
         return nothing
-    # The child holds the parent's drops, which name its arguments with `vn_prefix`.
+    # The child holds the parent's ignored addresses, which name its arguments with `vn_prefix`.
     prefixed = if vn_prefix === nothing
         child
     else
