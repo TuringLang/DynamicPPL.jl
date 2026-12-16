@@ -275,6 +275,9 @@ end
         x = model()
         @test x[1] == 3.0 && length(x) == 2
         @test loglikelihood(model, (; a=(; x=[0.0, 0.0]))) ≈ logpdf(Normal(), 3.0)
+        # A linear index into a matrix argument, which the parent cannot size, binds too.
+        matrix = condition(parent(child(fill(missing, 2, 2))), @varname(a.x[3]) => 9.0)
+        @test matrix()[3] == 9.0
     end
 
     @testset "a `NamedTuple` binds the fields of a submodel or record" begin

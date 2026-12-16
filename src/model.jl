@@ -1680,9 +1680,10 @@ function _write_bound(dest, node::VarNamedTuples.PartialArray)
     # reach beyond the argument.
     for i in CartesianIndices(node.mask)
         node.mask[i] || continue
-        checkbounds(Bool, dest, i) ||
-            throw(ArgumentError("a binding at $(Tuple(i)) lies outside the argument"))
-        dest = BangBang.setindex!!(dest, _write_bound(dest[i], node.data[i]), i)
+        ix = Tuple(i)
+        checkbounds(Bool, dest, ix...) ||
+            throw(ArgumentError("a binding at $ix lies outside the argument"))
+        dest = BangBang.setindex!!(dest, _write_bound(dest[ix...], node.data[i]), ix...)
     end
     return dest
 end
