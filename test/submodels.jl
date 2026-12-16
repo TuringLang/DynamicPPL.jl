@@ -416,6 +416,7 @@ end
         @test_throws "is a submodel's address" rand(
             decondition(plain(1.0), @varname(a[1].y))
         )
+        @test_throws "remove it whole" rand(decondition(plain(1.0), @varname(a.y[1])))
         m = decondition(fields([1.0, 2.0]), @varname(t[2]))
         @test Set(keys(rand(m))) ==
             Set([@varname(t[1].c.s), @varname(t[2].c.s), @varname(t[2].c.y)])

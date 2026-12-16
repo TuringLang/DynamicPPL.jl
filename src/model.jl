@@ -1309,6 +1309,11 @@ function _cut(::FromArgument, cut::VarNamedTuple, arg)
     return _cut(markers, cut, arg)
 end
 function _cut(::FromArgument, cut::VarNamedTuples.PartialArray, arg)
+    arg isa AbstractArray || throw(
+        ArgumentError(
+            "a removal indexes an argument value of type $(typeof(arg)); remove it whole",
+        ),
+    )
     return _cut!!(_fill_markers(arg), fill!(similar(arg, Bool), true), cut, arg)
 end
 function _cut(::FromArgument, cut::VarNamedTuples.PartialTuple, arg)
