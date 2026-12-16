@@ -1373,6 +1373,9 @@ end
     of2 = AbstractPPL.@of(y = AbstractPPL.of(Array, 2))
     partly = condition(doubled_entries(missing), @varname(y[1]) => 3.0, of2)
     @test loglikelihood(partly, rand(partly)) ≈ logpdf(Normal(), 6.0)
+    # Its addresses are decided against the bound value, as against a passed one.
+    @test keys(rand(condition(tilde_extended(missing), @varname(x) => [1.0]))) ==
+        [@varname(x[2])]
     filled = condition(doubled_entries([missing, 2.0]), @varname(y[1]) => 3.0)
     @test loglikelihood(filled, (;)) ≈ logpdf(Normal(), 6.0) + logpdf(Normal(), 4.0)
 end

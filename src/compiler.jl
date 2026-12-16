@@ -166,7 +166,7 @@ end
 _isbound(::VarNamedTuple{()}, ::Model, ::VarName) = false
 function _isbound(values::VarNamedTuple, model::Model, vn::VarName)
     if inargnames(vn, model)
-        _within(arguments(model)[AbstractPPL.getsym(vn)], model, vn) || return false
+        _within(_passed(values, model, vn), model, vn) || return false
         # A growable array has no known extent, so it never covers an argument, which may
         # hold positions it lacks. A whole bound value covers every address below it,
         # including those it lacks.
@@ -182,6 +182,12 @@ end
 # Whether the value passed as an argument has the address `vn`, which is latent otherwise. An
 # index of another rank than the value, other than a linear one, throws.
 _within(arg, model::Model, vn::VarName) = _within(arg, AbstractPPL.getoptic(vn), model, vn)
+# The value the body sees for the argument at `vn`: a whole binding replaces it.
+function _passed(values::VarNamedTuple, model::Model, vn::VarName)
+    sym = AbstractPPL.getsym(vn)
+    node = _node_at(values, VarName{sym}())
+    return node isa FromArgument || !_iswhole(node) ? arguments(model)[sym] : node
+end
 _within(_, ::AbstractPPL.AbstractOptic, ::Model, ::VarName) = true
 function _within(arg::AbstractArray, optic::AbstractPPL.Index, model::Model, vn::VarName)
     ix = optic.ix
