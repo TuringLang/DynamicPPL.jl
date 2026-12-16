@@ -287,6 +287,9 @@ end
         @test keys(rand(cornered)) == [@varname(a.x[1, 2])]
         beyond = condition(parent(child(fill(missing, 2))), @varname(a.x[3]) => 9.0)
         @test_throws "`a.x[3]` lies beyond the argument `x`" beyond()
+        # A later binding is not sized by an earlier one that spans only its own positions.
+        once = condition(parent(child(fill(missing, 2))), @varname(a.x[1]) => 5.0)
+        @test condition(once, @varname(a.x[2]) => 6.0)() == [5.0, 6.0]
     end
 
     @testset "a `NamedTuple` binds the fields of a submodel or record" begin

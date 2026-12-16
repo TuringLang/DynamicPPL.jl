@@ -1121,13 +1121,19 @@ function _binding_template(model::Model, vn::VarName, template::NamedTuple)
         node isa VarNamedTuples.PartialArray &&
             FromArgument <: eltype(node) &&
             return _skip_prefix(model, node.data)
-        # A growable node spans only the positions bound so far, so it cannot size others.
-        node isa VarNamedTuples.PartialArray &&
-            node.data isa VarNamedTuples.GrowableArray || return _skip_prefix(model, node)
+        node = _template(node)
+        node isa NoTemplate || return _skip_prefix(model, node)
     end
     arg = get(arguments(model), name, nothing)
     arg isa Union{AbstractArray,Tuple,NamedTuple} && !_isabsent(arg) || return NoTemplate()
     return _skip_prefix(model, arg)
+end
+# A growable node spans only the positions bound so far, so it cannot size others, also
+# within a submodel's namespace.
+_template(node) = node
+_template(node::VarNamedTuple) = VarNamedTuple(map(_template, node.data))
+function _template(node::VarNamedTuples.PartialArray)
+    return node.data isa VarNamedTuples.GrowableArray ? NoTemplate() : node
 end
 # The template skips the prefix, as `PrefixContext` does for a tilde-statement.
 function _skip_prefix(model::Model, template)
