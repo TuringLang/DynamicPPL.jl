@@ -1700,8 +1700,7 @@ _write_bound(dest, value) = value
 _write_bound(dest, ::Union{Nothing,FromArgument}) = dest
 _write_bound(dest, ::VarNamedTuples.PartialArray{FromArgument}) = dest
 function _write_bound(dest, node::VarNamedTuples.PartialArray)
-    # A growable binding, inherited by a submodel or beyond another role's template, may
-    # reach beyond the argument.
+    # A growable binding beyond another role's template may reach beyond the argument.
     for i in CartesianIndices(node.mask)
         node.mask[i] || continue
         ix = Tuple(i)

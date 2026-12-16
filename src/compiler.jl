@@ -191,12 +191,13 @@ end
 end
 _check_extent(node, ::Model, ::VarName) = nothing
 function _check_extent(node::AbstractArray, model::Model, vn::VarName)
-    _beyond(node, vn) && _throw_beyond(node, model, vn)
+    _beyond(node, vn) && _throw_beyond(node, vn, k -> prefix(model.context, k))
     return nothing
 end
 function _check_extent(node::VarNamedTuples.PartialArray, model::Model, vn::VarName)
-    node.data isa VarNamedTuples.GrowableArray || return _check_extent(node.mask, model, vn)
-    return _check_extent(arguments(model)[AbstractPPL.getsym(vn)], model, vn)
+    # Storage is growable only where no array was passed, so there is no extent to check.
+    node.data isa VarNamedTuples.GrowableArray && return nothing
+    return _check_extent(node.mask, model, vn)
 end
 # TODO: only the top-level index is checked, so a nested or tuple argument can still grow.
 function _beyond(arg::AbstractArray, vn::VarName)
@@ -204,19 +205,20 @@ function _beyond(arg::AbstractArray, vn::VarName)
     optic isa AbstractPPL.Index || return false
     return !checkbounds(Bool, arg, AbstractPPL.concretize_top_level(optic, arg).ix...)
 end
-function _check_rank(arg::AbstractArray, model::Model, vn::VarName)
+function _check_rank(arg::AbstractArray, vn::VarName, shown)
     optic = AbstractPPL.getoptic(vn)
     optic isa AbstractPPL.Index || return nothing
     n = length(to_indices(arg, AbstractPPL.concretize_top_level(optic, arg).ix))
     n in (1, ndims(arg)) && return nothing
     throw(
         ArgumentError(
-            "`$(prefix(model.context, vn))` has $n indices, but the argument `$(AbstractPPL.getsym(vn))` passed to the model is $(ndims(arg))-dimensional",
+            "`$(shown(vn))` has $n indices, but the argument `$(AbstractPPL.getsym(vn))` passed to the model is $(ndims(arg))-dimensional",
         ),
     )
 end
-@noinline function _throw_beyond(arg::AbstractArray, model::Model, vn::VarName)
-    _check_rank(arg, model, vn)
+# `shown` maps `vn` to the name users see, with any submodel prefix.
+@noinline function _throw_beyond(arg::AbstractArray, vn::VarName, shown)
+    _check_rank(arg, vn, shown)
     sym = AbstractPPL.getsym(vn)
     vn = VarName{sym}(AbstractPPL.concretize_top_level(AbstractPPL.getoptic(vn), arg))
     extent, eg = if arg isa AbstractVector
@@ -226,7 +228,7 @@ end
     end
     throw(
         ArgumentError(
-            "`$(prefix(model.context, vn))` lies beyond the argument `$sym` passed to the model, which has $extent; a model cannot extend an argument it observes. Pass the extended argument instead, with `missing` where values should be drawn$eg.",
+            "`$(shown(vn))` lies beyond the argument `$sym` passed to the model, which has $extent; a model cannot extend an argument it observes. Pass the extended argument instead, with `missing` where values should be drawn$eg.",
         ),
     )
 end

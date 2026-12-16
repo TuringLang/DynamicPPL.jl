@@ -239,11 +239,11 @@ function _inherit(
 ) where {M,AutoPrefix}
     child = submodel.model
     own = child.bindings
-    conditioned_inside = _shaped(child, conditioned_inside)
-    fixed_inside = _shaped(child, fixed_inside)
     conditioned = _cut_markers(child, own.values.conditioned, deconditioned)
     # Errors name the child's variables as its output does.
     absolute(k) = prefix(parent.context, _prefixed(k, address))
+    conditioned_inside = _shaped(child, conditioned_inside, absolute)
+    fixed_inside = _shaped(child, fixed_inside, absolute)
     conditioned = _remove(conditioned, deconditioned, absolute)
     fixed = _remove(own.values.fixed, unfixed, absolute)
     # TODO: with an unprefixed child sharing its argument, a parent cannot bind its entries.
@@ -263,17 +263,19 @@ end
 
 # The parent cannot size a child's argument, so it binds the argument's elements in growable
 # storage; give that storage the argument's shape, as a template would.
-function _shaped(model::Model, values::VarNamedTuple)
+function _shaped(model::Model, values::VarNamedTuple, absolute)
     return _map_arguments(model, values) do values, vn, arg
         sym = AbstractPPL.getsym(vn)
         haskey(values.data, sym) || return values
-        return setindex!!(values, _shaped(values.data[sym], arg), vn)
+        return setindex!!(values, _shaped(values.data[sym], arg, vn, absolute), vn)
     end
 end
-_shaped(node, arg) = node
+_shaped(node, arg, ::VarName, absolute) = node
 function _shaped(
     node::VarNamedTuples.PartialArray{<:Any,<:Any,<:VarNamedTuples.GrowableArray},
     arg::AbstractArray,
+    vn::VarName,
+    absolute,
 )
     T = eltype(node.data)
     data = T <: eltype(arg) ? similar(arg) : similar(arg, T)
@@ -281,8 +283,9 @@ function _shaped(
     for i in CartesianIndices(node.mask)
         node.mask[i] || continue
         ix = Tuple(i)
-        # `_write_bound` rejects a binding outside the argument.
-        checkbounds(Bool, arg, ix...) || return node
+        checkbounds(Bool, arg, ix...) || _throw_beyond(
+            arg, AbstractPPL.append_optic(vn, AbstractPPL.Index(ix, (;))), absolute
+        )
         data[ix...] = node.data[i]
         mask[ix...] = true
     end
