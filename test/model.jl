@@ -1347,6 +1347,20 @@ end
     @test keys(rand(tilde_filled(Union{Missing,Float64}[1.0, missing]))) == [@varname(x[2])]
 end
 
+@model doubled(y) = (y = 2 .* y; y ~ MvNormal(zeros(2), I))
+@model doubled_entries(y) = (y = 2 .* y; y[1] ~ Normal(); y[2] ~ Normal())
+@testset "argument bindings reach the body like passed data" begin
+    for y in ([1.0, 2.0], missing)
+        whole = condition(doubled(y), @varname(y) => [3.0, 4.0])
+        @test loglikelihood(whole, (;)) ≈ logpdf(MvNormal(zeros(2), I), [6.0, 8.0])
+    end
+    of2 = AbstractPPL.@of(y = AbstractPPL.of(Array, 2))
+    partly = condition(doubled_entries(missing), @varname(y[1]) => 3.0, of2)
+    @test loglikelihood(partly, rand(partly)) ≈ logpdf(Normal(), 6.0)
+    filled = condition(doubled_entries([missing, 2.0]), @varname(y[1]) => 3.0)
+    @test loglikelihood(filled, (;)) ≈ logpdf(Normal(), 6.0) + logpdf(Normal(), 4.0)
+end
+
 @model binding_leaf(x=missing) = (x ~ Normal(); x)
 @model binding_mv(x) = x ~ MvNormal(zeros(2), I)
 @model function binding_alloc(x=missing, n=2)

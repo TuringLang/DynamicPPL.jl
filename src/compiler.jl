@@ -555,19 +555,18 @@ function generate_tilde(left, right)
             # If `vn` is not in `argnames`, then it's definitely been conditioned on (if
             # it's not in `argnames` and wasn't conditioned on, then `isassumption` would
             # be true).
-            # An argument holds its bound values already; see `prepare_model_argument`.
+            # An argument holds its bound values already, unless it was passed absent and
+            # they have no storage there; see `prepare_model_argument`.
             # Note that it's important to always make sure that the variable `$supplied_val`
             # is defined (by putting $supplied_val outside the if/else block), otherwise
             # Libtask can trip up with variables that are only defined in one branch. See
             # eg. https://github.com/TuringLang/DynamicPPL.jl/pull/1110 for a discussion of
             # this.
-            $supplied_val =
-                if $(DynamicPPL.inargnames)($vn, __model__) &&
-                    !$(DynamicPPL.inmissings)($vn, __model__)
-                    $(DynamicPPL._observed_argument)($(maybe_view(left)), __model__, $vn)
-                else
-                    $(DynamicPPL.getconditioned)(__model__, $vn, $dist)
-                end
+            $supplied_val = if $(DynamicPPL._holds_bindings)(__model__, $vn)
+                $(DynamicPPL._observed_argument)($(maybe_view(left)), __model__, $vn)
+            else
+                $(DynamicPPL.getconditioned)(__model__, $vn, $dist)
+            end
 
             $value, __varinfo__ = $(DynamicPPL.tilde_observe!!)(
                 __model__.context,

@@ -1615,6 +1615,8 @@ that evaluation never writes into the caller's argument. A `value` other than th
 own argument is already a copy, and is written into.
 """
 function prepare_model_argument(model::Model, name::VarName, value)
+    # Argument bindings enter the body like passed data, so body transforms apply to them.
+    # Other left-hand-side variables are bound by `condition` and `fix` at their tilde.
     (; values) = model.bindings
     conditioned, fixed = _node_at(values.conditioned, name), _node_at(values.fixed, name)
     # `fix` rejects any position under a marker.
@@ -1632,6 +1634,20 @@ function prepare_model_argument(model::Model, name::VarName, value)
     _isabsent(base) && return value
     return _write_bound(_write_bound(base, conditioned), fixed)
 end
+
+# Whether the argument at the root of `vn` holds its bindings when the body runs, as
+# `prepare_model_argument` writes them.
+function _holds_bindings(model::Model, vn::VarName)
+    inargnames(vn, model) || return false
+    sym = AbstractPPL.getsym(vn)
+    _isabsent(arguments(model)[sym]) || return true
+    (; conditioned, fixed) = model.bindings.values
+    return _fills(_node_at(conditioned, VarName{sym}())) ||
+           _fills(_node_at(fixed, VarName{sym}()))
+end
+# A whole value, or a binding with storage, gives an absent argument a value.
+_fills(node) = _iswhole(node)
+_fills(node::VarNamedTuples.PartialArray) = !(node.data isa VarNamedTuples.GrowableArray)
 
 function _node_at(values::VarNamedTuple, vn::VarName)
     return overlaps(values, vn) ? VarNamedTuples._getindex_optic(values, vn) : nothing
