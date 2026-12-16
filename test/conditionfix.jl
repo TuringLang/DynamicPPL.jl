@@ -117,6 +117,13 @@ DynamicPPL.setchildcontext(::MyParentContext, child) = MyParentContext(child)
             @test_throws "values set inside it" condition(
                 condition(f(); x=[1.0, 2.0, 3.0]), @varname(x[1]) => 9.0
             )
+            # A scalar and a field inside it nest too, in either order and across roles.
+            @model g() = a ~ Normal()
+            a, ay = @varname(a) => 1.0, @varname(a.y) => 2.0
+            @test_throws "values set inside it" condition(condition(g(), a), ay)
+            @test_throws "values set inside it" condition(condition(g(), ay), a)
+            @test_throws "other role" condition(fix(g(), a), ay)
+            @test_throws "other role" fix(condition(g(), ay), a)
         end
     end
 

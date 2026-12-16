@@ -906,7 +906,7 @@ function _check_binding(::Type{CF}, model::Model, new::VarNamedTuple) where {CF}
         )
         overlaps(other, name) && _throw_binding(
             vn,
-            if _is_marker(_node_at(other, name))
+            if _is_marker(_path_node(other, AbstractPPL.varname_to_optic(name)))
                 " is an argument observation; `decondition` it before fixing it"
             else
                 " is already bound in the other role; remove that binding first"

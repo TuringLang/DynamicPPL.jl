@@ -27,7 +27,7 @@ end
 
 # A whole value and values set inside it never merge: whole-then-inside would drop the rest
 # of the whole value, and rejecting both orders keeps the result independent of call order.
-const _WholeValue = Union{AbstractArray,Tuple,NamedTuple}
+const _WholeValue = Union{Number,AbstractArray,Tuple,NamedTuple}
 const _PartialNode = Union{PartialArray,PartialTuple,VarNamedTuple}
 _merge(::_WholeValue, ::_PartialNode, ::Val{true}) = _throw_mixed_depth_merge()
 _merge(::_PartialNode, ::_WholeValue, ::Val{true}) = _throw_mixed_depth_merge()
