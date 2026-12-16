@@ -905,6 +905,9 @@ function build_output(modeldef, linenumbernode, lhs_roots)
     kwargs_split = map(MacroTools.splitarg, kwargs)
     args_nt = namedtuple_from_splitargs(args_split)
     kwargs_inclusion = map(splitarg_to_expr, kwargs_split)
+    # Arguments on the left of `~` are observations; the others are covariates.
+    # Only observations get markers, are copied before the body and accept bindings,
+    # so the set is fixed here, at expansion, and stored in the model's type.
     args_on_lhs = Tuple(intersect(map(first, vcat(args_split, kwargs_split)), lhs_roots))
 
     # Update the function body of the user-specified model.
