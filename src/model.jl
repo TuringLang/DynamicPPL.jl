@@ -1280,8 +1280,8 @@ _marked(vnt::VarNamedTuple) = any(_marked, values(vnt.data))
 # The node at `optic`, decided by type along record fields and positions; an empty node is
 # still returned. A number, such as a removal's `true`, is the node of every address below it.
 _path_node(x, ::AbstractPPL.Iden) = x
-_path_node(x::Real, ::AbstractPPL.AbstractOptic) = x
-_path_node(x::Real, ::AbstractPPL.Iden) = x
+_path_node(x::Number, ::AbstractPPL.AbstractOptic) = x
+_path_node(x::Number, ::AbstractPPL.Iden) = x
 function _path_node(vnt::VarNamedTuple, optic::AbstractPPL.Property{S}) where {S}
     return haskey(vnt.data, S) ? _path_node(vnt.data[S], optic.child) : nothing
 end
