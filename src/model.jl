@@ -1202,24 +1202,27 @@ VarNamedTuples._haskey_optic(::FromArgument, ::AbstractPPL.Property) = true
 # type alone, as for numbers and concretely typed containers without `Missing`, or the value
 # holds none, the argument is observed whole, as one `FromArgument()` marker that matches
 # every address. Otherwise the value is walked through `_entries`: arrays, tuples and
-# `NamedTuple`s by `pairs`, other structs by `propertynames`. Each entry that is not
-# `missing` gets a marker, at an address built from its key by `_child_optic` (`Integer`,
-# `CartesianIndex` or `Symbol`). To support another container, add an `_entries` method
-# returning one `key => value` pair per entry a tilde-statement can address, and a
-# `_child_optic` method for a new key type. The tilde-statement and `VarNamedTuple` must
-# accept those addresses too, which is why a `Dict` argument with `missing` entries is
-# unsupported; structs are assumed to expose the addressed fields as `propertynames`. If
-# arguments stop accepting `missing` entries, every observed argument is one marker, and
-# `_set_observed!!`, `_entries` and `_child_optic` can go; marker arrays remain for
-# elementwise `decondition`. At a tilde-statement, `_isbound` reads these markers. A marked
-# address is observed, and a body that sets it to `missing` throws. An unmarked address
-# inside the passed extent was passed as `missing` and is drawn, even where the body assigns
-# data. An address beyond the extent was added by the body: data there is observed and
-# `missing` drawn, unless its index count shows a reshape, which throws (`_check_rank`).
-# Addresses beyond the passed argument's extent are supported, so in-body forecasting
-# (`y = vcat(y, fill(missing, n))`) works, and a fully observed argument needs no extent
-# check. An address over marked and unmarked entries at once, such as `y[1:2]` for
-# `y = [1.0, missing]`, throws "partly bound".
+# `NamedTuple`s by `pairs`, other structs by `propertynames`. Each entry that is neither
+# `missing` nor a container of only `missing` (`_allmissing`) gets a marker, at an address
+# built from its key by `_child_optic` (`Integer`, `CartesianIndex` or `Symbol`). To support
+# another container, add an `_entries` method returning one `key => value` pair per entry a
+# tilde-statement can address, and a `_child_optic` method for a new key type. The
+# tilde-statement and `VarNamedTuple` must accept those addresses too, which is why a `Dict`
+# argument with `missing` entries is unsupported; structs are assumed to expose the
+# addressed fields as `propertynames`. If arguments stop accepting `missing` entries, every
+# observed argument is one marker, and `_set_observed!!`, `_entries` and `_child_optic` can
+# go; marker arrays remain for elementwise `decondition`. At a tilde-statement, `_isbound`
+# reads these markers. A marked address is observed, and a body that sets it to `missing`
+# throws. An unmarked address inside the passed extent, passed as `missing` or removed by
+# `decondition`, is drawn, even where the body assigns data. An address beyond the extent
+# was added by the body and throws, as a reshape if it has neither one index nor one per
+# dimension (`_check_rank`), so forecasting passes the extended argument
+# (`vcat(y, fill(missing, n))`). A fully observed argument's extent is checked only where
+# the body holds `missing`, so data the body appends to it is observed. An argument passed
+# wholly as `missing` has no markers, and checking it would cost every latent
+# tilde-statement, so entries the body appends to it are drawn. An address over marked and
+# unmarked entries at once, such as `y[1:2]` for `y = [1.0, missing]`, throws "partly
+# bound".
 function _argument_observations(model::Model)
     vnt = VarNamedTuple()
     for sym in args_on_lhs(model)
