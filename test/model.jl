@@ -349,13 +349,15 @@ const GDEMO_DEFAULT = DynamicPPL.TestUtils.demo_assume_observe_literal()
                 parent = keys(rand(decondition(outer_argument(f, x), vn_a, with...)))
                 @test Set(parent) == Set(map(k -> AbstractPPL.prefix(k, @varname(a)), own))
             end
-            # Without a template, a shape the parent lacks throws there or at the child,
-            # unless the removal's indices still match the argument's dimensions.
-            for (f, x, vn) in forms[[1, 3, 4]]
+            # Without a template, `end` or a slice, which need the argument's shape, throw
+            # there or at the child; integer indices take the shape at the child.
+            for (f, x, vn) in forms[[1, 4]]
                 vn_a = AbstractPPL.prefix(vn, @varname(a))
                 @test_throws ArgumentError rand(decondition(outer_argument(f, x), vn_a))
             end
             linear = decondition(outer_argument(linear_argument, M), @varname(a.x[1, 2]))
+            @test keys(rand(linear)) == [@varname(a.x[1, 2])]
+            linear = decondition(outer_argument(matrix_argument, M), @varname(a.x[3]))
             @test keys(rand(linear)) == [@varname(a.x[1, 2])]
             @test_throws BoundsError decondition(
                 outer_argument(matrix_argument, M), @varname(a.x[2:5]), of22

@@ -239,6 +239,7 @@ function _inherit(
 ) where {M,AutoPrefix}
     child = submodel.model
     own = child.bindings
+    deconditioned, unfixed = _shaped(child, deconditioned), _shaped(child, unfixed)
     conditioned = _cut_markers(child, own.values.conditioned, deconditioned)
     # Errors name the child's variables as its output does.
     absolute(k) = prefix(parent.context, _prefixed(k, address))
@@ -261,9 +262,11 @@ function _inherit(
     return tilde_assume!!(parent.context, to_submodel(model, AutoPrefix), vn, template, vi)
 end
 
-# The parent cannot size a child's argument, so it binds the argument's elements in growable
-# storage; give that storage the argument's shape, as a template would.
-function _shaped(model::Model, values::VarNamedTuple, absolute)
+# The parent cannot size a child's argument, so it binds or removes the argument's elements in
+# growable storage; give that storage the argument's shape, as a template would. Without
+# `absolute`, the storage holds removals, and those outside the argument remove nothing.
+_shaped(::Model, removed::AllAddresses) = removed
+function _shaped(model::Model, values::VarNamedTuple, absolute=nothing)
     return _map_arguments(model, values) do values, vn, arg
         sym = AbstractPPL.getsym(vn)
         haskey(values.data, sym) || return values
@@ -277,15 +280,20 @@ function _shaped(
     vn::VarName,
     absolute,
 )
+    # A removal with one index per dimension already matches the argument's positions.
+    absolute === nothing && ndims(node) == ndims(arg) && return node
     T = eltype(node.data)
     data = T <: eltype(arg) ? similar(arg) : similar(arg, T)
     mask = fill!(similar(data, Bool), false)
     for i in CartesianIndices(node.mask)
         node.mask[i] || continue
         ix = Tuple(i)
-        checkbounds(Bool, arg, ix...) || _throw_beyond(
-            arg, AbstractPPL.append_optic(vn, AbstractPPL.Index(ix, (;))), absolute
-        )
+        if !checkbounds(Bool, arg, ix...)
+            absolute === nothing && continue
+            _throw_beyond(
+                arg, AbstractPPL.append_optic(vn, AbstractPPL.Index(ix, (;))), absolute
+            )
+        end
         data[ix...] = node.data[i]
         mask[ix...] = true
     end
