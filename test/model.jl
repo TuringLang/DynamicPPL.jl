@@ -1377,6 +1377,10 @@ end
         @test isequal(seen(), [missing, 2.0])
     end
     @test_throws "partly bound" condition(binding_kwsplat(), @varname(kw.a) => 5.0)()
+    # A whole bound value that lacks the tilde's field does not bind it.
+    for bind in (condition, fix)
+        @test_throws "partly bound" bind(binding_fields(missing); x=(a=1.0,))()
+    end
     @test_throws "partly bound" condition(binding_mv(missing), @varname(x[1]) => 5.0)()
     @test_throws "partly bound" fix(binding_mv(missing), @varname(x[1]) => 5.0)()
     @test_throws "has no storage" binding_indexed(missing)()

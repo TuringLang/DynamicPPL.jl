@@ -1188,9 +1188,11 @@ end
 # Marks an argument entry that a tilde-statement observes, as a value in `values.conditioned`;
 # the tilde reads the argument's value there, as the body holds it.
 struct FromArgument end
-# A marker stands for each entry below it, as a stored value does in `values[vn]`.
+# A marker stands for each entry below it, as a stored value does in `values[vn]` and `haskey`.
 Base.getindex(marker::FromArgument, ::Any...; kwargs...) = marker
 Base.getproperty(marker::FromArgument, ::Symbol) = marker
+VarNamedTuples._haskey_optic(::FromArgument, ::AbstractPPL.Index) = true
+VarNamedTuples._haskey_optic(::FromArgument, ::AbstractPPL.Property) = true
 
 # Markers for the entries of each argument on the left-hand side of `~` that are not
 # `missing`. The model is observed or latent per entry from here.

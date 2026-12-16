@@ -149,8 +149,9 @@ _isbound(::VarNamedTuple{()}, ::Model, ::VarName) = false
 function _isbound(values::VarNamedTuple, model::Model, vn::VarName)
     if inargnames(vn, model)
         # A growable array has no known extent, so it never covers an argument, which may
-        # hold positions it lacks.
-        VarNamedTuples.covers(values, vn) && return true
+        # hold positions it lacks. A whole bound value covers every address below it,
+        # including those it lacks.
+        VarNamedTuples.covers(values, vn) && haskey(values, vn) && return true
         overlaps(values, vn) || return false
         _covers_record(values, model, vn) && return true
         throw(_partly_bound(prefix(model.context, vn)))
