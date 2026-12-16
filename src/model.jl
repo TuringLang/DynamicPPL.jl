@@ -1266,10 +1266,13 @@ function _cut_markers(model::Model, values::VarNamedTuple, edit::VarNamedTuple)
     return _map_arguments(model, values) do values, vn, arg
         optic = AbstractPPL.varname_to_optic(vn)
         node, cut = _path_node(values, optic), _path_node(edit, optic)
-        return if node !== nothing && cut isa _Partial
-            setindex!!(values, _cut(node, cut, arg), vn)
+        node !== nothing && cut isa _Partial || return values
+        node = _cut(node, cut, arg)
+        # An argument with every field removed is latent, not bound to an empty record.
+        return if node isa VarNamedTuple{()}
+            _without(values, k -> subsumes(vn, k))
         else
-            values
+            setindex!!(values, node, vn)
         end
     end
 end
@@ -1327,8 +1330,9 @@ _cut(node, cut, arg) = node
 _cut(::FromArgument, cut, arg) = nothing
 # A marker splits as `cut` names the argument: by field, such as a `ComponentVector`'s, or
 # by position.
-function _cut(::FromArgument, cut::VarNamedTuple, arg)
+function _cut(marker::FromArgument, cut::VarNamedTuple, arg)
     names = propertynames(arg)
+    any(in(names), keys(cut.data)) || return marker
     markers = VarNamedTuple(NamedTuple{names}(map(_ -> FromArgument(), names)))
     return _cut(markers, cut, arg)
 end

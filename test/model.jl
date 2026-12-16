@@ -394,6 +394,16 @@ const GDEMO_DEFAULT = DynamicPPL.TestUtils.demo_assume_observe_literal()
             @test isempty(keys(rand(mixed)))
             by_index = conditioned(condition(component, @varname(x[1]) => 5.0))
             @test by_index[@varname(x.a)] == 5.0
+            # A removal naming no field of the argument removes nothing, also from a parent.
+            @test keys(rand(decondition(argmodel, @varname(x.a)))) == [@varname(m)]
+            @test keys(rand(decondition(whole, @varname(a.x.q)))) == keys(θ)
+            # Removing every field of a record leaves no empty record bound.
+            @model record_argument(x) = (x.a ~ Normal(); x.b ~ Normal())
+            fields = (@varname(x.a), @varname(x.b))
+            @test !haskey(
+                conditioned(decondition(record_argument((a=1.0, b=2.0)), fields...)),
+                @varname(x),
+            )
         end
 
         @testset "removal of bound values" begin
