@@ -411,6 +411,11 @@ end
                 t[i].c ~ to_submodel(leaf(ds[i]))
             end
         end
+        # A removal inside the address names no variable of the child.
+        @model plain(d) = a ~ to_submodel(leaf(d))
+        @test_throws "is a submodel's address" rand(
+            decondition(plain(1.0), @varname(a[1].y))
+        )
         m = decondition(fields([1.0, 2.0]), @varname(t[2]))
         @test Set(keys(rand(m))) ==
             Set([@varname(t[1].c.s), @varname(t[2].c.s), @varname(t[2].c.y)])

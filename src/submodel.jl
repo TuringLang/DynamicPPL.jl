@@ -316,7 +316,13 @@ _removals_below(all::AllAddresses, ::VarName) = all
 function _removals_below(mask::VarNamedTuple, address::VarName)
     node = _path_node(mask, AbstractPPL.varname_to_optic(address))
     node === nothing && return VarNamedTuple()
-    return node isa VarNamedTuple ? node : AllAddresses()
+    node isa VarNamedTuple && return node
+    node isa VarNamedTuples._PartialNode && throw(
+        ArgumentError(
+            "`$address` is a submodel's address; remove the submodel's variables below it instead",
+        ),
+    )
+    return AllAddresses()
 end
 
 _check_disjoint(::VarNamedTuple, ::VarNamedTuple{()}, absolute) = nothing
