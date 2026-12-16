@@ -876,6 +876,7 @@ function _bind_fields(model::Model, value::Union{NamedTuple,VarNamedTuple}, vn)
     if vn !== nothing &&
         (own_prefix === nothing || vn != own_prefix && subsumes(own_prefix, vn))
         name = own_prefix === nothing ? vn : AbstractPPL.unprefix(vn, own_prefix)
+        # TODO: a `NamedTuple` for a child's `missing` record argument is "partly bound".
         return inargnames(name, model) ? value : _as_fields(value)
     end
     data = value isa VarNamedTuple ? value.data : value
@@ -1109,6 +1110,7 @@ end
 
 # Storage for the root of `vn`, in the order the docstring of `_make_condfix_values` gives.
 function _binding_template(model::Model, vn::VarName, template::NamedTuple)
+    # TODO: a wrong-shape template for a local array binds another element, unchecked.
     haskey(template, AbstractPPL.getsym(vn)) && return template[AbstractPPL.getsym(vn)]
     name = AbstractPPL.getsym(_unprefixed(model, vn))
     for values in model.bindings.values
@@ -1148,6 +1150,7 @@ end
 
 # Storage of element type `T` must hold `value` unchanged.
 _convert_exact(::Type, value, vn) = value
+# TODO: a ForwardDiff `Dual` into `Float64` argument storage throws `MethodError`.
 function _convert_exact(::Type{T}, value::Number, vn) where {T<:Number}
     _converts(T, value) && isequal(convert(T, value), value) ||
         throw(ArgumentError("`$vn`: $(repr(value)) is not exactly representable as $T"))

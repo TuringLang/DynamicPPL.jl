@@ -253,6 +253,7 @@ function _inherit(
     absolute(k) = prefix(parent.context, _prefixed(k, address))
     conditioned = _remove(conditioned, deconditioned, absolute)
     fixed = _remove(own.values.fixed, unfixed, absolute)
+    # TODO: with an unprefixed child sharing its argument, a parent cannot bind its entries.
     _check_disjoint(conditioned_inside, conditioned, absolute)
     _check_disjoint(conditioned_inside, fixed, absolute)
     _check_disjoint(fixed_inside, conditioned, absolute)
