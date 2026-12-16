@@ -236,7 +236,8 @@ Pass raw model-space values to `condition` and `fix`; a `TransformedValue` or a 
 ## Binding rules
 
 Each executed tilde-statement has one *role*: *latent*, *observed* or *fixed*.
-A single multivariate tilde-statement cannot be partly observed or fixed while its remaining positions are latent; with storage for `m`, binding `m[1]` of `m ~ MvNormal(...)` throws when the tilde-statement runs.
+A single multivariate tilde-statement cannot be partly observed or fixed while its remaining positions are latent; binding `m[1]` of `m ~ MvNormal(...)` throws when the tilde-statement runs.
+An observation bound by element may hold a batch of draws: binding all four entries of a 2×2 `m` observes two draws of `m ~ MvNormal(zeros(2), I)`.
 
 A later binding in the same role replaces one at the same address and keeps those at other addresses; a binding inside or around an earlier one, such as `y[1]` after `y`, throws.
 Overlap between roles throws, so to move a variable from one role to another, remove the old role first:
