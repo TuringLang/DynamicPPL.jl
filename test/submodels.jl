@@ -457,6 +457,10 @@ end
         parent, child = schools(data), to_submodel(school(data[2], 0.0))
         entry(parent, child)
         @test entry(parent, child) == 0
+        # A removal that reaches only `a[2]` gives the children two types, without boxing.
+        θ = rand(parent)
+        evaluation(m) = (logjoint(m, θ); @allocations logjoint(m, θ))
+        @test evaluation(decondition(parent, @varname(a[2].α))) == evaluation(parent)
         # Names below field and index prefixes, three levels down.
         @model outer_field(data) = s ~ to_submodel(districts(data))
         vn = @varname(s.d[1].a[2].y[1])

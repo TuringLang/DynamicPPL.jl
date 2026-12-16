@@ -533,9 +533,7 @@ function generate_tilde(left, right)
         elseif $dist isa $(DynamicPPL.Submodel) || $(DynamicPPL.isassumption(left, vn))
             # A submodel is always evaluated; its bindings are the child's, under its prefix.
             $(generate_input_provenance_check(left, vn))
-            $(generate_tilde_assume(
-                left, :($(DynamicPPL.inherit_bindings)(__model__, $dist, $vn)), vn
-            ))
+            $(generate_tilde_assume(left, dist, vn))
         else
             # If `vn` is not in `argnames`, then it's definitely been conditioned on (if
             # it's not in `argnames` and wasn't conditioned on, then `isassumption` would
@@ -664,8 +662,9 @@ function generate_tilde_assume(left, right, vn)
         left_top_sym
     end
     return quote
-        $value, __varinfo__ = $(DynamicPPL.tilde_assume!!)(
-            __model__.context,
+        $value, __varinfo__ = $(DynamicPPL.inherit_bindings)(
+            $(DynamicPPL.tilde_assume!!),
+            __model__,
             $(DynamicPPL.check_tilde_rhs)($right),
             $vn,
             $template,
