@@ -1272,10 +1272,18 @@ function _marked(pa::VarNamedTuples.PartialArray)
 end
 _marked(pt::VarNamedTuples.PartialTuple) = any(s -> s.isset && _marked(s.value), pt.data)
 _marked(vnt::VarNamedTuple) = any(_marked, values(vnt.data))
-# The node at `optic`, decided by type along record fields; an empty node is still returned.
+# The node at `optic`, decided by type along record fields and positions; an empty node is
+# still returned. A number, such as a removal's `true`, is the node of every address below it.
 _path_node(x, ::AbstractPPL.Iden) = x
+_path_node(x::Real, ::AbstractPPL.AbstractOptic) = x
+_path_node(x::Real, ::AbstractPPL.Iden) = x
 function _path_node(vnt::VarNamedTuple, optic::AbstractPPL.Property{S}) where {S}
     return haskey(vnt.data, S) ? _path_node(vnt.data[S], optic.child) : nothing
+end
+function _path_node(pa::VarNamedTuples.PartialArray, optic::AbstractPPL.Index)
+    head = AbstractPPL.Index(optic.ix, optic.kw, AbstractPPL.Iden())
+    VarNamedTuples._overlaps(pa, head) || return nothing
+    return _path_node(VarNamedTuples._getindex_optic(pa, head, nothing), optic.child)
 end
 function _path_node(x, optic::AbstractPPL.AbstractOptic)
     VarNamedTuples._overlaps(x, optic) || return nothing

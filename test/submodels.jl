@@ -378,6 +378,44 @@ end
         end
     end
 
+    @testset "a removal at or above a submodel's address reaches all of it" begin
+        @model function leaf(y)
+            s ~ Exponential()
+            return y ~ Normal(0, s)
+        end
+        @model function row(ds)
+            r = Vector{Float64}(undef, 2)
+            for i in 1:2
+                r[i] ~ to_submodel(leaf(ds[i]))
+            end
+        end
+        @model function grid(ds)
+            z = Matrix{Float64}(undef, 2, 2)
+            for j in 1:2, i in 1:2
+                z[i, j] ~ to_submodel(leaf(ds[i, j]))
+            end
+        end
+        @model named(d) = a ~ to_submodel(prefix(leaf(d), @varname(q)))
+        @testset "$(vn)" for (m, vn) in (
+            (row([1.0, 2.0]), @varname(r)),
+            (grid([1.0 2.0; 3.0 4.0]), @varname(z)),
+            (named(1.0), @varname(a)),
+        )
+            @test Set(keys(rand(decondition(m, vn)))) == Set(keys(rand(decondition(m))))
+            θ = rand(m)
+            @test Set(keys(rand(unfix(fix(m, θ), vn)))) == Set(keys(θ))
+        end
+        @model function fields(ds)
+            t = [(c=0.0,), (c=0.0,)]
+            for i in 1:2
+                t[i].c ~ to_submodel(leaf(ds[i]))
+            end
+        end
+        m = decondition(fields([1.0, 2.0]), @varname(t[2]))
+        @test Set(keys(rand(m))) ==
+            Set([@varname(t[1].c.s), @varname(t[2].c.s), @varname(t[2].c.y)])
+    end
+
     @testset "submodels with indexed prefixes" begin
         # These submodels briefly failed when VNT was implemented, due to GrowableArray
         # issues (see example in https://github.com/TuringLang/DynamicPPL.jl/issues/1221).

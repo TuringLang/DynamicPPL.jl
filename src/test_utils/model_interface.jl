@@ -184,22 +184,31 @@ function test_model_laws(
             [(mp, unfix, vn) for vn in vns(p)]
             [(model, decondition, AbstractPPL.VarName{k}()) for k in keys(arguments)]
         ]
-        for (parent, at) in ((_at_field, @varname(s)), (_at_index, @varname(s[2])))
+        for (parent, at) in (
+            (_at_field, @varname(s)),
+            (_at_index, @varname(s[2])),
+            (_at_prefix, @varname(s.q)),
+        )
             for (m, remove, vn) in removals
                 inside = parent(remove(m, vn))
                 outside = remove(parent(m), AbstractPPL.prefix(vn, at))
                 @test _equivalent(inside, outside, rng)                            # S1
             end
+            for (m, remove) in ((mo, decondition), (mp, unfix))
+                @test _equivalent(parent(remove(m)), remove(parent(m), @varname(s)), rng)  # S1
+            end
         end
     end
 end
 
-# Parents for S1, which places a submodel under a field and under an index.
+# Parents for S1, which places a submodel under a field, under an index, and with its own
+# prefix.
 @model _at_field(c) = s ~ to_submodel(c)
 @model function _at_index(c)
     s = Vector{Any}(undef, 2)
     return s[2] ~ to_submodel(c)
 end
+@model _at_prefix(c) = s ~ to_submodel(prefix(c, @varname(q)))
 
 function _same_lookup(a, b)
     return all(k -> haskey(b, k) && isequal(a[k], b[k]), keys(a)) &&
