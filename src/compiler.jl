@@ -136,15 +136,31 @@ function hasconditioned(model::Model, vn::VarName)
     return _isbound(model.bindings.values.conditioned, model, vn)
 end
 hasfixed(model::Model, vn::VarName) = _isbound(model.bindings.values.fixed, model, vn)
-function getconditioned(model::Model, vn::VarName)
-    return _bound_value(model.bindings.values.conditioned[vn])
+function getconditioned(model::Model, vn::VarName, dist)
+    return _bound_value(model, model.bindings.values.conditioned, vn, dist)
 end
-function getfixed(model::Model, vn::VarName)
-    return _bound_value(model.bindings.values.fixed[vn])
+function getfixed(model::Model, vn::VarName, dist)
+    return _bound_value(model, model.bindings.values.fixed, vn, dist)
+end
+# A local bound by element or field has no extent of its own; `dist` says what it must hold.
+function _bound_value(model::Model, values::VarNamedTuple, vn::VarName, dist)
+    _in_part(_path_node(values, AbstractPPL.varname_to_optic(vn)), dist) &&
+        throw(_partly_bound(prefix(model.context, vn)))
+    return _bound_value(values[vn])
+end
+_in_part(node, dist) = false
+function _in_part(
+    node::VarNamedTuples.PartialArray{<:Any,<:Any,<:VarNamedTuples.GrowableArray},
+    dist::Distribution{<:ArrayLikeVariate},
+)
+    return size(node) != size(dist)
+end
+function _in_part(node::VarNamedTuple, dist::Distributions.ProductNamedTupleDistribution)
+    return !all(k -> haskey(node.data, k), keys(dist.dists))
 end
 
 # An argument supplies whatever its binding leaves unbound, so only a complete binding binds
-# it; a local record bound field by field is instead the whole record.
+# it; a local bound by element or field is checked against its distribution when read.
 _isbound(::VarNamedTuple{()}, ::Model, ::VarName) = false
 function _isbound(values::VarNamedTuple, model::Model, vn::VarName)
     if inargnames(vn, model)
@@ -527,7 +543,7 @@ function generate_tilde(left, right)
             $(assign_or_set!!(
                 left,
                 :($(DynamicPPL._check_fixed_tilde_size)(
-                    $(DynamicPPL.getfixed)(__model__, $vn), $dist, $vn
+                    $(DynamicPPL.getfixed)(__model__, $vn, $dist), $dist, $vn
                 )),
                 vn,
             ))
@@ -550,7 +566,7 @@ function generate_tilde(left, right)
                     !$(DynamicPPL.inmissings)($vn, __model__)
                     $(DynamicPPL._observed_argument)($(maybe_view(left)), __model__, $vn)
                 else
-                    $(DynamicPPL.getconditioned)(__model__, $vn)
+                    $(DynamicPPL.getconditioned)(__model__, $vn, $dist)
                 end
 
             $value, __varinfo__ = $(DynamicPPL.tilde_observe!!)(

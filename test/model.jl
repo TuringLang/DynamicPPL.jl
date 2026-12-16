@@ -1187,6 +1187,7 @@ end
 @model deconditioned_mv(x) = x ~ MvNormal(zeros(2), I)
 @model deconditioned_record(r) = r ~ product_distribution((a=Normal(), b=Normal()))
 @model record_local() = (r ~ product_distribution((a=Normal(), b=Normal())); r)
+@model mv_local() = x ~ MvNormal(zeros(2), I)
 @model absent_entries(x=missing) = (
     x = coalesce(x, zeros(2)); x[1] ~ Normal(); x[2] ~ Normal()
 )
@@ -1202,6 +1203,11 @@ end
     # A local record bound by all its fields is the whole record.
     @test fix(record_local(), @varname(r.a) => 1.0, @varname(r.b) => 2.0)() ==
         (a=1.0, b=2.0)
+    # A local bound in part, by field or by element, throws at its tilde-statement.
+    for bind in (condition, fix)
+        @test_throws "partly bound" bind(record_local(), @varname(r.a) => 1.0)()
+        @test_throws "partly bound" bind(mv_local(), @varname(x[1]) => 1.0)()
+    end
     other = condition(decondition(record, @varname(r.a)), @varname(r.b) => 3.0)
     @test_throws "partly bound" other()
     # A whole fixed value applies even where part of the argument is deconditioned.
@@ -1227,7 +1233,6 @@ end
 @testset "fixed values match the distribution's sample size" begin
     for model in [
         fix(fixed_size(); x=ones(3)),
-        fix(fixed_size(), @varname(x[1]) => 1.0),
         fix(decondition(fixed_arg(zeros(2))); x=ones(3)),
         fix(fixed_arg([missing, missing, missing]); x=ones(3)),
         fix(fixed_kw(); x=ones(3)),
