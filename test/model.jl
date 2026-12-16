@@ -1229,6 +1229,11 @@ end
     @test conditioned(absent)[@varname(x[1])] == 5.0
     @test keys(rand(decondition(absent, @varname(x[1])))) ==
         [@varname(x[1]), @varname(x[2])]
+    beyond = condition(absent_entries(), @varname(x[3]) => 1.0)
+    beyond = fix(
+        beyond, @varname(x[2]) => 2.0, AbstractPPL.@of(x = AbstractPPL.of(Array, 2))
+    )
+    @test_throws "outside the argument" beyond()
     narrow = decondition(absent_entries(Float32[1, 2]), @varname(x[1]))
     @test_throws "not exactly representable" condition(narrow, @varname(x[1]) => 0.1)
 end

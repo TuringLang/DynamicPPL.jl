@@ -1676,8 +1676,12 @@ _write_bound(dest, value) = value
 _write_bound(dest, ::Union{Nothing,FromArgument}) = dest
 _write_bound(dest, ::VarNamedTuples.PartialArray{FromArgument}) = dest
 function _write_bound(dest, node::VarNamedTuples.PartialArray)
-    for i in eachindex(node.mask)
+    # A growable binding, inherited by a submodel or beyond another role's template, may
+    # reach beyond the argument.
+    for i in CartesianIndices(node.mask)
         node.mask[i] || continue
+        checkbounds(Bool, dest, i) ||
+            throw(ArgumentError("a binding at $(Tuple(i)) lies outside the argument"))
         dest = BangBang.setindex!!(dest, _write_bound(dest[i], node.data[i]), i)
     end
     return dest
