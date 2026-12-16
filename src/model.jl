@@ -267,8 +267,8 @@ julia> conditioned_model_dict = condition(model, Dict(@varname(x) => 100.0));
 julia> m, x = conditioned_model_dict(); (m != 1.0 && x == 100.0)
 true
 
-julia> # There's also an option using `|` by letting the right-hand side be a tuple
-       # with elements of type `Pair{<:VarName}`, i.e. `vn => value` with `vn isa VarName`.
+julia> # `|` also takes a `Pair{<:VarName}`, i.e. `vn => value` with `vn isa VarName`, or a
+       # tuple of them.
        conditioned_model_pairs = model | (@varname(x) => 100.0);
 
 julia> m, x = conditioned_model_pairs(); (m != 1.0 && x == 100.0)
