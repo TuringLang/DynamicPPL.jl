@@ -1243,7 +1243,7 @@ end
     beyond = fix(
         beyond, @varname(x[2]) => 2.0, AbstractPPL.@of(x = AbstractPPL.of(Array, 2))
     )
-    @test_throws "outside the argument" beyond()
+    @test_throws "`x[3]` lies beyond the argument `x`" beyond()
     narrow = decondition(absent_entries(Float32[1, 2]), @varname(x[1]))
     @test_throws "not exactly representable" condition(narrow, @varname(x[1]) => 0.1)
 end
@@ -1403,6 +1403,12 @@ end
     # Its addresses are decided against the bound value, as against a passed one.
     for bind in (condition, fix)
         @test_throws "lies beyond" rand(bind(tilde_extended(missing), @varname(x) => [1.0]))
+        # A binding outside the argument throws as such an address does.
+        for y in ([missing, 2.0], (missing, 2.0))
+            @test_throws "`y[3]` lies beyond the argument `y`" bind(
+                doubled_entries(y), @varname(y[3]) => 1.0
+            )
+        end
     end
     # A template-backed observation that the body clears throws, as a passed one does.
     ofx = AbstractPPL.@of(x = AbstractPPL.of(Array, 2))

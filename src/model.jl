@@ -369,6 +369,7 @@ false
 """
 function AbstractPPL.condition(model::Model, values...)
     # Positional arguments - need to handle cases carefully
+    foreach(v -> _check_within(model, v), values)
     return _bind(Condition, model, _make_condfix_values(model, values...))
 end
 function AbstractPPL.condition(model::Model; values...)
@@ -397,6 +398,23 @@ function _make_condfix_values(model::Model, values...)
     return _add_values(model, VarNamedTuple(), values, template)
 end
 _make_condfix_values(::Model, x::Union{NamedTuple,VarNamedTuple}) = _make_condfix_values(x)
+# A binding that names by integer indices a position outside an argument throws as an address
+# beyond it does. Other index forms keep Julia's checks.
+_check_within(::Model, _) = nothing
+function _check_within(model::Model, values::AbstractDict)
+    return foreach(p -> _check_within(model, p), values)
+end
+function _check_within(model::Model, (vn, _)::Pair{<:VarName})
+    name = _unprefixed(model, vn)
+    arg = get(arguments(model), AbstractPPL.getsym(name), nothing)
+    optic = AbstractPPL.getoptic(name)
+    arg isa Union{AbstractArray,Tuple} && optic isa AbstractPPL.Index || return nothing
+    ix = AbstractPPL.concretize_top_level(optic, arg).ix
+    all(i -> i isa Integer, ix) &&
+        _beyond(arg, name) &&
+        _throw_beyond(arg, name, k -> prefix(model.context, k))
+    return nothing
+end
 _make_condfix_values(values::NamedTuple) = VarNamedTuple(values)
 _make_condfix_values(values::VarNamedTuple) = values
 
@@ -640,6 +658,7 @@ julia> # The difference is the missing log-probability of `m`:
 ```
 """
 function AbstractPPL.fix(model::Model, values...)
+    foreach(v -> _check_within(model, v), values)
     return _bind(Fix, model, _make_condfix_values(model, values...))
 end
 function AbstractPPL.fix(model::Model; values...)
@@ -1670,6 +1689,8 @@ function prepare_model_argument(model::Model, name::VarName, value)
     end
     # Without storage, the tilde-statements read the bindings themselves.
     _isabsent(base) && return value
+    shown = k -> prefix(model.context, k)
+    conditioned, fixed = map(n -> _shaped(n, base, name, shown), (conditioned, fixed))
     return _write_bound(_write_bound(base, conditioned), fixed)
 end
 
@@ -1710,12 +1731,9 @@ _write_bound(dest, value) = value
 _write_bound(dest, ::Union{Nothing,FromArgument}) = dest
 _write_bound(dest, ::VarNamedTuples.PartialArray{FromArgument}) = dest
 function _write_bound(dest, node::VarNamedTuples.PartialArray)
-    # A growable binding beyond another role's template may reach beyond the argument.
     for i in CartesianIndices(node.mask)
         node.mask[i] || continue
         ix = Tuple(i)
-        checkbounds(Bool, dest, ix...) ||
-            throw(ArgumentError("a binding at $ix lies outside the argument"))
         dest = BangBang.setindex!!(dest, _write_bound(dest[ix...], node.data[i]), ix...)
     end
     return dest

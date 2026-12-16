@@ -205,6 +205,7 @@ function _beyond(arg::AbstractArray, vn::VarName)
     optic isa AbstractPPL.Index || return false
     return !checkbounds(Bool, arg, AbstractPPL.concretize_top_level(optic, arg).ix...)
 end
+_beyond(arg::Tuple, vn::VarName) = _beyond(keys(arg), vn)
 function _check_rank(arg::AbstractArray, vn::VarName, shown)
     optic = AbstractPPL.getoptic(vn)
     optic isa AbstractPPL.Index || return nothing
@@ -217,12 +218,14 @@ function _check_rank(arg::AbstractArray, vn::VarName, shown)
     )
 end
 # `shown` maps `vn` to the name users see, with any submodel prefix.
-@noinline function _throw_beyond(arg::AbstractArray, vn::VarName, shown)
-    _check_rank(arg, vn, shown)
+@noinline function _throw_beyond(arg::Union{AbstractArray,Tuple}, vn::VarName, shown)
+    arg isa AbstractArray && _check_rank(arg, vn, shown)
     sym = AbstractPPL.getsym(vn)
     vn = VarName{sym}(AbstractPPL.concretize_top_level(AbstractPPL.getoptic(vn), arg))
     extent, eg = if arg isa AbstractVector
         "$(length(arg)) entries", ", e.g. `model(vcat($sym, fill(missing, n)))`"
+    elseif arg isa Tuple
+        "$(length(arg)) entries", ""
     else
         "size $(size(arg))", ""
     end
