@@ -149,11 +149,13 @@ function _bound_value(model::Model, values::VarNamedTuple, vn::VarName, dist)
     return _bound_value(values[vn])
 end
 _in_part(node, dist) = false
+# An observation may be a batch of draws along trailing dimensions; `fix` takes one draw.
 function _in_part(
     node::VarNamedTuples.PartialArray{<:Any,<:Any,<:VarNamedTuples.GrowableArray},
-    dist::Distribution{<:ArrayLikeVariate},
-)
-    return size(node) != size(dist)
+    dist::Distribution{<:ArrayLikeVariate{N}},
+) where {N}
+    sz = size(node)
+    return length(sz) < N || sz[1:N] != size(dist)
 end
 function _in_part(node::VarNamedTuple, dist::Distributions.ProductNamedTupleDistribution)
     return !all(k -> haskey(node.data, k), keys(dist.dists))

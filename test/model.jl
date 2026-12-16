@@ -1188,6 +1188,8 @@ end
 @model deconditioned_record(r) = r ~ product_distribution((a=Normal(), b=Normal()))
 @model record_local() = (r ~ product_distribution((a=Normal(), b=Normal())); r)
 @model mv_local() = x ~ MvNormal(zeros(2), I)
+@model normal_local() = x ~ Normal()
+@model independent_local() = x ~ independent_distribution(Normal())
 @model absent_entries(x=missing) = (
     x = coalesce(x, zeros(2)); x[1] ~ Normal(); x[2] ~ Normal()
 )
@@ -1208,6 +1210,15 @@ end
         @test_throws "partly bound" bind(record_local(), @varname(r.a) => 1.0)()
         @test_throws "partly bound" bind(mv_local(), @varname(x[1]) => 1.0)()
     end
+    # An observed local bound by element may hold a batch of draws.
+    batch = (@varname(x[1]) => 1.0, @varname(x[2]) => 2.0)
+    for model in (normal_local(), independent_local())
+        @test loglikelihood(condition(model, batch...), (;)) ≈
+            loglikelihood(Normal(), [1.0, 2.0])
+    end
+    draws = [@varname(x[i, j]) => Float64(i + 2(j - 1)) for i in 1:2, j in 1:2]
+    @test loglikelihood(condition(mv_local(), draws...), (;)) ≈
+        loglikelihood(MvNormal(zeros(2), I), [1.0 3.0; 2.0 4.0])
     other = condition(decondition(record, @varname(r.a)), @varname(r.b) => 3.0)
     @test_throws "partly bound" other()
     # A whole fixed value applies even where part of the argument is deconditioned.

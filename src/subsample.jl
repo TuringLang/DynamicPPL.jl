@@ -29,6 +29,14 @@ struct IndexedIndependentDistribution{
     end
 end
 
+# Its extent is that of the value it observes.
+function _in_part(
+    ::VarNamedTuples.PartialArray{<:Any,<:Any,<:VarNamedTuples.GrowableArray},
+    ::AbstractIndependentDistribution,
+)
+    return false
+end
+
 """
     independent_distribution(dist::Distribution)
     independent_distribution(make_distribution, n::Integer)
