@@ -133,9 +133,12 @@ end
 
 # `vn` is the name at the tilde-statement, by which bindings are keyed.
 function hasconditioned(model::Model, vn::VarName)
-    return _isbound(model.bindings.values.conditioned, model, vn)
+    values = model.bindings.values.conditioned
+    return _isbound(values, model, vn, _holds_bindings(model, vn))
 end
-hasfixed(model::Model, vn::VarName) = _isbound(model.bindings.values.fixed, model, vn)
+function hasfixed(model::Model, vn::VarName)
+    return _isbound(model.bindings.values.fixed, model, vn, false)
+end
 function getconditioned(model::Model, vn::VarName, dist)
     return _bound_value(model, model.bindings.values.conditioned, vn, dist)
 end
@@ -163,14 +166,17 @@ end
 
 # An argument supplies whatever its binding leaves unbound, so only a complete binding binds
 # it; a local bound by element or field is checked against its distribution when read.
-_isbound(::VarNamedTuple{()}, ::Model, ::VarName) = false
-function _isbound(values::VarNamedTuple, model::Model, vn::VarName)
+_isbound(::VarNamedTuple{()}, ::Model, ::VarName, ::Bool) = false
+function _isbound(values::VarNamedTuple, model::Model, vn::VarName, body::Bool)
     if inargnames(vn, model)
-        _within(_passed(values, model, vn), model, vn) || return false
         # A growable array has no known extent, so it never covers an argument, which may
         # hold positions it lacks. A whole bound value covers every address below it,
         # including those it lacks.
         VarNamedTuples.covers(values, vn) && haskey(values, vn) && return true
+        node = _node_at(values, VarName{AbstractPPL.getsym(vn)}())
+        # A whole value bound where the body reads it stands for a value passed whole.
+        body && node isa AbstractArray && _beyond(node, vn) && return true
+        _grown(node, model, vn) && return body
         overlaps(values, vn) || return false
         _covers_record(values, model, vn) && return true
         throw(_partly_bound(prefix(model.context, vn)))
@@ -179,25 +185,35 @@ function _isbound(values::VarNamedTuple, model::Model, vn::VarName)
     overlaps(values, vn) && throw(_partly_bound(prefix(model.context, vn)))
     return false
 end
-# Whether the value passed as an argument has the address `vn`, which is latent otherwise. An
-# index of another rank than the value, other than a linear one, throws.
-_within(arg, model::Model, vn::VarName) = _within(arg, AbstractPPL.getoptic(vn), model, vn)
-# The value the body sees for the argument at `vn`: a whole binding replaces it.
-function _passed(values::VarNamedTuple, model::Model, vn::VarName)
-    sym = AbstractPPL.getsym(vn)
-    node = _node_at(values, VarName{sym}())
-    return node isa FromArgument || !_iswhole(node) ? arguments(model)[sym] : node
+# A fully observed argument has one marker matching every address, so the body's data is
+# observed wherever it sits, even after a reshape. A partly observed argument (one passed
+# with `missing` entries) has a marker per entry, so an address the body added fails this
+# lookup. If the shape is the passed one, the body grew the argument: data there is observed
+# and `missing` drawn, as for a fully observed one. Otherwise it was reshaped, which throws.
+_grown(node, ::Model, ::VarName) = false
+function _grown(node::VarNamedTuples.PartialArray, model::Model, vn::VarName)
+    # A growable array has no extent to grow beyond.
+    node.data isa VarNamedTuples.GrowableArray && return false
+    _beyond(node.mask, vn) || return false
+    _check_rank(node.mask, model, vn)
+    return true
 end
-_within(_, ::AbstractPPL.AbstractOptic, ::Model, ::VarName) = true
-function _within(arg::AbstractArray, optic::AbstractPPL.Index, model::Model, vn::VarName)
-    ix = optic.ix
-    any(i -> i isa AbstractPPL.DynamicIndex, ix) && return true
-    length(ix) in (1, ndims(arg)) || throw(
+function _beyond(arg::AbstractArray, vn::VarName)
+    optic = AbstractPPL.getoptic(vn)
+    optic isa AbstractPPL.Index || return false
+    return !checkbounds(Bool, arg, AbstractPPL.concretize_top_level(optic, arg).ix...)
+end
+_check_rank(_, ::Model, ::VarName) = nothing
+function _check_rank(arg::AbstractArray, model::Model, vn::VarName)
+    optic = AbstractPPL.getoptic(vn)
+    optic isa AbstractPPL.Index || return nothing
+    n = length(to_indices(arg, AbstractPPL.concretize_top_level(optic, arg).ix))
+    n in (1, ndims(arg)) && return nothing
+    throw(
         ArgumentError(
-            "`$(prefix(model.context, vn))` has $(length(ix)) indices, but the argument `$(AbstractPPL.getsym(vn))` passed to the model is $(ndims(arg))-dimensional",
+            "`$(prefix(model.context, vn))` has $n indices, but the argument `$(AbstractPPL.getsym(vn))` passed to the model is $(ndims(arg))-dimensional",
         ),
     )
-    return checkbounds(Bool, arg, ix...)
 end
 # A record bound field by field covers the argument at `vn` when it binds each of its fields.
 function _covers_record(values::VarNamedTuple, model::Model, vn::VarName)
@@ -570,27 +586,30 @@ function generate_tilde(left, right)
                 )),
                 vn,
             ))
-        elseif $dist isa $(DynamicPPL.Submodel) || $(DynamicPPL.isassumption(left, vn))
+        elseif $dist isa $(DynamicPPL.Submodel) ||
+            $(DynamicPPL.isassumption(left, vn)) ||
+            begin
+                # If `vn` is not in `argnames`, then it's definitely been conditioned on (if
+                # it's not in `argnames` and wasn't conditioned on, then `isassumption` would
+                # be true).
+                # An argument holds its bound values already, unless it was passed absent and
+                # they have no storage there; see `prepare_model_argument`.
+                # Note that it's important to always make sure that the variable
+                # `$supplied_val` is defined (by assigning it before the observing branch),
+                # otherwise Libtask can trip up with variables that are only defined in one
+                # branch. See eg. https://github.com/TuringLang/DynamicPPL.jl/pull/1110 for a
+                # discussion of this.
+                $supplied_val = if $(DynamicPPL._holds_bindings)(__model__, $vn)
+                    $(DynamicPPL._observed_argument)($(maybe_view(left)))
+                else
+                    $(DynamicPPL.getconditioned)(__model__, $vn, $dist)
+                end
+                $supplied_val === $(missing) && $(DynamicPPL._drawn)(__model__, $vn)
+            end
             # A submodel is always evaluated; its bindings are the child's, under its prefix.
             $(generate_input_provenance_check(left, vn))
             $(generate_tilde_assume(left, dist, vn))
         else
-            # If `vn` is not in `argnames`, then it's definitely been conditioned on (if
-            # it's not in `argnames` and wasn't conditioned on, then `isassumption` would
-            # be true).
-            # An argument holds its bound values already, unless it was passed absent and
-            # they have no storage there; see `prepare_model_argument`.
-            # Note that it's important to always make sure that the variable `$supplied_val`
-            # is defined (by putting $supplied_val outside the if/else block), otherwise
-            # Libtask can trip up with variables that are only defined in one branch. See
-            # eg. https://github.com/TuringLang/DynamicPPL.jl/pull/1110 for a discussion of
-            # this.
-            $supplied_val = if $(DynamicPPL._holds_bindings)(__model__, $vn)
-                $(DynamicPPL._observed_argument)($(maybe_view(left)), __model__, $vn)
-            else
-                $(DynamicPPL.getconditioned)(__model__, $vn, $dist)
-            end
-
             $value, __varinfo__ = $(DynamicPPL.tilde_observe!!)(
                 __model__.context,
                 $(DynamicPPL.check_tilde_rhs)($dist),
@@ -605,22 +624,25 @@ function generate_tilde(left, right)
     end
 end
 
-# The value passed to the model decides what is observed, so `missing` here is the body's.
-_observed_argument(value, ::Model, ::VarName) = value
-function _observed_argument(::Missing, model::Model, vn::VarName)
-    return _throw_observed_missing(model, vn)
-end
-function _observed_argument(value::Base.Pairs, model::Model, vn::VarName)
-    return _observed_argument(values(value), model, vn)
-end
-function _observed_argument(
-    value::Union{AbstractArray{>:Missing},Tuple,NamedTuple}, model::Model, vn::VarName
-)
-    any(ismissing, value) && _throw_observed_missing(model, vn)
+# The body's value at an observed argument address, or `missing` where it holds `missing`.
+_observed_argument(value) = value
+_observed_argument(value::Base.Pairs) = _observed_argument(values(value))
+function _observed_argument(value::Union{AbstractArray{>:Missing},Tuple,NamedTuple})
+    any(ismissing, value) && return missing
     # Densities reject a `Missing` element type even when no entry is `missing`.
     return _nonmissing_eltype(value)
 end
-@noinline function _throw_observed_missing(model::Model, vn::VarName)
+# Roles are fixed at construction: an address where the passed value held data is observed,
+# so a body that sets it to `missing` (`y[2] = missing` before `y[2] ~ D`) makes this throw.
+# An address the body adds, e.g. `y[4]` after `y = vcat(y, missing)`, has no role, so its
+# `missing` is drawn, as on main. Extent is checked only once the body's value is `missing`,
+# so observing data costs nothing extra.
+@noinline function _drawn(model::Model, vn::VarName)
+    sym = AbstractPPL.getsym(vn)
+    node = _node_at(model.bindings.values.conditioned, VarName{sym}())
+    passed = node isa FromArgument || !_iswhole(node) ? arguments(model)[sym] : node
+    _check_rank(passed, model, vn)
+    AbstractPPL.canview(AbstractPPL.getoptic(vn), passed) || return true
     throw(
         ArgumentError(
             "`$(prefix(model.context, vn))` is observed, since the value passed to the model holds data there, but the body holds `missing` at its tilde-statement",

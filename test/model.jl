@@ -1350,17 +1350,27 @@ end
     x[2] = missing
     return x[2] ~ Normal(m)
 end
-@model tilde_reshaped(x) = (x = reshape(x, 2, 2); x[1, 1] ~ Normal())
+@model tilde_reshaped(x) = (x = reshape(x, 2, 2); x[CartesianIndex(1, 2)] ~ Normal())
+@model tilde_mixed(x) = x[CartesianIndex(1, 2), 1] ~ Normal()
+@model tilde_grown(x, v) = (x = vcat(x, v); x[begin + 2] ~ Normal())
 @model tilde_filled(x) = (x[2] = 0.5; x[1] ~ Normal(); x[2] ~ Normal())
 @testset "argument roles follow the value passed to the model" begin
     rebound = tilde_rebound([missing, 1.0, 2.0])
     @test keys(rand(rebound)) == [@varname(m), @varname(x[1])]
     @test rebound()[2] == 2.0
     @test_throws "holds `missing`" rand(tilde_reversed([missing, 1.0]))
-    # An address the passed value lacks is latent; one of another rank throws.
+    # Beyond a fully observed argument the body's data is observed and its `missing` drawn;
+    # its data is observed after a reshape too.
     @test keys(rand(tilde_extended([1.0]))) == [@varname(x[2])]
+    @test keys(rand(tilde_grown([1.0, 2.0], missing))) == [@varname(x[3])]
+    @test loglikelihood(tilde_grown([1.0, 2.0], 9.0), (;)) ≈ logpdf(Normal(), 9.0)
+    @test loglikelihood(tilde_reshaped([1.0, 2.0, 3.0, 4.0]), (;)) ≈ logpdf(Normal(), 3.0)
+    @test loglikelihood(tilde_mixed(reshape(1.0:8.0, 2, 2, 2)), (;)) ≈ logpdf(Normal(), 3.0)
+    # So it is beyond a partly observed one, whose reshape throws.
+    @test loglikelihood(tilde_grown([1.0, missing], 9.0), (;)) ≈ logpdf(Normal(), 9.0)
+    @test keys(rand(tilde_grown([1.0, missing], missing))) == [@varname(x[3])]
     @test_throws "argument `x` passed to the model is 1-dimensional" rand(
-        tilde_reshaped([1.0, 2.0, 3.0, 4.0])
+        tilde_reshaped([1.0, missing, 3.0, 4.0])
     )
     overwritten = tilde_overwritten(Union{Missing,Float64}[1.0, 2.0])
     @test_throws "holds `missing`" rand(overwritten)
