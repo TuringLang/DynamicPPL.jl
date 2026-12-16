@@ -491,10 +491,9 @@ end
 
     @testset "a child keeps its own bindings under its own names" begin
         data = [[1.0, 2.0], [3.0, 4.0]]
-        entry(p, c) = @allocations DynamicPPL.inherit_bindings(p, c, @varname(a[2]))
-        parent, child = schools(data), to_submodel(school(data[2], 0.0))
-        entry(parent, child)
-        @test entry(parent, child) == 0
+        parent = schools(data)
+        # Children that inherit nothing from the parent keep evaluation inferred.
+        @inferred init!!(parent, VarInfo(), InitFromPrior(), UnlinkAll())
         # A removal that reaches only `a[2]` gives the children two types, without boxing.
         θ = rand(parent)
         evaluation(m) = (logjoint(m, θ); @allocations logjoint(m, θ))

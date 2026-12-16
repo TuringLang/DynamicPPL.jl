@@ -361,12 +361,12 @@ const GDEMO_DEFAULT = DynamicPPL.TestUtils.demo_assume_observe_literal()
                 outer_argument(matrix_argument, M), @varname(a.x[2:5]), of22
             )
             # A removal outside the child leaves its bindings, and their type, alone.
-            elsewhere = decondition(
-                outer_argument(demo_argument, [1.0, 2.0, 3.0]), @varname(b)
-            )
-            @inferred DynamicPPL.inherit_bindings(
-                elsewhere, to_submodel(demo_argument([1.0, 2.0, 3.0])), @varname(a)
-            )
+            whole = outer_argument(demo_argument, [1.0, 2.0, 3.0])
+            elsewhere = decondition(whole, @varname(b))
+            θ = rand(whole)
+            allocations(m) = (logjoint(m, θ); @allocations logjoint(m, θ))
+            @test keys(rand(elsewhere)) == keys(θ)
+            @test allocations(elsewhere) == allocations(whole)
             # A removal within an argument that holds no observation is a no-op.
             @model mv_argument(x) = x ~ MvNormal(zeros(2), I)
             absent = decondition(outer_argument(mv_argument, missing), @varname(a.x[1]))

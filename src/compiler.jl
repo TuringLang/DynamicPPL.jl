@@ -680,12 +680,7 @@ function generate_tilde_assume(left, right, vn)
     end
     return quote
         $value, __varinfo__ = $(DynamicPPL.inherit_bindings)(
-            $(DynamicPPL.tilde_assume!!),
-            __model__,
-            $(DynamicPPL.check_tilde_rhs)($right),
-            $vn,
-            $template,
-            __varinfo__,
+            __model__, $(DynamicPPL.check_tilde_rhs)($right), $vn, $template, __varinfo__
         )
         $expr
         $value

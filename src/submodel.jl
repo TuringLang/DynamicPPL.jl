@@ -174,29 +174,22 @@ function tilde_assume!!(
 end
 
 """
-    inherit_bindings(parent::Model, right, vn::VarName)
-    inherit_bindings(f, parent::Model, right, vn::VarName, template, vi)
+    inherit_bindings(parent::Model, right, vn::VarName, template, vi)
 
-Return `right`, or for a submodel at `vn`, the submodel whose model also holds the bindings
-and removals of `parent` below the submodel's address. Names are the submodel's own: those
-of `parent` lose the address. `parent`'s removals apply to the child's own bindings. A
-parent binding cannot replace one of the child's, including its argument observations.
+Evaluate `right` with `tilde_assume!!` after inheriting the parent's bindings.
 
-The second form returns `f(parent.context, right, vn, template, vi)` for that `right`, as
-`tilde_assume!!` takes it: a submodel's type can depend on what `parent` binds below its
-address, and returning submodels of several types from one call boxes them.
+For a submodel at `vn`, apply the parent's bindings and removals below its address in
+its own names. Parent bindings cannot replace the child's bindings or argument observations.
+Evaluate inside the inheritance barrier because the resulting submodel type can depend
+on runtime bindings.
 """
-function inherit_bindings(parent::Model, right, vn::VarName)
-    return inherit_bindings(_right, parent, right, vn, nothing, nothing)
-end
-_right(_, right, _, _, _) = right
-function inherit_bindings(f::F, parent::Model, right, vn::VarName, template, vi) where {F}
-    return f(parent.context, right, vn, template, vi)
+function inherit_bindings(parent::Model, right, vn::VarName, template, vi)
+    return tilde_assume!!(parent.context, right, vn, template, vi)
 end
 # Inlined: as a call it costs each child about 15 ns more.
 @inline function inherit_bindings(
-    f::F, parent::Model, submodel::Submodel{M,AutoPrefix}, vn::VarName, template, vi
-) where {F,M<:Model,AutoPrefix}
+    parent::Model, submodel::Submodel{M,AutoPrefix}, vn::VarName, template, vi
+) where {M<:Model,AutoPrefix}
     inargnames(vn, parent) && throw(
         ArgumentError(
             "`$(prefix(parent.context, vn))`: submodel LHS cannot be an argument"
@@ -217,7 +210,6 @@ end
     inside = map(v -> _values_below(v, address), values)
     removed = map(mask -> _removals_below(mask, address), in_submodels)
     return _inherit(
-        f,
         parent,
         submodel,
         address,
@@ -234,7 +226,6 @@ end
 # splitting here keeps the submodel's type to one per case. Separate arguments, not a tuple or
 # `Vararg`, keep nested submodels inferred under Julia's recursion limit.
 function _inherit(
-    f::F,
     parent::Model,
     submodel::Submodel{M,AutoPrefix},
     address,
@@ -245,7 +236,7 @@ function _inherit(
     vn,
     template,
     vi,
-) where {F,M,AutoPrefix}
+) where {M,AutoPrefix}
     child = submodel.model
     own = child.bindings
     conditioned = _cut_markers(child, own.values.conditioned, deconditioned)
@@ -265,7 +256,7 @@ function _inherit(
         _merge_in_submodels(deconditioned, own.in_submodels.deconditioned),
         _merge_in_submodels(unfixed, own.in_submodels.unfixed),
     )
-    return f(parent.context, to_submodel(model, AutoPrefix), vn, template, vi)
+    return tilde_assume!!(parent.context, to_submodel(model, AutoPrefix), vn, template, vi)
 end
 
 # Markers stand for the model's own arguments, which its submodels do not see.
