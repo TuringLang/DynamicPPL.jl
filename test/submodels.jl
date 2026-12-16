@@ -278,6 +278,13 @@ end
         # A linear index into a matrix argument, which the parent cannot size, binds too.
         matrix = condition(parent(child(fill(missing, 2, 2))), @varname(a.x[3]) => 9.0)
         @test matrix()[3] == 9.0
+        # It takes the argument's shape, so `begin` and other index forms resolve against it.
+        @model first_of(x) = x[begin] ~ Normal()
+        @model corner(x) = x[CartesianIndex(1, 2)] ~ Normal()
+        leading = condition(parent(first_of(fill(missing, 2))), @varname(a.x[2]) => 3.0)
+        @test keys(rand(leading)) == [@varname(a.x[1])]
+        cornered = condition(parent(corner(fill(missing, 2, 2))), @varname(a.x[2]) => 3.0)
+        @test keys(rand(cornered)) == [@varname(a.x[1, 2])]
     end
 
     @testset "a `NamedTuple` binds the fields of a submodel or record" begin

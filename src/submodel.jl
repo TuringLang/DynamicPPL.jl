@@ -239,6 +239,8 @@ function _inherit(
 ) where {M,AutoPrefix}
     child = submodel.model
     own = child.bindings
+    conditioned_inside = _shaped(child, conditioned_inside)
+    fixed_inside = _shaped(child, fixed_inside)
     conditioned = _cut_markers(child, own.values.conditioned, deconditioned)
     # Errors name the child's variables as its output does.
     absolute(k) = prefix(parent.context, _prefixed(k, address))
@@ -257,6 +259,34 @@ function _inherit(
         _merge_in_submodels(unfixed, own.in_submodels.unfixed),
     )
     return tilde_assume!!(parent.context, to_submodel(model, AutoPrefix), vn, template, vi)
+end
+
+# The parent cannot size a child's argument, so it binds the argument's elements in growable
+# storage; give that storage the argument's shape, as a template would.
+function _shaped(model::Model, values::VarNamedTuple)
+    return _map_arguments(model, values) do values, vn, arg
+        sym = AbstractPPL.getsym(vn)
+        haskey(values.data, sym) || return values
+        return setindex!!(values, _shaped(values.data[sym], arg), vn)
+    end
+end
+_shaped(node, arg) = node
+function _shaped(
+    node::VarNamedTuples.PartialArray{<:Any,<:Any,<:VarNamedTuples.GrowableArray},
+    arg::AbstractArray,
+)
+    T = eltype(node.data)
+    data = T <: eltype(arg) ? similar(arg) : similar(arg, T)
+    mask = fill!(similar(data, Bool), false)
+    for i in CartesianIndices(node.mask)
+        node.mask[i] || continue
+        ix = Tuple(i)
+        # `_write_bound` rejects a binding outside the argument.
+        checkbounds(Bool, arg, ix...) || return node
+        data[ix...] = node.data[i]
+        mask[ix...] = true
+    end
+    return VarNamedTuples.PartialArray(data, mask)
 end
 
 # Markers stand for the model's own arguments, which its submodels do not see.
