@@ -166,6 +166,7 @@ end
 _isbound(::VarNamedTuple{()}, ::Model, ::VarName) = false
 function _isbound(values::VarNamedTuple, model::Model, vn::VarName)
     if inargnames(vn, model)
+        _within(arguments(model)[AbstractPPL.getsym(vn)], model, vn) || return false
         # A growable array has no known extent, so it never covers an argument, which may
         # hold positions it lacks. A whole bound value covers every address below it,
         # including those it lacks.
@@ -177,6 +178,20 @@ function _isbound(values::VarNamedTuple, model::Model, vn::VarName)
     haskey(values, vn) && return true
     overlaps(values, vn) && throw(_partly_bound(prefix(model.context, vn)))
     return false
+end
+# Whether the value passed as an argument has the address `vn`, which is latent otherwise. An
+# index of another rank than the value, other than a linear one, throws.
+_within(arg, model::Model, vn::VarName) = _within(arg, AbstractPPL.getoptic(vn), model, vn)
+_within(_, ::AbstractPPL.AbstractOptic, ::Model, ::VarName) = true
+function _within(arg::AbstractArray, optic::AbstractPPL.Index, model::Model, vn::VarName)
+    ix = optic.ix
+    any(i -> i isa AbstractPPL.DynamicIndex, ix) && return true
+    length(ix) in (1, ndims(arg)) || throw(
+        ArgumentError(
+            "`$(prefix(model.context, vn))` has $(length(ix)) indices, but the argument `$(AbstractPPL.getsym(vn))` passed to the model is $(ndims(arg))-dimensional",
+        ),
+    )
+    return checkbounds(Bool, arg, ix...)
 end
 # A record bound field by field covers the argument at `vn` when it binds each of its fields.
 function _covers_record(values::VarNamedTuple, model::Model, vn::VarName)
