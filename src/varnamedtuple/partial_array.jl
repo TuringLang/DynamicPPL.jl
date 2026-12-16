@@ -27,6 +27,11 @@ merge its nested values as well. A `Function` passed as `recursive` combines lea
 merging these containers recursively.
 """
 function _merge(x1, x2, recurse::R) where {R<:Union{Val,Function}}
+    # A whole value and values set inside it never merge: whole-then-inside would drop the
+    # rest of the whole value, and rejecting both orders keeps the result order-independent.
+    recurse isa Val{true} &&
+        (x1 isa _PartialNode) != (x2 isa _PartialNode) &&
+        _throw_mixed_depth_merge()
     return recurse isa Val ? x2 : recurse(x1, x2)
 end
 

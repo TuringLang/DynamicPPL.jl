@@ -1332,9 +1332,12 @@ end
                 @test_throws "values set inside it" merge(whole, part)
                 @test_throws "values set inside it" merge(part, whole)
             end
-            scalar, inside = VarNamedTuple(; s=1.0), VarNamedTuple(; s=VarNamedTuple(; y=2))
-            @test_throws "values set inside it" merge(scalar, inside)
-            @test_throws "values set inside it" merge(inside, scalar)
+            inside = VarNamedTuple(; s=VarNamedTuple(; y=2))
+            for leaf in (1.0, "s", :s, 1 + 2im)
+                scalar = VarNamedTuple(; s=leaf)
+                @test_throws "values set inside it" merge(scalar, inside)
+                @test_throws "values set inside it" merge(inside, scalar)
+            end
         end
 
         # TODO(penelopeysm): This set of tests fails. The reason is because later on we

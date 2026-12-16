@@ -124,7 +124,9 @@ DynamicPPL.setchildcontext(::MyParentContext, child) = MyParentContext(child)
             @test_throws "values set inside it" condition(condition(g(), ay), a)
             @test_throws "other role" condition(fix(g(), a), ay)
             @test_throws "other role" fix(condition(g(), ay), a)
-            @test_throws "other role" condition(fix(g(), @varname(a) => 1 + 2im), ay)
+            for leaf in (1 + 2im, [1.0, 2.0], "a")
+                @test_throws "other role" condition(fix(g(), @varname(a) => leaf), ay)
+            end
         end
     end
 

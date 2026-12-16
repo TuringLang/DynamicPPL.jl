@@ -1278,21 +1278,20 @@ end
 _marked(pt::VarNamedTuples.PartialTuple) = any(s -> s.isset && _marked(s.value), pt.data)
 _marked(vnt::VarNamedTuple) = any(_marked, values(vnt.data))
 # The node at `optic`, decided by type along record fields and positions; an empty node is
-# still returned. A number, such as a removal's `true`, is the node of every address below it.
-_path_node(x, ::AbstractPPL.Iden) = x
-_path_node(x::Number, ::AbstractPPL.AbstractOptic) = x
-_path_node(x::Number, ::AbstractPPL.Iden) = x
+# still returned. A leaf, any node but a partial one, is the node of every address below it.
+_path_node(x, ::AbstractPPL.AbstractOptic) = x
+_path_node(::VarNamedTuples._PartialNode, ::AbstractPPL.AbstractOptic) = nothing
+_path_node(x::VarNamedTuples._PartialNode, ::AbstractPPL.Iden) = x
 function _path_node(vnt::VarNamedTuple, optic::AbstractPPL.Property{S}) where {S}
     return haskey(vnt.data, S) ? _path_node(vnt.data[S], optic.child) : nothing
 end
-function _path_node(pa::VarNamedTuples.PartialArray, optic::AbstractPPL.Index)
+function _path_node(
+    node::Union{VarNamedTuples.PartialArray,VarNamedTuples.PartialTuple},
+    optic::AbstractPPL.Index,
+)
     head = AbstractPPL.Index(optic.ix, optic.kw, AbstractPPL.Iden())
-    VarNamedTuples._overlaps(pa, head) || return nothing
-    return _path_node(VarNamedTuples._getindex_optic(pa, head, nothing), optic.child)
-end
-function _path_node(x, optic::AbstractPPL.AbstractOptic)
-    VarNamedTuples._overlaps(x, optic) || return nothing
-    return VarNamedTuples._getindex_optic(x, optic, nothing)
+    VarNamedTuples._overlaps(node, head) || return nothing
+    return _path_node(VarNamedTuples._getindex_optic(node, head, nothing), optic.child)
 end
 # `node` with its markers that `cut` covers removed, or `nothing` for a marker it covers, and
 # those it reaches in part split. Stored values stay for `_remove` and `merge`, and an emptied

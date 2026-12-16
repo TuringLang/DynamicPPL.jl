@@ -301,14 +301,16 @@ _values_below(values::VarNamedTuple, ::Nothing) = values
 function _values_below(values::VarNamedTuple, address::VarName)
     node = _path_node(values, AbstractPPL.varname_to_optic(address))
     node === nothing && return VarNamedTuple()
-    # Below an index a bound `NamedTuple` stays whole; its fields are the submodel's names.
-    node isa NamedTuple && return _as_fields(node)
-    node isa VarNamedTuple || throw(
+    node isa VarNamedTuple && return node
+    # Below an index a bound `NamedTuple` stays whole, alone or in an array bound above the
+    # address; its fields are the submodel's names.
+    value = haskey(values, address) ? values[address] : nothing
+    value isa NamedTuple && return _as_fields(value)
+    throw(
         ArgumentError(
             "`$address` is a submodel's address; bind the submodel's variables below it instead",
         ),
     )
-    return node
 end
 # A removal at or above the submodel's address removes every name in the child.
 _removals_below(mask, ::Nothing) = mask
