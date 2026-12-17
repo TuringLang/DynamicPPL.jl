@@ -1371,6 +1371,7 @@ end
     end
 end
 @model tilde_appended(x) = (x = vcat(x, 9.0); x[end] ~ Normal())
+@model tilde_nested_extended(x) = a ~ to_submodel(tilde_extended(x))
 @model function tilde_extended(x)
     x = vcat(x, missing)
     for i in eachindex(x)
@@ -1403,6 +1404,16 @@ end
         (tilde_column, [1.0, missing, 3.0, 4.0]),
     )
         @test_throws "must keep its shape" rand(f(x))
+    end
+    # Every evaluation path checks it.
+    partly = Union{Missing,Float64}[1.0, missing]
+    for evaluate in (
+        rand,
+        m -> LogDensityFunction(m),
+        m -> DynamicPPL.init!!(m, VarInfo(), InitFromPrior(), UnlinkAll()),
+    )
+        @test_throws "must keep its shape" evaluate(tilde_extended(partly))
+        @test_throws "must keep its shape" evaluate(tilde_nested_extended(partly))
     end
     # A fixed entry is written into the body's value, which must keep its shape too.
     fixed_end = fix(tilde_appended(fill(missing, 2)), @varname(x[2]) => 5.0)
