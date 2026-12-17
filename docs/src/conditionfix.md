@@ -406,11 +406,11 @@ Which entries are observed follows the value passed, so a tilde-statement on an 
 This also holds when `condition` binds the argument, because the binding replaces the argument before the body runs.
 A conditioned local variable, by contrast, takes its bound value at the tilde-statement.
 
-**Can the body change an argument's shape?** Not for an argument passed with `missing` entries, one bound by `condition` or `fix`, or one with entries removed by `decondition` or `unfix`.
+**Can the body change an argument's shape?** Not for an argument passed with `missing` entries, one bound by `condition` or `fix`, or one after any removal by `decondition` or `unfix`.
 Its entries are matched to tilde-statements by position, so once the body reshapes, extends, filters or shortens it, a tilde-statement that draws one of its entries, or finds `missing` at an observed one, throws.
 To forecast, pass the extended argument, with `missing` where values should be drawn, as in `model(vcat(y, fill(missing, n)))`.
 Three cases are not checked, because checking them would cost valid tilde-statements: data observed through an index valid for the passed shape, such as `x[end]` after the body shortens `x`; data the body appends to a fully observed argument, which is observed; and entries the body appends to an argument passed wholly as `missing` and left unbound, which are drawn if the body appends before its first tilde-statement and otherwise throw a `BoundsError`.
-The rule also applies to a fully observed argument once `decondition` removes one of its entries, and to an entry bound by `fix`.
+Any such removal preserves the passed shape, including removal of a stored value, the whole argument, or all bindings in a role; an entry bound by `fix` is checked where it is written.
 Only an argument's top level is checked: a container inside it may hold `missing` only if it holds nothing else, and with the rule for bindings above it is observed or drawn as a whole.
 
 **Can a record be bound field by field?** Yes, when each field has its own tilde-statement: `condition(m, @varname(r.a) => 1.0)` binds one field and leaves the rest to the argument or to the model.

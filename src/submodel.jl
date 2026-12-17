@@ -371,9 +371,43 @@ _unmarked(::VarNamedTuples.PartialArray{FromArgument}, arg) = nothing
 # A function barrier: Julia 1.10 splits the small `Union` that `merge` returns only at a
 # call, so building the `NamedTuple` inline leaves the submodel's type abstract.
 function _with_bindings(child::Model, conditioned, fixed, deconditioned, unfixed)
+    conditioned = _keep_argument_shapes(child, deconditioned, conditioned)
+    fixed = _keep_argument_shapes(child, unfixed, fixed)
     values = (; conditioned, fixed)
     in_submodels = (; deconditioned, unfixed)
     return _rebuild(child; bindings=(; values, in_submodels))
+end
+
+_keep_argument_shapes(::Model, ::VarNamedTuple{()}, values::VarNamedTuple) = values
+function _keep_argument_shapes(model::Model, removed, values::VarNamedTuple)
+    return _map_arguments(model, values) do values, vn, arg
+        arg isa Union{AbstractArray,Tuple} || return values
+        sym = AbstractPPL.getsym(vn)
+        node = get(values.data, sym, nothing)
+        node isa Union{Nothing,VarNamedTuple} || return values
+        cut = removed isa AllAddresses ? true : _node_at(removed, vn)
+        cut === nothing && return values
+        cut isa VarNamedTuple && !any(in(_fieldnames(arg)), keys(cut.data)) && return values
+        if node isa VarNamedTuple && !isempty(node.data)
+            shaped = VarNamedTuple()
+            for (k, value) in pairs(node.data)
+                field = getproperty(arg, k)
+                value isa FromArgument &&
+                    field isa AbstractArray &&
+                    (value = _fill_markers(field))
+                shaped = templated_setindex!!(shaped, value, _field_name(vn, k), arg)
+            end
+            return setindex!!(values, shaped.data[sym], vn)
+        end
+        node = if arg isa Tuple
+            VarNamedTuples.PartialTuple(map(_ -> VarNamedTuples.TupleSlot{FromArgument}(), arg))
+        else
+            VarNamedTuples.PartialArray(
+                similar(arg, FromArgument), fill!(similar(arg, Bool), false)
+            )
+        end
+        return setindex!!(values, node, vn)
+    end
 end
 
 _prefixed(vn::VarName, ::Nothing) = vn

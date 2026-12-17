@@ -1379,7 +1379,7 @@ function _cut_markers(model::Model, values::VarNamedTuple, edit::VarNamedTuple)
     return _map_arguments(model, values) do values, vn, arg
         optic = AbstractPPL.varname_to_optic(vn)
         node, cut = _path_node(values, optic), _path_node(edit, optic)
-        node !== nothing && cut isa _Partial || return values
+        cut isa _Partial && _marked(node) || return values
         node = _cut(node, cut, arg)
         # An argument with every field removed is latent, not bound to an empty record.
         return if node isa VarNamedTuple{()}
