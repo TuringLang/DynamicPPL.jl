@@ -32,6 +32,7 @@ function _merge(x1, x2, recurse::R) where {R<:Union{Val,Function}}
     recurse isa Val{true} &&
         (x1 isa _PartialNode) != (x2 isa _PartialNode) &&
         _throw_mixed_depth_merge()
+    # TODO: reject `x[1]` then `x.a`, as `condition` rejects `x.a` then `x[1]`.
     return recurse isa Val ? x2 : recurse(x1, x2)
 end
 
