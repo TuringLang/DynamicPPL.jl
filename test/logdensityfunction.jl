@@ -688,6 +688,26 @@ end
         end
     end
 
+    @testset "tuple argument with a `missing` entry" begin
+        @model function tuple_entries(y)
+            m ~ Normal()
+            for i in eachindex(y)
+                y[i] ~ Normal(m)
+            end
+        end
+        model = tuple_entries((1.0, missing, 3.0))
+        x = [0.3, 0.7]
+        ref = run_ad(model, ref_adtype; params=x, test=NoTest())
+        @testset "$adtype" for adtype in test_adtypes
+            @test run_ad(
+                model,
+                adtype;
+                params=x,
+                test=WithExpectedResult(ref.value_actual, ref.grad_actual),
+            ) isa Any
+        end
+    end
+
     # Test that various different ways of specifying array types as arguments work with all
     # ADTypes.
     @testset "Array argument types" begin
