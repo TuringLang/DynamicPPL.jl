@@ -1785,7 +1785,9 @@ function prepare_model_argument(model::Model, name::VarName, value)
     # Without storage, the tilde-statements read the bindings themselves.
     _isabsent(base) && return value
     shown = k -> prefix(model.context, k)
-    conditioned, fixed = map(n -> _shaped(n, base, name, shown), (conditioned, fixed))
+    conditioned, fixed = map(
+        n -> _shaped(n, base, name, shown, Val(false)), (conditioned, fixed)
+    )
     return _write_bound(_write_bound(base, conditioned), fixed)
 end
 

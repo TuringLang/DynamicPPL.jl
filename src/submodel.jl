@@ -282,13 +282,13 @@ function _shaped(model::Model, values::VarNamedTuple, absolute, removal=Val(fals
         return setindex!!(values, _shaped(node, arg, vn, absolute, removal), vn)
     end
 end
-_shaped(node, arg, ::VarName, absolute, removal=Val(false)) = node
+_shaped(node, arg, ::VarName, absolute, removal) = node
 function _shaped(
     node::VarNamedTuples.PartialArray{<:Any,<:Any,<:VarNamedTuples.GrowableArray},
     arg::AbstractArray,
     vn::VarName,
     absolute,
-    ::Val{removal}=Val(false),
+    ::Val{removal},
 ) where {removal}
     for i in CartesianIndices(node.mask)
         ix = Tuple(i)
@@ -313,7 +313,7 @@ function _shaped(
     arg::Tuple,
     vn::VarName,
     absolute,
-    ::Val{removal}=Val(false),
+    ::Val{removal},
 ) where {removal}
     for i in CartesianIndices(node.mask)
         node.mask[i] || continue
