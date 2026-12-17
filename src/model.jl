@@ -1363,7 +1363,7 @@ end
         ),
     )
 end
-_fill_markers(x::AbstractArray) = fill!(similar(x, FromArgument), FromArgument())
+_fill_markers(x::AbstractArray) = fill!(similar(x, FromArgument, axes(x)), FromArgument())
 
 function _map_arguments(f, model::Model, values::VarNamedTuple)
     return _map_arguments(f, model, values, Val(args_on_lhs(model)))

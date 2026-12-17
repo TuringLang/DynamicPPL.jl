@@ -1516,6 +1516,11 @@ end
     @test_throws r"has axes .* but axes .* as passed" rand(
         decondition(reindexed([1.0, 2.0]))
     )
+    @model wrapped(x) = (x[1] ~ Normal(); x[2] ~ Normal())
+    for wrap in (adjoint, transpose)
+        model = wrapped(wrap(Union{Missing,Float64}[missing, 1.0]))
+        @test keys(rand(model)) == [@varname(x[1, 1])]
+    end
     observed = tilde_reversed([1.0, 2.0])
     @test DynamicPPL.conditioned(decondition(observed)) == VarNamedTuple()
     @test DynamicPPL.fixed(unfix(fixed_end)) == VarNamedTuple()
