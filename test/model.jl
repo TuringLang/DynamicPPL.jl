@@ -246,31 +246,16 @@ const GDEMO_DEFAULT = DynamicPPL.TestUtils.demo_assume_observe_literal()
             first_element = decondition(argmodel, @varname(x[1]))
             @test typeof(decondition(first_element, @varname(x[2]))) ==
                 typeof(first_element)
-            # Overlapping removals add up in either order, also within tuples and records.
-            @model function tuple_argument(x)
-                for i in eachindex(x[1])
-                    x[1][i] ~ Normal()
+            # Overlapping removals add up in either order.
+            @model function vector_argument(x)
+                for i in eachindex(x)
+                    x[i] ~ Normal()
                 end
             end
-            @model function nested_argument(x)
-                for i in eachindex(x[1].v)
-                    x[1].v[i] ~ Normal()
-                end
-            end
-            overlapping = (
-                (
-                    tuple_argument(([1.0, 2.0, 3.0],)),
-                    @varname(x[1][1:2]),
-                    @varname(x[1][2:3])
-                ),
-                (
-                    nested_argument(((v=[1.0, 2.0, 3.0],),)),
-                    @varname(x[1].v[1:2]),
-                    @varname(x[1].v[2:3])
-                ),
-            )
-            for (model, vn1, vn2) in overlapping, (a, b) in ((vn1, vn2), (vn2, vn1))
-                @test length(rand(decondition(decondition(model, a), b))) == 3
+            overlapping = vector_argument([1.0, 2.0, 3.0])
+            for (a, b) in
+                ((@varname(x[1:2]), @varname(x[2:3])), (@varname(x[2:3]), @varname(x[1:2])))
+                @test length(rand(decondition(decondition(overlapping, a), b))) == 3
             end
             @test Set(keys(rand(decondition(argmodel, @varname(x[end]))))) ==
                 Set([@varname(m), @varname(x[2])])
@@ -323,6 +308,17 @@ const GDEMO_DEFAULT = DynamicPPL.TestUtils.demo_assume_observe_literal()
             # An empty splat is absent, as `missing` is, so it takes the binding's size.
             @model splat_argument(x...) = (x[1] ~ Normal())
             @test condition(splat_argument(), @varname(x[1]) => 1.0) isa Model
+            # An argument is bound and removed only by whole entries, also when absent.
+            inside = "inside the entry `x[1]` of the argument `x`"
+            nested = demo_argument([[1.0, 2.0], [3.0]])
+            @test_throws inside condition(nested, @varname(x[1][2]) => 1.0)
+            @test_throws inside fix(demo_argument([missing, 2.0]), @varname(x[1].a) => 1.0)
+            @test_throws inside decondition(nested, @varname(x[1][2]))
+            @test_throws inside unfix(three_argument, @varname(x[1][3]))
+            @test_throws inside condition(demo_argument(missing), @varname(x[1][2]) => 1.0)
+            record = demo_argument((a=[1.0, 2.0],))
+            @test_throws "inside the entry `x.a`" decondition(record, @varname(x.a[1]))
+            @test decondition(record, @varname(x.b[1])) isa Model
             @model function matrix_argument(x)
                 for i in axes(x, 1), j in axes(x, 2)
                     x[i, j] ~ Normal()
@@ -338,10 +334,6 @@ const GDEMO_DEFAULT = DynamicPPL.TestUtils.demo_assume_observe_literal()
                 for i in eachindex(x)
                     x[i] ~ Normal()
                 end
-            @model nested_argument(x) =
-                for i in eachindex(x), j in eachindex(x[i])
-                    x[i][j] ~ Normal()
-                end
             @model outer_argument(f, x) = a ~ to_submodel(f(x))
             M = [1.0 2.0; 3.0 4.0]
             of3 = AbstractPPL.@of(a = (x=AbstractPPL.of(Array, 3),))
@@ -352,7 +344,6 @@ const GDEMO_DEFAULT = DynamicPPL.TestUtils.demo_assume_observe_literal()
                 (matrix_argument, M, @varname(x[3]), of22),
                 (matrix_argument, M, @varname(x[:, 2]), of22),
                 (linear_argument, M, @varname(x[1, 2]), of22),
-                (nested_argument, [[1.0, 2.0], [3.0, 4.0]], @varname(x[1:2][1]), nothing),
             ]
             for (f, x, vn, template) in forms
                 own = keys(rand(decondition(f(x), vn)))
@@ -398,9 +389,9 @@ const GDEMO_DEFAULT = DynamicPPL.TestUtils.demo_assume_observe_literal()
                 return x.b ~ MvNormal(zeros(2), I)
             end
             component = component_argument(ComponentVector(; a=1.0, b=[2.0, 3.0]))
-            for vn in (@varname(x.b[1]), @varname(x[2]))
-                @test_throws "partly bound" rand(decondition(component, vn))
-            end
+            @test_throws "partly bound" rand(decondition(component, @varname(x[2])))
+            @test_throws "inside the entry `x.b`" decondition(component, @varname(x.b[1]))
+            @test isempty(keys(rand(decondition(component, @varname(x.c)))))
             # Binding or removing a field leaves the other fields observed.
             @test isempty(keys(rand(condition(component, @varname(x.a) => 5.0))))
             @test keys(rand(decondition(component, @varname(x.a)))) == [@varname(x[1])]

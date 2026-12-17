@@ -40,6 +40,10 @@ DynamicPPL._fieldnames(x::ComponentVector) = propertynames(x)
 function DynamicPPL.VarNamedTuples.make_leaf(
     value, optic::AbstractPPL.Property{S}, template::ComponentVector
 ) where {S}
+    # A name the vector lacks is kept as a field, which a removal then leaves alone.
+    S in propertynames(template) || return invoke(
+        make_leaf, Tuple{Any,AbstractPPL.Property{S},Any}, value, optic, template
+    )
     return make_leaf(value, _property_to_index(template, optic), template)
 end
 

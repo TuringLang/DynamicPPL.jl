@@ -298,6 +298,19 @@ end
         @test_throws "`a.x[3]` lies beyond the argument `x`" rand(
             decondition(tupled, @varname(a.x[3]))
         )
+        # A parent binds and removes a child's argument only by whole entries.
+        @model function nested_child(x)
+            for j in eachindex(x[1])
+                x[1][j] ~ Normal()
+            end
+        end
+        nested = parent(nested_child([[1.0 2.0; 3.0 4.0]]))
+        inside = "inside the entry `a.x[1]` of the argument `x`"
+        @test_throws inside rand(decondition(nested, @varname(a.x[1][3])))
+        @test_throws inside rand(condition(nested, @varname(a.x[1][2]) => 1.0))
+        @test_throws inside rand(
+            fix(parent(nested_child(missing)), @varname(a.x[1][2]) => 1.0)
+        )
     end
 
     @testset "a `NamedTuple` binds the fields of a submodel or record" begin

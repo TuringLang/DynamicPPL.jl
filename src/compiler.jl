@@ -223,7 +223,6 @@ function _check_extent(node, model::Model, vn::VarName, value)
     end
     return nothing
 end
-# TODO: only the top-level index is checked, so a nested argument can still grow.
 function _beyond(arg::AbstractArray, vn::VarName)
     optic = AbstractPPL.getoptic(vn)
     optic isa AbstractPPL.Index || return false
@@ -246,16 +245,18 @@ end
     arg::Union{AbstractArray,Tuple}, name::VarName, at::VarName, shown
 )
     sym = AbstractPPL.getsym(at)
+    root = AbstractPPL.getoptic(at) isa AbstractPPL.Iden
     extent, eg = if arg isa AbstractVector
-        "$(length(arg)) entries", ", e.g. `model(vcat($sym, fill(missing, n)))`"
+        "$(length(arg)) entries", root ? ", e.g. `model(vcat($sym, fill(missing, n)))`" : ""
     elseif arg isa Tuple
         "$(length(arg)) entries", ""
     else
         "size $(size(arg))", ""
     end
+    whose = root ? "the argument `$sym`" : "`$(shown(at))` in the argument"
     throw(
         ArgumentError(
-            "`$(shown(name))` lies beyond the argument `$sym` passed to the model, which has $extent; a model cannot extend an argument it observes. Pass the extended argument instead, with `missing` where values should be drawn$eg.",
+            "`$(shown(name))` lies beyond $whose passed to the model, which has $extent; a model cannot extend an argument it observes. Pass the extended argument instead, with `missing` where values should be drawn$eg.",
         ),
     )
 end

@@ -410,28 +410,46 @@ function _check_within(model::Model, vn::VarName)
     sym = AbstractPPL.getsym(name)
     haskey(arguments(model), sym) || return nothing
     arg = arguments(model)[sym]
-    if _isabsent(arg)
+    absent = _isabsent(arg)
+    if absent
         # An absent argument takes its positions from a binding with a known extent.
         (; conditioned, fixed) = model.bindings.values
         extent(values) = _extent(_node_at(values, VarName{sym}()))
         arg = something(extent(conditioned), extent(fixed), Some(nothing))
     end
     shown = k -> prefix(model.context, k)
-    _check_within(arg, AbstractPPL.getoptic(name), VarName{sym}(), shown)
+    _check_within(arg, AbstractPPL.getoptic(name), VarName{sym}(), shown, absent)
     return nothing
 end
-_check_within(value, optic, at::VarName, shown) = nothing
-function _check_within(
-    value::Union{AbstractArray,Tuple}, optic::AbstractPPL.Index, at::VarName, shown
-)
+_check_within(value, optic, at::VarName, shown, absent) = nothing
+function _check_within(value, optic::AbstractPPL.Index, at::VarName, shown, absent)
+    _check_entry(optic, at, shown)
+    value isa Union{AbstractArray,Tuple} || return nothing
     positions = value isa Tuple ? keys(value) : value
-    ix =
-        AbstractPPL.concretize_top_level(
-            AbstractPPL.Index(optic.ix, optic.kw), positions
-        ).ix
+    ix = AbstractPPL.concretize_top_level(AbstractPPL.ohead(optic), positions).ix
+    checkbounds(Bool, positions, ix...) && return nothing
     name = AbstractPPL.append_optic(at, AbstractPPL.Index(ix, (;)))
-    checkbounds(Bool, positions, ix...) || _throw_beyond(value, name, at, shown)
-    return nothing
+    return _throw_beyond(value, name, at, shown)
+end
+function _check_within(
+    value, optic::AbstractPPL.Property{S}, at::VarName, shown, absent
+) where {S}
+    absent || S in _fieldnames(value) || return nothing
+    return _check_entry(optic, at, shown)
+end
+# An argument is bound and removed only by whole entries, so each container inside it stays
+# wholly observed or wholly drawn.
+function _check_entry(optic, at::VarName, shown)
+    optic.child isa AbstractPPL.Iden && return nothing
+    return _throw_inside(AbstractPPL.append_optic(at, AbstractPPL.ohead(optic)), shown)
+end
+@noinline function _throw_inside(entry::VarName, shown)
+    sym = AbstractPPL.getsym(entry)
+    throw(
+        ArgumentError(
+            "a binding or removal lies inside the entry `$(shown(entry))` of the argument `$sym`; an argument is bound and removed only by whole entries. Bind or remove `$(shown(entry))` whole, or pass it as its own argument.",
+        ),
+    )
 end
 _make_condfix_values(values::NamedTuple) = VarNamedTuple(values)
 _make_condfix_values(values::VarNamedTuple) = values

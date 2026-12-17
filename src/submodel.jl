@@ -272,7 +272,9 @@ function _shaped(model::Model, values::VarNamedTuple, absolute, removal=Val(fals
     return _map_arguments(model, values) do values, vn, arg
         sym = AbstractPPL.getsym(vn)
         haskey(values.data, sym) || return values
-        return setindex!!(values, _shaped(values.data[sym], arg, vn, absolute, removal), vn)
+        node = values.data[sym]
+        _check_entries(node, arg, vn, absolute)
+        return setindex!!(values, _shaped(node, arg, vn, absolute, removal), vn)
     end
 end
 _shaped(node, arg, ::VarName, absolute, removal=Val(false)) = node
@@ -320,6 +322,24 @@ function _shaped(
         set ? VarNamedTuples.TupleSlot{T}(node.data[i]) : VarNamedTuples.TupleSlot{T}()
     end
     return VarNamedTuples.PartialTuple(slots)
+end
+
+# A parent's bindings and removals reach a child's argument only by whole entries too.
+_check_entries(node, arg, vn::VarName, absolute) = nothing
+function _check_entries(node::VarNamedTuples.PartialArray, arg, vn::VarName, absolute)
+    for i in CartesianIndices(node.mask)
+        node.mask[i] && node.data[i] isa VarNamedTuples._PartialNode || continue
+        entry = AbstractPPL.append_optic(vn, AbstractPPL.Index(Tuple(i), (;)))
+        _throw_inside(entry, absolute)
+    end
+end
+function _check_entries(node::VarNamedTuple, arg, vn::VarName, absolute)
+    for k in keys(node.data)
+        node.data[k] isa VarNamedTuples._PartialNode || continue
+        _isabsent(arg) || k in _fieldnames(arg) || continue
+        entry = AbstractPPL.append_optic(vn, AbstractPPL.Property{k}())
+        _throw_inside(entry, absolute)
+    end
 end
 
 # Markers stand for the model's own arguments, which its submodels do not see.
