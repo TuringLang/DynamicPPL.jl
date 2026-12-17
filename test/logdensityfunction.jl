@@ -136,7 +136,7 @@ end
 end
 @model missing_covariate(c) = m ~ Normal(sum(skipmissing(c)))
 @testset "LogDensityFunction: ForwardDiff draws into a copied record" begin
-    model = missing_in_record((a=Union{Missing,Float64}[1.0, missing],))
+    model = missing_in_record((a=Union{Missing,Float64}[missing],))
     ldf = LogDensityFunction(model; adtype=AutoForwardDiff())
     @test LogDensityProblems.logdensity_and_gradient(ldf, [0.5])[2] ≈ [-0.5]
     covariate_model = missing_covariate(Union{Missing,Float64}[1.0, missing])

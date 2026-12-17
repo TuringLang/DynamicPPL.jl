@@ -1311,20 +1311,25 @@ end
 @model copy_covariate(c, y) = (y ~ Normal(); c)
 @testset "draws go into a copy of each argument that can hold `missing`" begin
     data() = Union{Missing,Float64}[1.0, missing]
+    # Below the top level, only an entry holding nothing but `missing` can be drawn.
+    inner() = Union{Missing,Float64}[missing]
     for (model, argument) in [
-        (copy_field((x=data(),)), m -> m.args.c),
-        (copy_tuple((data(), 2.0)), m -> m.args.t),
-        (copy_field(CopyBox(data())), m -> m.args.c.x),
-        (copy_field(CopyAbstract(data())), m -> m.args.c.x),
+        (copy_field((x=inner(),)), m -> m.args.c),
+        (copy_tuple((inner(), 2.0)), m -> m.args.t),
+        (copy_field(CopyBox(inner())), m -> m.args.c.x),
+        (copy_field(CopyAbstract(inner())), m -> m.args.c.x),
         (copy_keyword(), m -> m.defaults.y),
         (copy_keyword(; y=data()), m -> m.defaults.y),
-        (copy_tuple(AbstractVector[data()]), m -> m.args.t),
+        (copy_tuple(AbstractVector[inner()]), m -> m.args.t),
     ]
         before = deepcopy(argument(model))
         model()
         @test isequal(argument(model), before)
         @test length(keys(rand(model))) == length(keys(rand(model))) == 1
     end
+    # An entry holding both data and `missing` is rejected when the model is built.
+    @test_throws "holds `missing` inside its entry `c.x`" copy_field((x=data(),))
+    @test_throws "holds `missing` inside its entry `t[1]`" copy_tuple((data(), 2.0))
     # A `missing` field of a mutable struct stays latent across evaluations.
     mutable_model = copy_mutable(CopyMutable(missing))
     @test Set(keys(rand(mutable_model))) == Set([@varname(s.x), @varname(a)])

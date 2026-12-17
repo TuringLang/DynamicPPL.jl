@@ -1254,26 +1254,36 @@ function _argument_observations(model::Model)
     for sym in args_on_lhs(model)
         value = arguments(model)[sym]
         _isabsent(value) && continue
-        vnt = _set_observed!!(vnt, value, VarName{sym}(), value)
+        vnt = _set_observed!!(vnt, value, VarName{sym}())
     end
     return vnt
 end
 # Mark `x` at `vn`, less its entries that `_allmissing` holds for.
-function _set_observed!!(vnt, x, vn, template)
+function _set_observed!!(vnt, x, vn)
     _allmissing(x) && return vnt
-    _anymissing(x) || return templated_setindex!!(vnt, FromArgument(), vn, template)
-    # An array whose entries are each kept or dropped whole is marked in one step.
-    if x isa AbstractArray && !any(e -> _anymissing(e) && !_allmissing(e), x)
-        keep = map(!_allmissing, x)
-        markers = VarNamedTuples.PartialArray(_fill_markers(x), keep)
-        return templated_setindex!!(vnt, markers, vn, template)
+    _anymissing(x) || return templated_setindex!!(vnt, FromArgument(), vn, x)
+    for (k, e) in _entries(x)
+        _anymissing(e) && !_allmissing(e) && _throw_nested_missing(vn, k)
+    end
+    if x isa AbstractArray
+        markers = VarNamedTuples.PartialArray(_fill_markers(x), map(!_allmissing, x))
+        return templated_setindex!!(vnt, markers, vn, x)
     end
     for (k, e) in _entries(x)
-        vnt = _set_observed!!(
-            vnt, e, AbstractPPL.append_optic(vn, _child_optic(k)), template
+        _allmissing(e) && continue
+        vnt = templated_setindex!!(
+            vnt, FromArgument(), AbstractPPL.append_optic(vn, _child_optic(k)), x
         )
     end
     return vnt
+end
+@noinline function _throw_nested_missing(vn::VarName, k)
+    entry = AbstractPPL.append_optic(vn, _child_optic(k))
+    throw(
+        ArgumentError(
+            "the argument `$vn` holds `missing` inside its entry `$entry`, which also holds data; `missing` may appear only at an argument's top level, as an entry that is `missing` or holds only `missing`. Pass `$entry` as its own argument, or flatten the argument.",
+        ),
+    )
 end
 _fill_markers(x::AbstractArray) = fill!(similar(x, FromArgument), FromArgument())
 
