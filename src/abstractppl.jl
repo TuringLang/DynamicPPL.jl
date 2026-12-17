@@ -71,6 +71,22 @@ that `m` leaves unbound, and `names(o)` are their `VarName`s.
   - A2: `fix` of an argument observation throws `ArgumentError`.
   - A3: `condition` of an argument observation replaces its value.
   - A4: `decondition` of an argument observation makes it latent.
+  - A5: `missing` may appear in an argument only at its top level: as an entry, as in
+    `y = [1.0, missing]`; as a field, as in `y = (a = missing, b = 2.0)`; or as a top-level
+    entry or field that holds only `missing` and is drawn whole, as in
+    `y = [fill(missing, 2), [3.0]]`. Deeper down, `missing` may not sit beside data, as in
+    `y = [[1.0, missing]]`, `y = (a = [1.0, missing],)` or `y = [(a = missing, b = 2.0)]`.
+    Such a model is unsupported: implementations may throw `ArgumentError` but need not
+    detect every case, so avoiding it is the caller's responsibility. A5 restricts only
+    where `missing` sits: an argument may otherwise be of any type, and tilde-statements
+    may observe it at any address the left of `~` supports, such as `y[1][2]` or `y.a[1]`.
+  - A6: `condition`, `fix`, `decondition` and `unfix` address an argument only whole (`y`),
+    by a top-level entry (`y[1]`, `y[1, 2]`, `y[2:3]`) or by a field (`y.a`). An address
+    below a top-level entry or field, such as `y[1][2]`, `y[1].a`, `y.a[1]` or `y.a.b`,
+    throws `ArgumentError`; bind or remove the enclosing `y[1]` or `y.a` whole instead.
+    A6 restricts only the addresses these four operations accept, not those that
+    tilde-statements observe. With A5, every container inside an argument is wholly
+    observed or wholly drawn.
   - U1: binding a name that the model cannot contain throws `ArgumentError` where the model
     can know it.
   - E1: `==`, `isequal` and `hash` agree, and `m == m′` implies `m ≃ m′`.
@@ -82,9 +98,9 @@ that `m` leaves unbound, and `names(o)` are their `VarName`s.
 
 Provisional: this interface may change when it moves to AbstractPPL. DynamicPPL's `Model`
 does not yet satisfy C3 for a binding inside an earlier one, D1 for a variable passed as
-`missing`, R1 for an address inside a bound value, X1, X2, A1–A4, U1 or S1 for a submodel's
-own `condition` and `fix` bindings, which the parent's `decondition` and `unfix` leave in
-place and its `condition` and `fix` can replace.
+`missing`, R1 for an address inside a bound value, X1, X2, A1–A4, A6, U1 or S1 for a
+submodel's own `condition` and `fix` bindings, which the parent's `decondition` and `unfix`
+leave in place and its `condition` and `fix` can replace.
 """
 function conditioned end
 
