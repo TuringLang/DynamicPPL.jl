@@ -443,7 +443,7 @@ function _check_within(
         removal && return nothing
         _throw_binding(
             shown(AbstractPPL.append_optic(at, AbstractPPL.ohead(optic))),
-            " names no entry of the argument `$(shown(at))`; an argument is bound only whole, by a top-level entry or by a field.",
+            " names no entry of the argument `$(AbstractPPL.getsym(at))`; an argument is bound only whole, by a top-level entry or by a field.",
         )
     end
     return _check_entry(optic, at, shown)
