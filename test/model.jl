@@ -308,9 +308,10 @@ const GDEMO_DEFAULT = DynamicPPL.TestUtils.demo_assume_observe_literal()
             @test_throws "`x[4]` lies beyond" condition(three_argument, outside)
             covered = condition(demo_argument(missing), @varname(x) => [1.0, 2.0])
             @test_throws "`x[3]` lies beyond" fix(covered, @varname(x[3]) => 5.0)
-            # An empty splat is absent, as `missing` is, so it takes the binding's size.
+            # An empty splat is absent, as `missing` is.
             @model splat_argument(x...) = (x[1] ~ Normal())
-            @test condition(splat_argument(), @varname(x[1]) => 1.0) isa Model
+            unstored = condition(splat_argument(), @varname(x[1]) => 1.0)
+            @test_throws "`x` is `()`, so it has no storage" unstored()
             # An argument is bound and removed only by whole entries, also when absent.
             inside = "inside the entry `x[1]` of the argument `x`"
             nested = demo_argument([[1.0, 2.0], [3.0]])

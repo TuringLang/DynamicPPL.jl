@@ -554,11 +554,11 @@ function set_tilde_value!!(::AbstractVarInfo, object, value, vn::VarName)
     return _set_optic!!(object, value, AbstractPPL.getoptic(vn))
 end
 function _check_storage(object, vn::VarName)
-    object === missing &&
+    _isabsent(object) &&
         !(AbstractPPL.getoptic(vn) isa AbstractPPL.Iden) &&
         throw(
             ArgumentError(
-                "`$vn`: `$(AbstractPPL.getsym(vn))` is `missing`, so it has no storage for this element or field; pass storage with `missing` entries, or allocate it in the model body",
+                "`$vn`: `$(AbstractPPL.getsym(vn))` is `$(repr(object))`, so it has no storage for this element or field; pass storage with `missing` entries, or allocate it in the model body",
             ),
         )
     return nothing
