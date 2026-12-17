@@ -139,8 +139,12 @@ hasfixed(model::Model, vn::VarName) = _isbound(model.bindings.values.fixed, mode
 function getconditioned(model::Model, vn::VarName, dist)
     return _bound_value(model, model.bindings.values.conditioned, vn, dist)
 end
-function getfixed(model::Model, vn::VarName, dist)
-    return _bound_value(model, model.bindings.values.fixed, vn, dist)
+function getfixed(model::Model, vn::VarName, dist, value=NoTemplate())
+    (; fixed) = model.bindings.values
+    # The bound value is written into the body's value of the argument, whose positions it
+    # must keep, as on the latent path.
+    inargnames(vn, model) && _check_extent(_argument_node(fixed, vn), model, vn, value)
+    return _bound_value(model, fixed, vn, dist)
 end
 # A local bound by element or field has no extent of its own; `dist` says what it must hold.
 function _bound_value(model::Model, values::VarNamedTuple, vn::VarName, dist)
@@ -633,7 +637,7 @@ function generate_tilde(left, right)
             $(assign_or_set!!(
                 left,
                 :($(DynamicPPL._check_fixed_tilde_size)(
-                    $(DynamicPPL.getfixed)(__model__, $vn, $dist), $dist, $vn
+                    $(DynamicPPL.getfixed)(__model__, $vn, $dist, $template), $dist, $vn
                 )),
                 vn,
             ))

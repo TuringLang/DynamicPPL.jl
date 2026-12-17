@@ -1370,6 +1370,7 @@ end
         x[i] ~ Normal()
     end
 end
+@model tilde_appended(x) = (x = vcat(x, 9.0); x[end] ~ Normal())
 @model function tilde_extended(x)
     x = vcat(x, missing)
     for i in eachindex(x)
@@ -1403,6 +1404,9 @@ end
     )
         @test_throws "must keep its shape" rand(f(x))
     end
+    # A fixed entry is written into the body's value, which must keep its shape too.
+    fixed_end = fix(tilde_appended(fill(missing, 2)), @varname(x[2]) => 5.0)
+    @test_throws "must keep its shape" fixed_end()
     # So must one whose observations are all removed one by one.
     emptied = decondition(tilde_extended([1.0, missing]), @varname(x[1]))
     @test_throws "must keep its shape" rand(emptied)
