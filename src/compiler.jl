@@ -178,48 +178,64 @@ function _isbound(values::VarNamedTuple, model::Model, vn::VarName)
 end
 # A fully observed argument has one marker matching every address, so the body's data is
 # observed wherever it sits, even after a reshape. A partly observed argument (one passed
-# with `missing` entries) has a marker per entry, so an address the body added fails this
-# lookup and throws: as a reshape if it has neither one index nor one per dimension, else as
-# growth. Whole bound arrays and inherited bindings are checked alike. This path runs out of
-# line: inlined, it slows successful lookups by 3 to 6%.
+# with `missing` entries) has a marker per entry; an address beyond them is unbound here, so
+# that `_check_argument`, which has the body's value, can report a changed shape first.
+# Whole bound arrays and inherited bindings are checked alike. This path runs out of line:
+# inlined, it slows successful lookups by 3 to 6%.
 @noinline function _isbound_argument(values::VarNamedTuple, model::Model, vn::VarName)
-    # TODO: `end` follows the markers, so `y[end]` after growth names a passed entry.
-    _check_extent(_node_at(values, VarName{AbstractPPL.getsym(vn)}()), model, vn)
-    overlaps(values, vn) || return false
-    _covers_record(values, model, vn) && return true
-    throw(_partly_bound(prefix(model.context, vn)))
+    extent = _extent(_node_at(values, VarName{AbstractPPL.getsym(vn)}()))
+    extent === nothing || !_beyond(extent, vn) || return false
+    return overlaps(values, vn) && _covers_record(values, model, vn)
 end
-_check_extent(node, ::Model, ::VarName) = nothing
-function _check_extent(node::AbstractArray, model::Model, vn::VarName)
-    _beyond(node, vn) && _throw_beyond(node, vn, k -> prefix(model.context, k))
+# Runs on the latent path, which has the body's value of the argument, so a changed shape is
+# reported before an address beyond it or "partly bound".
+@noinline function _check_argument(model::Model, vn::VarName, value)
+    # TODO: data observed through an index valid for the passed shape, e.g. `y[end]`, is
+    # unchecked.
+    (; conditioned, fixed) = model.bindings.values
+    node(values) = _node_at(values, VarName{AbstractPPL.getsym(vn)}())
+    _check_extent(node(conditioned), model, vn, value)
+    _check_extent(node(fixed), model, vn, value)
+    (overlaps(conditioned, vn) || overlaps(fixed, vn)) &&
+        throw(_partly_bound(prefix(model.context, vn)))
     return nothing
 end
-function _check_extent(node::VarNamedTuples.PartialArray, model::Model, vn::VarName)
-    # Storage is growable only where no array was passed, so there is no extent to check.
-    node.data isa VarNamedTuples.GrowableArray && return nothing
-    return _check_extent(node.mask, model, vn)
+# The positions that an argument's observations or bindings span; storage is growable only
+# where no array was passed, so it has none.
+_extent(node) = nothing
+_extent(node::Union{AbstractArray,Tuple}) = node
+function _extent(node::VarNamedTuples.PartialArray)
+    return node.data isa VarNamedTuples.GrowableArray ? nothing : node.mask
 end
-# TODO: only the top-level index is checked, so a nested or tuple argument can still grow.
+_extent(node::VarNamedTuples.PartialTuple) = node.data
+function _check_extent(node, model::Model, vn::VarName, value)
+    extent = _extent(node)
+    extent === nothing && return nothing
+    value isa Union{AbstractArray,Tuple} &&
+        axes(value) != axes(extent) &&
+        _throw_reshaped(
+            extent, value, prefix(model.context, VarName{AbstractPPL.getsym(vn)}())
+        )
+    _beyond(extent, vn) && _throw_beyond(extent, vn, k -> prefix(model.context, k))
+    return nothing
+end
+# TODO: only the top-level index is checked, so a nested argument can still grow.
 function _beyond(arg::AbstractArray, vn::VarName)
     optic = AbstractPPL.getoptic(vn)
     optic isa AbstractPPL.Index || return false
     return !checkbounds(Bool, arg, AbstractPPL.concretize_top_level(optic, arg).ix...)
 end
 _beyond(arg::Tuple, vn::VarName) = _beyond(keys(arg), vn)
-function _check_rank(arg::AbstractArray, vn::VarName, shown)
-    optic = AbstractPPL.getoptic(vn)
-    optic isa AbstractPPL.Index || return nothing
-    n = length(to_indices(arg, AbstractPPL.concretize_top_level(optic, arg).ix))
-    n in (1, ndims(arg)) && return nothing
+@noinline function _throw_reshaped(extent, value, name::VarName)
+    passed, body = map(x -> map(length, axes(x)), (extent, value))
     throw(
         ArgumentError(
-            "`$(shown(vn))` has $n indices, but the argument `$(AbstractPPL.getsym(vn))` passed to the model is $(ndims(arg))-dimensional",
+            "the body changed the argument `$name` from size $passed, as passed to the model, to size $body; an argument passed with `missing` entries must keep its shape, since its entries are observed by position. Keep the shape, or pass the reshaped or extended argument instead, e.g. `model(vcat($name, fill(missing, n)))`.",
         ),
     )
 end
 # `shown` maps `vn` to the name users see, with any submodel prefix.
 @noinline function _throw_beyond(arg::Union{AbstractArray,Tuple}, vn::VarName, shown)
-    arg isa AbstractArray && _check_rank(arg, vn, shown)
     sym = AbstractPPL.getsym(vn)
     vn = VarName{sym}(AbstractPPL.concretize_top_level(AbstractPPL.getoptic(vn), arg))
     extent, eg = if arg isa AbstractVector
@@ -622,7 +638,7 @@ function generate_tilde(left, right)
             # eg. https://github.com/TuringLang/DynamicPPL.jl/pull/1110 for a discussion of
             # this.
             $supplied_val = if $(DynamicPPL._holds_bindings)(__model__, $vn)
-                $(DynamicPPL._observed_argument)($(maybe_view(left)), __model__, $vn)
+                $(DynamicPPL._observed_argument)($(maybe_view(left)), __model__, $vn, $template)
             else
                 $(DynamicPPL.getconditioned)(__model__, $vn, $dist)
             end
@@ -642,29 +658,36 @@ function generate_tilde(left, right)
 end
 
 # The value passed to the model decides what is observed, so `missing` here is the body's.
-_observed_argument(value, ::Model, ::VarName) = value
-function _observed_argument(::Missing, model::Model, vn::VarName)
-    return _throw_observed_missing(model, vn)
+_observed_argument(value, ::Model, ::VarName, whole) = value
+function _observed_argument(::Missing, model::Model, vn::VarName, whole)
+    return _throw_observed_missing(model, vn, whole)
 end
-function _observed_argument(value::Base.Pairs, model::Model, vn::VarName)
-    return _observed_argument(values(value), model, vn)
+function _observed_argument(value::Base.Pairs, model::Model, vn::VarName, whole)
+    return _observed_argument(values(value), model, vn, whole)
 end
 function _observed_argument(
-    value::Union{AbstractArray{>:Missing},Tuple,NamedTuple}, model::Model, vn::VarName
+    value::Union{AbstractArray{>:Missing},Tuple,NamedTuple},
+    model::Model,
+    vn::VarName,
+    whole,
 )
-    any(ismissing, value) && _throw_observed_missing(model, vn)
+    any(ismissing, value) && _throw_observed_missing(model, vn, whole)
     # Densities reject a `Missing` element type even when no entry is `missing`.
     return _nonmissing_eltype(value)
 end
 # Roles are fixed at construction: an address where the passed value held data is observed,
 # so a body that sets it to `missing` (`y[2] = missing` before `y[2] ~ D`) makes this throw.
-# An address the body adds, e.g. `y[4]` after `y = vcat(y, missing)`, has no role, so it
-# throws too, asking for the extended argument. Extent is checked only once the body's value
+# A body that changes the argument's shape, e.g. `y = vcat(y, missing)`, throws as such
+# instead, asking for the extended argument. The shape is checked only once the body's value
 # is `missing`, so observing data costs nothing extra.
-@noinline function _throw_observed_missing(model::Model, vn::VarName)
+@noinline function _throw_observed_missing(model::Model, vn::VarName, whole)
     sym = AbstractPPL.getsym(vn)
     node = _node_at(model.bindings.values.conditioned, VarName{sym}())
-    _check_extent(node isa FromArgument ? arguments(model)[sym] : node, model, vn)
+    if node isa FromArgument
+        _check_extent(arguments(model)[sym], model, vn, NoTemplate())
+    else
+        _check_extent(node, model, vn, whole)
+    end
     throw(
         ArgumentError(
             "`$(prefix(model.context, vn))` is observed, since the value passed to the model holds data there, but the body holds `missing` at its tilde-statement",

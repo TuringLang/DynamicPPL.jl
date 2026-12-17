@@ -184,6 +184,7 @@ Evaluate inside the inheritance barrier because the resulting submodel type can 
 on runtime bindings.
 """
 function inherit_bindings(parent::Model, right, vn::VarName, template, vi)
+    inargnames(vn, parent) && _check_argument(parent, vn, template)
     return tilde_assume!!(parent.context, right, vn, template, vi)
 end
 # Inlined: as a call it costs each child about 15 ns more.

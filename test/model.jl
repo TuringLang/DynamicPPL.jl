@@ -1371,27 +1371,25 @@ end
 @model tilde_reshaped(x) = (x = reshape(x, 2, 2); x[CartesianIndex(1, 2)] ~ Normal())
 @model tilde_mixed(x) = x[CartesianIndex(1, 2), 1] ~ Normal()
 @model tilde_spanned(x) = (x = vcat(x, missing); x[1:3] ~ MvNormal(zeros(3), I))
-@model tilde_hcat(x) = (x = hcat(x, fill(missing, 2)); x[3:5] ~ MvNormal(zeros(3), I))
-@model tilde_column(x) = (x = reshape(x, 2, 2); x[:, 2] ~ MvNormal(zeros(2), I))
+@model tilde_column(x) = (x = reshape(x, 2, 2); x[:, 1] ~ MvNormal(zeros(2), I))
 @model tilde_filled(x) = (x[2] = 0.5; x[1] ~ Normal(); x[2] ~ Normal())
 @testset "argument roles follow the value passed to the model" begin
-    rebound = tilde_rebound([missing, 1.0, 2.0])
-    @test keys(rand(rebound)) == [@varname(m), @varname(x[1])]
-    @test rebound()[2] == 2.0
     @test_throws "holds `missing`" rand(tilde_reversed([missing, 1.0]))
     # A fully observed argument's data is observed after a reshape.
     @test loglikelihood(tilde_reshaped([1.0, 2.0, 3.0, 4.0]), (;)) ≈ logpdf(Normal(), 3.0)
     @test loglikelihood(tilde_mixed(reshape(1.0:8.0, 2, 2, 2)), (;)) ≈ logpdf(Normal(), 3.0)
-    # An address beyond the value passed throws, as does a partly observed one's reshape.
-    for x in ([1.0, 2.0], [1.0, missing])
-        @test_throws "`x[3]` lies beyond the argument `x`" rand(tilde_extended(x))
-        @test_throws "lies beyond" rand(tilde_spanned(x))
-    end
-    @test_throws "argument `x` passed to the model is 1-dimensional" rand(
-        tilde_reshaped([1.0, missing, 3.0, 4.0])
+    # An address beyond a fully observed argument throws.
+    @test_throws "`x[3]` lies beyond the argument `x`" rand(tilde_extended([1.0, 2.0]))
+    @test_throws "lies beyond" rand(tilde_spanned([1.0, 2.0]))
+    # An argument passed with `missing` entries must keep its shape.
+    for (f, x) in (
+        (tilde_extended, [1.0, missing]),
+        (tilde_rebound, [missing, 1.0, 2.0]),
+        (tilde_reshaped, [1.0, missing, 3.0, 4.0]),
+        (tilde_column, [1.0, missing, 3.0, 4.0]),
     )
-    @test_throws "which has size (2, 2)" rand(tilde_hcat([1.0 missing; 3.0 4.0]))
-    @test_throws "is 1-dimensional" rand(tilde_column([1.0, missing, 3.0, 4.0]))
+        @test_throws "must keep its shape" rand(f(x))
+    end
     overwritten = tilde_overwritten(Union{Missing,Float64}[1.0, 2.0])
     @test_throws "holds `missing`" rand(overwritten)
     # An entry passed as `missing` is drawn over a value the body assigns.
@@ -1410,7 +1408,9 @@ end
     @test loglikelihood(partly, rand(partly)) ≈ logpdf(Normal(), 6.0)
     # Its addresses are decided against the bound value, as against a passed one.
     for bind in (condition, fix)
-        @test_throws "lies beyond" rand(bind(tilde_extended(missing), @varname(x) => [1.0]))
+        @test_throws "must keep its shape" rand(
+            bind(tilde_extended(missing), @varname(x) => [1.0])
+        )
         # A binding outside the argument throws as such an address does.
         for y in ([missing, 2.0], (missing, 2.0))
             @test_throws "`y[3]` lies beyond the argument `y`" bind(

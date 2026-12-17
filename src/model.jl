@@ -1241,15 +1241,14 @@ VarNamedTuples._haskey_optic(::FromArgument, ::AbstractPPL.Property) = true
 # go; marker arrays remain for elementwise `decondition`. At a tilde-statement, `_isbound`
 # reads these markers. A marked address is observed, and a body that sets it to `missing`
 # throws. An unmarked address inside the passed extent, passed as `missing` or removed by
-# `decondition`, is drawn, even where the body assigns data. An address beyond the extent
-# was added by the body and throws, as a reshape if it has neither one index nor one per
-# dimension (`_check_rank`), so forecasting passes the extended argument
-# (`vcat(y, fill(missing, n))`). A fully observed argument's extent is checked only where
-# the body holds `missing`, so data the body appends to it is observed. An argument passed
-# wholly as `missing` has no markers, and checking it would cost every latent
-# tilde-statement, so entries the body appends to it are drawn. An address over marked and
-# unmarked entries at once, such as `y[1:2]` for `y = [1.0, missing]`, throws "partly
-# bound".
+# `decondition`, is drawn, even where the body assigns data. Where such an address is drawn,
+# the body's value must keep the passed axes and the address must lie within them, so
+# forecasting passes the extended argument (`vcat(y, fill(missing, n))`). A fully observed
+# argument's extent is checked only where the body holds `missing`, so data the body appends
+# to it is observed. An argument passed wholly as `missing` has no markers, and checking it
+# would cost every latent tilde-statement, so entries the body appends to it are drawn. An
+# address over marked and unmarked entries at once, such as `y[1:2]` for
+# `y = [1.0, missing]`, throws "partly bound".
 function _argument_observations(model::Model)
     vnt = VarNamedTuple()
     for sym in args_on_lhs(model)

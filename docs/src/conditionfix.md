@@ -403,6 +403,11 @@ Which entries are observed follows the value passed, so a tilde-statement on an 
 This also holds when `condition` binds the argument, because the binding replaces the argument before the body runs.
 A conditioned local variable, by contrast, takes its bound value at the tilde-statement.
 
+**Can the body change an argument's shape?** Not for an argument passed with `missing` entries, or one bound by `condition` or `fix`.
+Its entries are matched to tilde-statements by position, so once the body reshapes, extends, filters or shortens it, a tilde-statement that draws one of its entries, or finds `missing` at an observed one, throws.
+To forecast, pass the extended argument, with `missing` where values should be drawn, as in `model(vcat(y, fill(missing, n)))`.
+Three cases are not checked: data observed through an index valid for the passed shape; entries the body appends to a fully observed argument, which are observed; and entries it appends to an argument passed wholly as `missing` and left unbound, which are drawn.
+
 **Can a record be bound field by field?** Yes, when each field has its own tilde-statement: `condition(m, @varname(r.a) => 1.0)` binds one field and leaves the rest to the argument or to the model.
 A single tilde-statement over the whole record, such as `r ~ product_distribution((a=Normal(), b=Normal()))`, needs every field bound.
 For an argument made latent with `decondition`, rebinding the record field by field throws "partly bound" even then; bind the whole record instead.
