@@ -256,7 +256,7 @@ Use [`decondition`](@ref) and [`unfix`](@ref) to make bound variables latent aga
 
 *Covariates*, model arguments that the body only reads and never places on the left-hand side of `~`, cannot be bound; `x` in `linear_regression` is one.
 A binding or removal of an argument's position outside the value passed, or below one of its top-level entries, throws.
-Binding a field name an argument lacks throws an `ArgumentError`; removing one is a no-op.
+Binding a property that names no entry of an argument, such as a field it lacks (`y.zzz`) or a property of an array (`y.parent` of a view), throws an `ArgumentError`; removing one is a no-op.
 Other names are not checked against the model: a binding of a name no tilde-statement reaches, such as a misspelt variable, is kept and has no effect.
 
 Bindings of an argument apply before the model body runs: the body sees a copy of the argument with the bound values written in, and the caller's argument is not changed.

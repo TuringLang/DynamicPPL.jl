@@ -98,7 +98,7 @@ A binding that overlaps one in the other role throws, including an argument obse
 
 `condition` and `fix` throw for a value containing `missing` or `nothing`: `condition(m; y=[missing, v])` → `condition(m, @varname(y[2]) => v, @of(y = of(Array, 2)))`. Use `decondition` or `unfix` to make a bound variable latent.
 
-`condition`, `fix`, `decondition` and `unfix` throw an `ArgumentError` for an address outside an argument, for positional indices (integer, range, vector, Boolean mask, `CartesianIndex`, colon); previously these threw a `BoundsError` or failed at evaluation. Binding a field name an argument lacks throws an `ArgumentError`; removing one is a no-op.
+`condition`, `fix`, `decondition` and `unfix` throw an `ArgumentError` for an address outside an argument, for positional indices (integer, range, vector, Boolean mask, `CartesianIndex`, colon); previously these threw a `BoundsError` or failed at evaluation. Binding a property that names no entry of an argument, such as a field it lacks (`y.zzz`) or a property of an array (`y.parent` of a view), throws an `ArgumentError`; removing one is a no-op.
 
 `condition`, `fix`, `decondition` and `unfix` bind and remove a model argument only by whole top-level entries: the whole argument (`y`), an entry in any index form (`y[3]`, `y[1, 2]`, `y[2:3]`), or a field of a record argument (`y.a`). An address below such an entry, such as `y[1][2]`, `y.a[1]` or `a.y[1][2]` through a parent, now throws an `ArgumentError`, when the model is built or, through a parent, when it is evaluated; previously, for example, `fix(model, @varname(y[1][2]) => 1.0)` fixed that element. Bind or remove the whole entry, or pass the inner container as its own argument.
 
