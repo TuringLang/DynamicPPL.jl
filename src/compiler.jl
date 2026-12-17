@@ -198,12 +198,11 @@ end
     c, f = _argument_node(conditioned, vn), _argument_node(fixed, vn)
     _check_extent(c, model, vn, value)
     _check_extent(f, model, vn, value)
-    # Without a bound extent, an entry of an argument passed with data is latent only once
-    # removed, and removal keeps the passed shape.
-    arg = arguments(model)[AbstractPPL.getsym(vn)]
-    _extent(c) === _extent(f) === nothing &&
-        !(_isabsent(arg) || _allmissing(arg)) &&
-        _check_extent(arg, model, vn, value)
+    # Without a bound extent, an array or tuple argument passed with data has latent entries
+    # only once removed, and removal keeps the passed shape.
+    _extent(c) === nothing &&
+        _extent(f) === nothing &&
+        _check_extent(arguments(model)[AbstractPPL.getsym(vn)], model, vn, value, true)
     (overlaps(conditioned, vn) || overlaps(fixed, vn)) &&
         throw(_partly_bound(prefix(model.context, vn)))
     return nothing
@@ -223,26 +222,17 @@ function _extent(node::VarNamedTuples.PartialArray)
     return node.data isa VarNamedTuples.GrowableArray ? nothing : node.mask
 end
 _extent(node::VarNamedTuples.PartialTuple) = node.data
-function _check_extent(node, model::Model, vn::VarName, value)
+function _check_extent(node, model::Model, vn::VarName, value, passed=false)
     extent = _extent(node)
     extent === nothing && return nothing
-    value isa Union{AbstractArray,Tuple} &&
-        axes(value) != axes(extent) &&
-        _throw_reshaped(
-            extent,
-            value,
-            model,
-            AbstractPPL.getsym(vn),
-            extent === node !== arguments(model)[AbstractPPL.getsym(vn)],
-        )
-    if _beyond(extent, vn)
-        sym = AbstractPPL.getsym(vn)
-        name = VarName{sym}(
-            AbstractPPL.concretize_top_level(AbstractPPL.getoptic(vn), extent)
-        )
-        _throw_beyond(extent, name, VarName{sym}(), k -> prefix(model.context, k))
-    end
-    return nothing
+    reshaped = value isa Union{AbstractArray,Tuple} && axes(value) != axes(extent)
+    reshaped || _beyond(extent, vn) || return nothing
+    # A passed argument that is absent or wholly `missing` is free; testing that scans it.
+    passed && (_isabsent(node) || _allmissing(node)) && return nothing
+    sym = AbstractPPL.getsym(vn)
+    reshaped && _throw_reshaped(extent, value, model, sym, !passed && extent === node)
+    name = VarName{sym}(AbstractPPL.concretize_top_level(AbstractPPL.getoptic(vn), extent))
+    return _throw_beyond(extent, name, VarName{sym}(), k -> prefix(model.context, k))
 end
 function _beyond(arg::AbstractArray, vn::VarName)
     optic = AbstractPPL.getoptic(vn)
