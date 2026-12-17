@@ -401,6 +401,7 @@ _make_condfix_values(::Model, x::Union{NamedTuple,VarNamedTuple}) = _make_condfi
 # A binding or removal that names a position outside an argument throws as an address beyond
 # it does, whatever its index form.
 _check_within(::Model, ::Any; removal=false) = nothing
+_check_within(model::Model, values::Tuple) = foreach(v -> _check_within(model, v), values)
 function _check_within(model::Model, values::Union{AbstractDict,VarNamedTuple})
     return foreach(vn -> _check_within(model, vn), keys(values))
 end

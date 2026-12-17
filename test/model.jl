@@ -316,6 +316,12 @@ const GDEMO_DEFAULT = DynamicPPL.TestUtils.demo_assume_observe_literal()
             inside = "inside the entry `x[1]` of the argument `x`"
             nested = demo_argument([[1.0, 2.0], [3.0]])
             @test_throws inside condition(nested, @varname(x[1][2]) => 1.0)
+            for bind in (condition, fix, (|))
+                @test_throws inside bind(nested, (@varname(x[1][2]) => 1.0,))
+                @test_throws "`x[0]` lies beyond the argument `x`" bind(
+                    three_argument, (@varname(x[0]) => 1.0,)
+                )
+            end
             @test_throws inside fix(demo_argument([missing, 2.0]), @varname(x[1].a) => 1.0)
             @test_throws inside decondition(nested, @varname(x[1][2]))
             @test_throws inside unfix(three_argument, @varname(x[1][3]))
