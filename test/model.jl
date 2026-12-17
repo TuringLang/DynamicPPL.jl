@@ -1403,6 +1403,9 @@ end
     )
         @test_throws "must keep its shape" rand(f(x))
     end
+    # So must one whose observations are all removed one by one.
+    emptied = decondition(tilde_extended([1.0, missing]), @varname(x[1]))
+    @test_throws "must keep its shape" rand(emptied)
     overwritten = tilde_overwritten(Union{Missing,Float64}[1.0, 2.0])
     @test_throws "holds `missing`" rand(overwritten)
     # An entry passed as `missing` is drawn over a value the body assigns.

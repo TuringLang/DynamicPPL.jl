@@ -183,7 +183,7 @@ end
 # Whole bound arrays and inherited bindings are checked alike. This path runs out of line:
 # inlined, it slows successful lookups by 3 to 6%.
 @noinline function _isbound_argument(values::VarNamedTuple, model::Model, vn::VarName)
-    extent = _extent(_node_at(values, VarName{AbstractPPL.getsym(vn)}()))
+    extent = _extent(_argument_node(values, vn))
     extent === nothing || !_beyond(extent, vn) || return false
     return overlaps(values, vn) && _covers_record(values, model, vn)
 end
@@ -193,12 +193,18 @@ end
     # TODO: data observed through an index valid for the passed shape, e.g. `y[end]`, is
     # unchecked.
     (; conditioned, fixed) = model.bindings.values
-    node(values) = _node_at(values, VarName{AbstractPPL.getsym(vn)}())
-    _check_extent(node(conditioned), model, vn, value)
-    _check_extent(node(fixed), model, vn, value)
+    _check_extent(_argument_node(conditioned, vn), model, vn, value)
+    _check_extent(_argument_node(fixed, vn), model, vn, value)
     (overlaps(conditioned, vn) || overlaps(fixed, vn)) &&
         throw(_partly_bound(prefix(model.context, vn)))
     return nothing
+end
+# The node of the argument at the root of `vn`, kept when every observation in it is removed,
+# so that it keeps the passed positions.
+function _argument_node(values::VarNamedTuple, vn::VarName)
+    return _path_node(
+        values, AbstractPPL.varname_to_optic(VarName{AbstractPPL.getsym(vn)}())
+    )
 end
 # The positions that an argument's observations or bindings span; storage is growable only
 # where no array was passed, so it has none.
