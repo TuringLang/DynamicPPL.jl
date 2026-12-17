@@ -539,6 +539,40 @@ end
         end
     end
 
+    @testset "argument removals through submodels" begin
+        @model function entries(y)
+            for i in eachindex(y)
+                y[i] ~ Normal()
+            end
+        end
+        @model function parent(child)
+            m ~ Normal()
+            return a ~ to_submodel(child)
+        end
+        @model grandparent(child) = b ~ to_submodel(child)
+        child = entries(Union{Missing,Float64}[1.0, missing])
+        for model in (
+            unfix(parent(entries([1.0, 2.0]))),
+            unfix(parent(child)),
+            unfix(parent(fix(child, @varname(y[2]) => 1.0))),
+            decondition(parent(child)),
+            unfix(fix(parent(entries(fill(missing, 2))), @varname(a.y[2]) => 1.0)),
+            unfix(
+                fix(
+                    grandparent(parent(entries(fill(missing, 2)))),
+                    @varname(b.a.y[2]) => 1.0,
+                ),
+            ),
+            unfix(
+                grandparent(fix(parent(entries(fill(missing, 2))), @varname(a.y[2]) => 1.0))
+            ),
+        )
+            ldf = LogDensityFunction(model, getlogjoint_internal, UnlinkAll())
+            @test @inferred(LogDensityProblems.logdensity(ldf, rand(Xoshiro(1), ldf))) isa
+                Float64
+        end
+    end
+
     # See https://github.com/TuringLang/DynamicPPL.jl/pull/1427.
     @testset "nested to_submodel return values" begin
         @testset "$(nameof(model.f))" for model in (

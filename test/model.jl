@@ -1430,6 +1430,7 @@ end
 @model tilde_spanned(x) = (x = vcat(x, missing); x[1:3] ~ MvNormal(zeros(3), I))
 @model tilde_column(x) = (x = reshape(x, 2, 2); x[:, 1] ~ MvNormal(zeros(2), I))
 @model tilde_filled(x) = (x[2] = 0.5; x[1] ~ Normal(); x[2] ~ Normal())
+@model tilde_built(y...) = (y = (0.0, 0.0); y[1] ~ Normal(); y[2] ~ Normal())
 @testset "argument roles follow the value passed to the model" begin
     @test_throws "holds `missing`" rand(tilde_reversed([missing, 1.0]))
     # A fully observed argument's data is observed after a reshape.
@@ -1478,6 +1479,45 @@ end
     )
         @test_throws "must keep its shape" rand(removed)
     end
+    for remove in (decondition, unfix)
+        empty = tilde_appended(fill(missing, 2))
+        @test keys(rand(remove(empty))) == [@varname(x[3])]
+        @test keys(rand(remove(tilde_nested_extended(fill(missing, 2))))) ==
+            [@varname(a.x[1]), @varname(a.x[2]), @varname(a.x[3])]
+        @test hash(remove(empty)) == hash(remove(empty))
+        @test remove(remove(empty)) == remove(empty)
+    end
+    @model enclosing(child) = a ~ to_submodel(child)
+    @model function enclosing_indexed(child)
+        a = Vector{Any}(undef, 1)
+        return a[1] ~ to_submodel(child)
+    end
+    @model function enclosing_unprefixed(x)
+        x[2] ~ Normal()
+        return a ~ to_submodel(tilde_appended(fill(missing, 2)), false)
+    end
+    # Removing the bindings of an argument passed wholly as `missing` leaves it free.
+    for (bind, remove) in ((condition, decondition), (fix, unfix))
+        child = tilde_appended(fill(missing, 2))
+        bound = bind(child, @varname(x[2]) => 5.0)
+        @test keys(rand(remove(bound))) == [@varname(x[3])]
+        @test keys(rand(remove(bound, @varname(x[2])))) == [@varname(x[3])]
+        parent = bind(enclosing(child), @varname(a.x[2]) => 5.0)
+        @test keys(rand(remove(parent))) == [@varname(a.x[3])]
+        @test keys(rand(remove(enclosing(parent)))) == [@varname(a.a.x[3])]
+        indexed = bind(enclosing_indexed(child), @varname(a) => [(x=[1.0, 2.0],)])
+        @test keys(rand(remove(indexed))) == [@varname(a[1].x[3])]
+        unprefixed = enclosing_unprefixed(fill(missing, 2))
+        shared = bind(unprefixed, @varname(x[1]) => 5.0)
+        @test keys(rand(remove(shared))) == keys(rand(unprefixed))
+    end
+    observed = tilde_reversed([1.0, 2.0])
+    @test DynamicPPL.conditioned(decondition(observed)) == VarNamedTuple()
+    @test DynamicPPL.fixed(unfix(fixed_end)) == VarNamedTuple()
+    @test decondition(observed) == decondition(observed)
+    @test hash(decondition(observed)) == hash(decondition(observed))
+    # An absent argument is free, so the body may build it.
+    @test keys(rand(tilde_built())) == [@varname(y[1]), @varname(y[2])]
     overwritten = tilde_overwritten(Union{Missing,Float64}[1.0, 2.0])
     @test_throws "holds `missing`" rand(overwritten)
     # An entry passed as `missing` is drawn over a value the body assigns.

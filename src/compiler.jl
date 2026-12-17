@@ -195,8 +195,15 @@ end
     # TODO: data observed through an index valid for the passed shape, e.g. `y[end]`, is
     # unchecked.
     (; conditioned, fixed) = model.bindings.values
-    _check_extent(_argument_node(conditioned, vn), model, vn, value)
-    _check_extent(_argument_node(fixed, vn), model, vn, value)
+    c, f = _argument_node(conditioned, vn), _argument_node(fixed, vn)
+    _check_extent(c, model, vn, value)
+    _check_extent(f, model, vn, value)
+    # Without a bound extent, an entry of an argument passed with data is latent only once
+    # removed, and removal keeps the passed shape.
+    arg = arguments(model)[AbstractPPL.getsym(vn)]
+    _extent(c) === _extent(f) === nothing &&
+        !(_isabsent(arg) || _allmissing(arg)) &&
+        _check_extent(arg, model, vn, value)
     (overlaps(conditioned, vn) || overlaps(fixed, vn)) &&
         throw(_partly_bound(prefix(model.context, vn)))
     return nothing
@@ -221,7 +228,13 @@ function _check_extent(node, model::Model, vn::VarName, value)
     extent === nothing && return nothing
     value isa Union{AbstractArray,Tuple} &&
         axes(value) != axes(extent) &&
-        _throw_reshaped(extent, value, model, AbstractPPL.getsym(vn), extent === node)
+        _throw_reshaped(
+            extent,
+            value,
+            model,
+            AbstractPPL.getsym(vn),
+            extent === node !== arguments(model)[AbstractPPL.getsym(vn)],
+        )
     if _beyond(extent, vn)
         sym = AbstractPPL.getsym(vn)
         name = VarName{sym}(
