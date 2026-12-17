@@ -255,17 +255,15 @@ end
     arg::Union{AbstractArray,Tuple}, name::VarName, at::VarName, shown; removal=false
 )
     sym = AbstractPPL.getsym(at)
-    root = AbstractPPL.getoptic(at) isa AbstractPPL.Iden
     extent = if arg isa AbstractArray && !(arg isa AbstractVector)
         "size $(size(arg))"
     else
         "$(length(arg)) entries"
     end
-    whose = root ? "the argument `$sym`" : "`$(shown(at))` in the argument"
     tail = if removal
         "there is nothing there to remove."
     else
-        eg = if root && arg isa AbstractVector
+        eg = if arg isa AbstractVector
             ", e.g. `model(vcat($sym, fill(missing, n)))`"
         else
             ""
@@ -274,7 +272,7 @@ end
     end
     throw(
         ArgumentError(
-            "`$(shown(name))` lies beyond $whose passed to the model, which has $extent; $tail",
+            "`$(shown(name))` lies beyond the argument `$sym` passed to the model, which has $extent; $tail",
         ),
     )
 end
