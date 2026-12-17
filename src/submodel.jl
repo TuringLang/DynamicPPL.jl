@@ -239,10 +239,11 @@ function _inherit(
 ) where {M,AutoPrefix}
     child = submodel.model
     own = child.bindings
-    deconditioned, unfixed = _shaped(child, deconditioned), _shaped(child, unfixed)
-    conditioned = _cut_markers(child, own.values.conditioned, deconditioned)
     # Errors name the child's variables as its output does.
     absolute(k) = prefix(parent.context, _prefixed(k, address))
+    deconditioned = _shaped(child, deconditioned, absolute, Val(true))
+    unfixed = _shaped(child, unfixed, absolute, Val(true))
+    conditioned = _cut_markers(child, own.values.conditioned, deconditioned)
     conditioned_inside = _shaped(child, conditioned_inside, absolute)
     fixed_inside = _shaped(child, fixed_inside, absolute)
     conditioned = _remove(conditioned, deconditioned, absolute)
@@ -263,39 +264,41 @@ function _inherit(
 end
 
 # The parent cannot size a child's argument, so it binds or removes the argument's elements in
-# growable storage; give that storage the argument's shape, as a template would. Without
-# `absolute`, the storage holds removals, and those outside the argument remove nothing.
-_shaped(::Model, removed::AllAddresses) = removed
-function _shaped(model::Model, values::VarNamedTuple, absolute=nothing)
+# growable storage; give that storage the argument's shape, as a template would. An entry
+# outside the argument throws.
+_shaped(::Model, removed::AllAddresses, absolute, removal) = removed
+function _shaped(model::Model, values::VarNamedTuple, absolute, removal=Val(false))
     return _map_arguments(model, values) do values, vn, arg
         sym = AbstractPPL.getsym(vn)
         haskey(values.data, sym) || return values
-        return setindex!!(values, _shaped(values.data[sym], arg, vn, absolute), vn)
+        return setindex!!(values, _shaped(values.data[sym], arg, vn, absolute, removal), vn)
     end
 end
-_shaped(node, arg, ::VarName, absolute) = node
+_shaped(node, arg, ::VarName, absolute, removal=Val(false)) = node
 function _shaped(
     node::VarNamedTuples.PartialArray{<:Any,<:Any,<:VarNamedTuples.GrowableArray},
     arg::AbstractArray,
     vn::VarName,
     absolute,
-)
+    ::Val{removal}=Val(false),
+) where {removal}
+    for i in CartesianIndices(node.mask)
+        ix = Tuple(i)
+        node.mask[i] &&
+            !checkbounds(Bool, arg, ix...) &&
+            _throw_beyond(
+                arg, AbstractPPL.append_optic(vn, AbstractPPL.Index(ix, (;))), absolute
+            )
+    end
     # A removal with one index per dimension already matches the argument's positions.
-    absolute === nothing && ndims(node) == ndims(arg) && return node
+    removal && ndims(node) == ndims(arg) && return node
     T = eltype(node.data)
     data = T <: eltype(arg) ? similar(arg) : similar(arg, T)
     mask = fill!(similar(data, Bool), false)
     for i in CartesianIndices(node.mask)
         node.mask[i] || continue
-        ix = Tuple(i)
-        if !checkbounds(Bool, arg, ix...)
-            absolute === nothing && continue
-            _throw_beyond(
-                arg, AbstractPPL.append_optic(vn, AbstractPPL.Index(ix, (;))), absolute
-            )
-        end
-        data[ix...] = node.data[i]
-        mask[ix...] = true
+        data[Tuple(i)...] = node.data[i]
+        mask[Tuple(i)...] = true
     end
     return VarNamedTuples.PartialArray(data, mask)
 end

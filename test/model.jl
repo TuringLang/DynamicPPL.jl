@@ -396,6 +396,12 @@ const GDEMO_DEFAULT = DynamicPPL.TestUtils.demo_assume_observe_literal()
             @test isempty(keys(rand(mixed)))
             by_index = conditioned(condition(component, @varname(x[1]) => 5.0))
             @test by_index[@varname(x.a)] == 5.0
+            # A removal naming a position outside the argument throws, also from a parent.
+            @test_throws "`x[3]` lies beyond the argument `x`" unfix(
+                argmodel, @varname(x[3])
+            )
+            beyond = decondition(whole, @varname(a.x[4]))
+            @test_throws "`a.x[4]` lies beyond the argument `x`" rand(beyond)
             # A removal naming no field of the argument removes nothing, also from a parent.
             @test keys(rand(decondition(argmodel, @varname(x.a)))) == [@varname(m)]
             @test keys(rand(decondition(whole, @varname(a.x.q)))) == keys(θ)

@@ -398,13 +398,14 @@ function _make_condfix_values(model::Model, values...)
     return _add_values(model, VarNamedTuple(), values, template)
 end
 _make_condfix_values(::Model, x::Union{NamedTuple,VarNamedTuple}) = _make_condfix_values(x)
-# A binding that names by integer indices a position outside an argument throws as an address
-# beyond it does. Other index forms keep Julia's checks.
+# A binding or removal that names by integer indices a position outside an argument throws as
+# an address beyond it does. Other index forms keep Julia's checks.
 _check_within(::Model, _) = nothing
 function _check_within(model::Model, values::AbstractDict)
     return foreach(p -> _check_within(model, p), values)
 end
-function _check_within(model::Model, (vn, _)::Pair{<:VarName})
+_check_within(model::Model, (vn, _)::Pair{<:VarName}) = _check_within(model, vn)
+function _check_within(model::Model, vn::VarName)
     name = _unprefixed(model, vn)
     arg = get(arguments(model), AbstractPPL.getsym(name), nothing)
     optic = AbstractPPL.getoptic(name)
@@ -966,6 +967,7 @@ function _unbind(::Type{CF}, model::Model) where {CF<:ConditionOrFix}
 end
 # Removed names enter as bindings do, so they resolve against the same storage.
 function _unbind(::Type{CF}, model::Model, names...) where {CF<:ConditionOrFix}
+    foreach(name -> _check_within(model, name), names)
     given = _unblock(_make_condfix_values(model, map(_removal, names)...))
     foreach(vn -> _unprefixed(model, vn), keys(given))
     removed = _unprefix_values(given, last(extract_prefixes(model.context)))
