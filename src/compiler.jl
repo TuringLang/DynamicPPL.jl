@@ -253,10 +253,12 @@ _beyond(arg::Tuple, vn::VarName) = _beyond(keys(arg), vn)
 @noinline function _throw_reshaped(extent, value, model::Model, sym::Symbol, bound::Bool)
     name = prefix(model.context, VarName{sym}())
     passed, body = map(x -> map(length, axes(x)), (extent, value))
+    measure = passed == body ? "axes" : "size"
+    passed == body && ((passed, body) = map(axes, (extent, value)))
     msg = if bound || _allmissing(arguments(model)[sym])
-        "the argument `$name` has size $body at its tilde-statement but size $passed as bound by `condition` or `fix`; a bound argument must keep its shape, since its entries are matched by position. Keep the shape, or bind a value of the body's size instead."
+        "the argument `$name` has $measure $body at its tilde-statement but $measure $passed as bound by `condition` or `fix`; a bound argument must keep its shape, since its entries are matched by position. Keep the shape, or bind a value of the body's $measure instead."
     else
-        "the argument `$name` has size $body at its tilde-statement but size $passed as passed to the model; an argument with entries to draw must keep its shape, since its entries are matched by position. Keep the shape, or pass the reshaped or extended argument instead, e.g. `model(vcat($name, fill(missing, n)))`."
+        "the argument `$name` has $measure $body at its tilde-statement but $measure $passed as passed to the model; an argument with entries to draw must keep its shape, since its entries are matched by position. Keep the shape, or pass the reshaped or extended argument instead, e.g. `model(vcat($name, fill(missing, n)))`."
     end
     throw(ArgumentError(msg))
 end

@@ -12,6 +12,7 @@ using LinearAlgebra: I, Cholesky
 using ComponentArrays: ComponentVector
 using DimensionalData: DimensionalData as DD
 using MCMCChains: MCMCChains
+using OffsetArrays: OffsetArray
 using Random: Random, Xoshiro
 using StableRNGs: StableRNG
 using Test
@@ -1511,6 +1512,10 @@ end
         shared = bind(unprefixed, @varname(x[1]) => 5.0)
         @test keys(rand(remove(shared))) == keys(rand(unprefixed))
     end
+    @model reindexed(x) = (x = OffsetArray(x, 0:1); x[0] ~ Normal())
+    @test_throws r"has axes .* but axes .* as passed" rand(
+        decondition(reindexed([1.0, 2.0]))
+    )
     observed = tilde_reversed([1.0, 2.0])
     @test DynamicPPL.conditioned(decondition(observed)) == VarNamedTuple()
     @test DynamicPPL.fixed(unfix(fixed_end)) == VarNamedTuple()
