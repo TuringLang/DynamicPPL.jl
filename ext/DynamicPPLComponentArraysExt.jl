@@ -35,6 +35,8 @@ function _resolve_indices(optic::AbstractPPL.AbstractOptic, indices)
     return optic(ComponentArrays.getdata(indices))
 end
 
+DynamicPPL._fieldnames(x::ComponentVector) = propertynames(x)
+
 function DynamicPPL.VarNamedTuples.make_leaf(
     value, optic::AbstractPPL.Property{S}, template::ComponentVector
 ) where {S}

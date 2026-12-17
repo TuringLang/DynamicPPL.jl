@@ -405,6 +405,11 @@ const GDEMO_DEFAULT = DynamicPPL.TestUtils.demo_assume_observe_literal()
             # A removal naming no field of the argument removes nothing, also from a parent.
             @test keys(rand(decondition(argmodel, @varname(x.a)))) == [@varname(m)]
             @test keys(rand(decondition(whole, @varname(a.x.q)))) == keys(θ)
+            # A property of an argument addressed by position names none of its entries.
+            viewed = demo_argument(view([1.0, 2.0, 3.0], 1:2))
+            @test keys(rand(decondition(viewed, @varname(x.parent)))) == [@varname(m)]
+            nested = outer_argument(demo_argument, view([1.0, 2.0, 3.0], 1:2))
+            @test keys(rand(decondition(nested, @varname(a.x.parent)))) == [@varname(a.m)]
             # Removing every field of a record leaves no empty record bound.
             @model record_argument(x) = (x.a ~ Normal(); x.b ~ Normal())
             fields = (@varname(x.a), @varname(x.b))

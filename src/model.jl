@@ -1367,7 +1367,7 @@ _cut(::FromArgument, cut, arg) = nothing
 # A marker splits as `cut` names the argument: by field, such as a `ComponentVector`'s, or
 # by position.
 function _cut(marker::FromArgument, cut::VarNamedTuple, arg)
-    names = propertynames(arg)
+    names = _fieldnames(arg)
     any(in(names), keys(cut.data)) || return marker
     markers = VarNamedTuple(NamedTuple{names}(map(_ -> FromArgument(), names)))
     return _cut(markers, cut, arg)
@@ -1489,8 +1489,11 @@ function _anymissing(x)
            any(e -> _anymissing(last(e)), _entries(x))
 end
 # The entries that an address can reach inside `x`, as `key => value` pairs.
-_entries(x::Union{AbstractArray,Tuple,NamedTuple}) = pairs(x)
-_entries(x) = (k => getproperty(x, k) for k in propertynames(x))
+_entries(x::Union{AbstractArray,Tuple}) = pairs(x)
+_entries(x) = (k => getproperty(x, k) for k in _fieldnames(x))
+# The fields an address can name in `x`; arrays and tuples are addressed by position.
+_fieldnames(x) = propertynames(x)
+_fieldnames(::Union{AbstractArray,Tuple}) = ()
 _child_optic(k::Integer) = AbstractPPL.Index((k,), (;))
 _child_optic(k::CartesianIndex) = AbstractPPL.Index(Tuple(k), (;))
 _child_optic(k::Symbol) = AbstractPPL.Property{k}()
