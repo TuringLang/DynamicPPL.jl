@@ -398,8 +398,6 @@ function _make_condfix_values(model::Model, values...)
     return _add_values(model, VarNamedTuple(), values, template)
 end
 _make_condfix_values(::Model, x::Union{NamedTuple,VarNamedTuple}) = _make_condfix_values(x)
-# A binding or removal that names a position outside an argument throws as an address beyond
-# it does, whatever its index form.
 _check_within(::Model, ::Any; removal=false) = nothing
 _check_within(model::Model, values::Tuple) = foreach(v -> _check_within(model, v), values)
 function _check_within(model::Model, values::Union{AbstractDict,VarNamedTuple})
@@ -429,6 +427,7 @@ function _check_within(value, optic::AbstractPPL.Index, at::VarName, shown, remo
     value isa Tuple && VarNamedTuples._tuple_index(
         optic, value, shown(AbstractPPL.append_optic(at, optic))
     )
+    # Arrays can accept keyword selectors that `checkbounds` cannot resolve.
     isempty(optic.kw) || return nothing
     value isa Union{AbstractArray,Tuple} || return nothing
     positions = value isa Tuple ? keys(value) : value
