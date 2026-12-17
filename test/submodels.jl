@@ -290,6 +290,14 @@ end
         # A later binding is not sized by an earlier one that spans only its own positions.
         once = condition(parent(child(fill(missing, 2))), @varname(a.x[1]) => 5.0)
         @test condition(once, @varname(a.x[2]) => 6.0)() == [5.0, 6.0]
+        # A tuple argument takes its length alike.
+        tupled = parent(child((1.0, missing)))
+        @test condition(tupled, @varname(a.x[2]) => 5.0)() == (1.0, 5.0)
+        @test keys(rand(decondition(tupled, @varname(a.x[1])))) ==
+            [@varname(a.x[1]), @varname(a.x[2])]
+        @test_throws "`a.x[3]` lies beyond the argument `x`" rand(
+            decondition(tupled, @varname(a.x[3]))
+        )
     end
 
     @testset "a `NamedTuple` binds the fields of a submodel or record" begin

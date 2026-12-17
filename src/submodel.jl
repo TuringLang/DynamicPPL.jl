@@ -303,6 +303,26 @@ function _shaped(
     end
     return VarNamedTuples.PartialArray(data, mask)
 end
+function _shaped(
+    node::VarNamedTuples.PartialArray{<:Any,<:Any,<:VarNamedTuples.GrowableArray},
+    arg::Tuple,
+    vn::VarName,
+    absolute,
+    removal=Val(false),
+)
+    for i in CartesianIndices(node.mask)
+        node.mask[i] || continue
+        name = AbstractPPL.append_optic(vn, AbstractPPL.Index(Tuple(i), (;)))
+        VarNamedTuples._tuple_index(AbstractPPL.getoptic(name), arg, absolute(name))
+        checkbounds(Bool, keys(arg), i[1]) || _throw_beyond(arg, name, absolute)
+    end
+    T = eltype(node.data)
+    slots = ntuple(Val(length(arg))) do i
+        set = checkbounds(Bool, node.mask, i) && node.mask[i]
+        set ? VarNamedTuples.TupleSlot{T}(node.data[i]) : VarNamedTuples.TupleSlot{T}()
+    end
+    return VarNamedTuples.PartialTuple(slots)
+end
 
 # Markers stand for the model's own arguments, which its submodels do not see.
 function _without_markers(model::Model, values::VarNamedTuple)
