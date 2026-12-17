@@ -255,10 +255,12 @@ A binding cannot hold `missing` or `nothing`: `condition` and `fix` throw.
 Use [`decondition`](@ref) and [`unfix`](@ref) to make bound variables latent again.
 
 *Covariates*, model arguments that the body only reads and never places on the left-hand side of `~`, cannot be bound; `x` in `linear_regression` is one.
-Names are not checked against the model otherwise: a binding of a name that no tilde-statement reaches, such as a misspelt variable, is kept and has no effect.
+A binding or removal of an argument's position outside the value passed, or below one of its top-level entries, throws.
+Other names are not checked against the model: a binding of a name no tilde-statement reaches, such as a misspelt variable or a field an argument lacks, is kept and has no effect.
 
 Bindings of an argument apply before the model body runs: the body sees a copy of the argument with the bound values written in, and the caller's argument is not changed.
-A tilde-statement on an observed argument uses the value that the body holds at that point; one on a fixed argument restores its bound value.
+A tilde-statement on an observed argument uses the value the body holds at that point, so after `y = 2 .* y` a conditioned `y[1]` observes twice its bound value.
+One on a fixed argument restores its bound value, although code before it saw the doubled value.
 Local variables, such as `y` in `linear_regression`, obtain their bindings at the tilde-statement itself.
 Bound values are used in place, not copied, so the model body must not mutate a value supplied through `condition` or `fix`.
 Bound values are written into an argument before the body runs, so a body that reorders or rebinds a bound argument, as `y = reverse(y)` does after `fix(m, @varname(y[1]) => 0.5)`, gets the bound value at its original position; this is the user's responsibility.
@@ -403,14 +405,20 @@ Which entries are observed follows the value passed, so a tilde-statement on an 
 This also holds when `condition` binds the argument, because the binding replaces the argument before the body runs.
 A conditioned local variable, by contrast, takes its bound value at the tilde-statement.
 
-**Can the body change an argument's shape?** Not for an argument passed with `missing` entries, or one bound by `condition` or `fix`.
+**Can the body change an argument's shape?** Not for an argument passed with `missing` entries, one bound by `condition` or `fix`, or one with entries removed by `decondition` or `unfix`.
 Its entries are matched to tilde-statements by position, so once the body reshapes, extends, filters or shortens it, a tilde-statement that draws one of its entries, or finds `missing` at an observed one, throws.
 To forecast, pass the extended argument, with `missing` where values should be drawn, as in `model(vcat(y, fill(missing, n)))`.
-Three cases are not checked: data observed through an index valid for the passed shape; entries the body appends to a fully observed argument, which are observed; and entries it appends to an argument passed wholly as `missing` and left unbound, which are drawn.
+Three cases are not checked, because checking them would cost valid tilde-statements: data observed through an index valid for the passed shape, such as `x[end]` after the body shortens `x`; data the body appends to a fully observed argument, which is observed; and entries the body appends to an argument passed wholly as `missing` and left unbound, which are drawn if the body appends before its first tilde-statement and otherwise throw a `BoundsError`.
+The rule also applies to a fully observed argument once `decondition` removes one of its entries, and to an entry bound by `fix`.
+Only an argument's top level is checked: a container inside it may hold `missing` only if it holds nothing else, and with the rule for bindings above it is observed or drawn as a whole.
 
 **Can a record be bound field by field?** Yes, when each field has its own tilde-statement: `condition(m, @varname(r.a) => 1.0)` binds one field and leaves the rest to the argument or to the model.
 A single tilde-statement over the whole record, such as `r ~ product_distribution((a=Normal(), b=Normal()))`, needs every field bound.
 For an argument made latent with `decondition`, rebinding the record field by field throws "partly bound" even then; bind the whole record instead.
+
+**Can a binding reach inside an argument's entry?** No: `condition`, `fix`, `decondition` and `unfix` address an argument whole, by a top-level entry in any index form, or by a field of a record argument.
+An address below such an entry, such as `y[1][2]` or `y.a[1]`, throws, so each container inside an argument is observed or drawn as a whole.
+Bind or remove the whole entry, or pass the inner container as its own argument.
 
 **Can a tuple slice be bound?** No: `@varname(y[1:2])` of a tuple throws. Bind the elements or the whole tuple.
 
