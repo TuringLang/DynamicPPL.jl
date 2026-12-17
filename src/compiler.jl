@@ -213,9 +213,7 @@ function _check_extent(node, model::Model, vn::VarName, value)
     extent === nothing && return nothing
     value isa Union{AbstractArray,Tuple} &&
         axes(value) != axes(extent) &&
-        _throw_reshaped(
-            extent, value, prefix(model.context, VarName{AbstractPPL.getsym(vn)}())
-        )
+        _throw_reshaped(extent, value, model, AbstractPPL.getsym(vn))
     _beyond(extent, vn) && _throw_beyond(extent, vn, k -> prefix(model.context, k))
     return nothing
 end
@@ -226,13 +224,15 @@ function _beyond(arg::AbstractArray, vn::VarName)
     return !checkbounds(Bool, arg, AbstractPPL.concretize_top_level(optic, arg).ix...)
 end
 _beyond(arg::Tuple, vn::VarName) = _beyond(keys(arg), vn)
-@noinline function _throw_reshaped(extent, value, name::VarName)
+@noinline function _throw_reshaped(extent, value, model::Model, sym::Symbol)
+    name = prefix(model.context, VarName{sym}())
     passed, body = map(x -> map(length, axes(x)), (extent, value))
-    throw(
-        ArgumentError(
-            "the body changed the argument `$name` from size $passed, as passed to the model, to size $body; an argument passed with `missing` entries must keep its shape, since its entries are observed by position. Keep the shape, or pass the reshaped or extended argument instead, e.g. `model(vcat($name, fill(missing, n)))`.",
-        ),
-    )
+    msg = if _allmissing(arguments(model)[sym])
+        "the body changed the argument `$name` from size $passed, as bound by `condition` or `fix`, to size $body; a bound argument must keep its shape, since its entries are matched by position. Keep the shape, or bind a value of the body's size instead."
+    else
+        "the body changed the argument `$name` from size $passed, as passed to the model, to size $body; an argument passed with `missing` entries must keep its shape, since its entries are observed by position. Keep the shape, or pass the reshaped or extended argument instead, e.g. `model(vcat($name, fill(missing, n)))`."
+    end
+    throw(ArgumentError(msg))
 end
 # `shown` maps `vn` to the name users see, with any submodel prefix.
 @noinline function _throw_beyond(arg::Union{AbstractArray,Tuple}, vn::VarName, shown)

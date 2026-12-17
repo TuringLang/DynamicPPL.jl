@@ -1408,7 +1408,7 @@ end
     @test loglikelihood(partly, rand(partly)) ≈ logpdf(Normal(), 6.0)
     # Its addresses are decided against the bound value, as against a passed one.
     for bind in (condition, fix)
-        @test_throws "must keep its shape" rand(
+        @test_throws "a bound argument must keep its shape" rand(
             bind(tilde_extended(missing), @varname(x) => [1.0])
         )
         # A binding outside the argument throws as such an address does.
