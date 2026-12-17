@@ -963,7 +963,6 @@ _as_fields(value::VarNamedTuple) = VarNamedTuple(map(_as_fields, value.data))
 function _check_binding(::Type{CF}, model::Model, new::VarNamedTuple) where {CF}
     other = CF === Fix ? model.bindings.values.conditioned : model.bindings.values.fixed
     mapreduce(&, new; init=true) do (vn, value)
-        _check_within(model, vn)
         name = _unprefixed(model, vn)
         # Only user values reach here: argument observations are markers, never `missing`.
         _hasmissing(value) && _throw_binding(
