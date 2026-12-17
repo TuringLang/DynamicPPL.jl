@@ -792,9 +792,15 @@ function generate_tilde_assume(left, right, vn)
     else
         left_top_sym
     end
+    @gensym c r v t i
     return quote
         $value, __varinfo__ = $(DynamicPPL.inherit_bindings)(
-            __model__, $(DynamicPPL.check_tilde_rhs)($right), $vn, $template, __varinfo__
+            ($c, $r, $v, $t, $i) -> $(DynamicPPL.tilde_assume!!)($c, $r, $v, $t, $i),
+            __model__,
+            $(DynamicPPL.check_tilde_rhs)($right),
+            $vn,
+            $template,
+            __varinfo__,
         )
         $expr
         $value

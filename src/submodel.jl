@@ -174,23 +174,26 @@ function tilde_assume!!(
 end
 
 """
-    inherit_bindings(parent::Model, right, vn::VarName, template, vi)
+    inherit_bindings(f, parent::Model, right, vn::VarName, template, vi)
 
-Evaluate `right` with `tilde_assume!!` after inheriting the parent's bindings.
+Evaluate `right` with `f`, which calls `tilde_assume!!`, after inheriting the parent's
+bindings.
 
 For a submodel at `vn`, apply the parent's bindings and removals below its address in
 its own names. Parent bindings cannot replace the child's bindings or argument observations.
 Evaluate inside the inheritance barrier because the resulting submodel type can depend
-on runtime bindings.
+on runtime bindings. `f` comes from the tilde-statement, so each level of nested submodels
+calls `tilde_assume!!` from a different method: Julia 1.10 widens the types of a recursive
+call made from the same method at every level.
 """
-function inherit_bindings(parent::Model, right, vn::VarName, template, vi)
+function inherit_bindings(f::F, parent::Model, right, vn::VarName, template, vi) where {F}
     inargnames(vn, parent) && _check_argument(parent, vn, template)
-    return tilde_assume!!(parent.context, right, vn, template, vi)
+    return f(parent.context, right, vn, template, vi)
 end
 # Inlined: as a call it costs each child about 15 ns more.
 @inline function inherit_bindings(
-    parent::Model, submodel::Submodel{M,AutoPrefix}, vn::VarName, template, vi
-) where {M<:Model,AutoPrefix}
+    f::F, parent::Model, submodel::Submodel{M,AutoPrefix}, vn::VarName, template, vi
+) where {F,M<:Model,AutoPrefix}
     inargnames(vn, parent) && throw(
         ArgumentError(
             "`$(prefix(parent.context, vn))`: submodel LHS cannot be an argument"
@@ -211,6 +214,7 @@ end
     inside = map(v -> _values_below(v, address), values)
     removed = map(mask -> _removals_below(mask, address), in_submodels)
     return _inherit(
+        f,
         parent,
         submodel,
         address,
@@ -227,6 +231,7 @@ end
 # splitting here keeps the submodel's type to one per case. Separate arguments, not a tuple or
 # `Vararg`, keep nested submodels inferred under Julia's recursion limit.
 function _inherit(
+    f::F,
     parent::Model,
     submodel::Submodel{M,AutoPrefix},
     address,
@@ -237,7 +242,7 @@ function _inherit(
     vn,
     template,
     vi,
-) where {M,AutoPrefix}
+) where {F,M,AutoPrefix}
     child = submodel.model
     own = child.bindings
     # Errors name the child's variables as its output does.
@@ -261,7 +266,7 @@ function _inherit(
         _merge_in_submodels(deconditioned, own.in_submodels.deconditioned),
         _merge_in_submodels(unfixed, own.in_submodels.unfixed),
     )
-    return tilde_assume!!(parent.context, to_submodel(model, AutoPrefix), vn, template, vi)
+    return f(parent.context, to_submodel(model, AutoPrefix), vn, template, vi)
 end
 
 # The parent cannot size a child's argument, so it binds or removes the argument's elements in
