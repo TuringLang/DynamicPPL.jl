@@ -90,14 +90,12 @@ that `m` leaves unbound, and `names(o)` are their `VarName`s.
   - U1: binding a name that the model cannot contain throws `ArgumentError` where the model
     can know it.
   - E1: `==`, `isequal` and `hash` agree, and `m == m′` implies `m ≃ m′`.
-  - S1: replacing `p ~ to_submodel(c)` in a parent by `p ~ to_submodel(decondition(c, vn))`
-    gives a model `≃` to `decondition(parent, prefix(vn, p))`; likewise `unfix`. The
-    parent resolves `prefix(vn, p)` against its own storage, so an index that needs the
-    shape of an argument of `c`, such as `end` or a range that must cover a whole
-    observation, needs a template there. Where `decondition(c, vn)` throws and the parent
-    resolves the name to the same storage, the parent throws when constructed or
-    evaluated. `condition` and `fix` compose so only at addresses that `c` leaves unbound:
-    a parent binding cannot replace one of the child's.
+  - S1: let a parent contain `s ~ to_submodel(c)` and bind nothing at or overlapping
+    `vn′ = AbstractPPL.prefix(vn, @varname(s))`. Replacing `c` by `decondition(c, vn)` gives
+    a model `≃` to `decondition(parent, vn′)`, which throws `ArgumentError` on reaching `s`
+    where `decondition(c, vn)` throws; likewise `unfix`. A parent binding cannot replace one
+    of the child's. The parent resolves `vn′` against its own storage, so an index that
+    needs the shape of an argument of `c`, such as `end`, needs a template there.
 
 [`DynamicPPL.TestUtils.test_model_laws`](@ref) checks these laws for a model.
 
