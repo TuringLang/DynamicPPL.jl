@@ -299,6 +299,9 @@ const GDEMO_DEFAULT = DynamicPPL.TestUtils.demo_assume_observe_literal()
             for vn in (@varname(x[[true, false]]), @varname(x[3:4]), @varname(x[[1, 4]]))
                 @test_throws "lies beyond the argument `x`" decondition(three_argument, vn)
             end
+            @test_throws "nothing there to remove" decondition(
+                three_argument, @varname(x[4])
+            )
             outside = DynamicPPL.templated_setindex!!(
                 VarNamedTuple(), 5.0, @varname(x[4]), zeros(4)
             )
@@ -1371,6 +1374,7 @@ end
     end
 end
 @model tilde_appended(x) = (x = vcat(x, 9.0); x[end] ~ Normal())
+@model tilde_bound_reshaped(x) = (x = reshape(x, 2, 2); x[1, 2] ~ Normal())
 @model tilde_nested_extended(x) = a ~ to_submodel(tilde_extended(x))
 @model function tilde_extended(x)
     x = vcat(x, missing)
@@ -1415,6 +1419,11 @@ end
         @test_throws "must keep its shape" evaluate(tilde_extended(partly))
         @test_throws "must keep its shape" evaluate(tilde_nested_extended(partly))
     end
+    # A whole binding gives the argument its shape, and the error says so.
+    rebound = condition(
+        tilde_bound_reshaped([missing, 2.0]), @varname(x) => [1.0, 2.0, 3.0, 4.0]
+    )
+    @test_throws "size (4,) as bound by `condition` or `fix`" rand(rebound)
     # A fixed entry is written into the body's value, which must keep its shape too.
     fixed_end = fix(tilde_appended(fill(missing, 2)), @varname(x[2]) => 5.0)
     @test_throws "must keep its shape" fixed_end()

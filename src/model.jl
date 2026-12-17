@@ -400,12 +400,12 @@ end
 _make_condfix_values(::Model, x::Union{NamedTuple,VarNamedTuple}) = _make_condfix_values(x)
 # A binding or removal that names a position outside an argument throws as an address beyond
 # it does, whatever its index form.
-_check_within(::Model, _) = nothing
+_check_within(::Model, ::Any; removal=false) = nothing
 function _check_within(model::Model, values::Union{AbstractDict,VarNamedTuple})
     return foreach(vn -> _check_within(model, vn), keys(values))
 end
 _check_within(model::Model, (vn, _)::Pair{<:VarName}) = _check_within(model, vn)
-function _check_within(model::Model, vn::VarName)
+function _check_within(model::Model, vn::VarName; removal=false)
     name = _unprefixed(model, vn)
     sym = AbstractPPL.getsym(name)
     haskey(arguments(model), sym) || return nothing
@@ -418,21 +418,21 @@ function _check_within(model::Model, vn::VarName)
         arg = something(extent(conditioned), extent(fixed), Some(nothing))
     end
     shown = k -> prefix(model.context, k)
-    _check_within(arg, AbstractPPL.getoptic(name), VarName{sym}(), shown, absent)
+    _check_within(arg, AbstractPPL.getoptic(name), VarName{sym}(), shown, removal, absent)
     return nothing
 end
-_check_within(value, optic, at::VarName, shown, absent) = nothing
-function _check_within(value, optic::AbstractPPL.Index, at::VarName, shown, absent)
+_check_within(value, optic, at::VarName, shown, removal, absent) = nothing
+function _check_within(value, optic::AbstractPPL.Index, at::VarName, shown, removal, absent)
     _check_entry(optic, at, shown)
     value isa Union{AbstractArray,Tuple} || return nothing
     positions = value isa Tuple ? keys(value) : value
     ix = AbstractPPL.concretize_top_level(AbstractPPL.ohead(optic), positions).ix
     checkbounds(Bool, positions, ix...) && return nothing
     name = AbstractPPL.append_optic(at, AbstractPPL.Index(ix, (;)))
-    return _throw_beyond(value, name, at, shown)
+    return _throw_beyond(value, name, at, shown; removal)
 end
 function _check_within(
-    value, optic::AbstractPPL.Property{S}, at::VarName, shown, absent
+    value, optic::AbstractPPL.Property{S}, at::VarName, shown, removal, absent
 ) where {S}
     absent || S in _fieldnames(value) || return nothing
     return _check_entry(optic, at, shown)
@@ -1002,7 +1002,7 @@ function _unbind(::Type{CF}, model::Model) where {CF<:ConditionOrFix}
 end
 # Removed names enter as bindings do, so they resolve against the same storage.
 function _unbind(::Type{CF}, model::Model, names...) where {CF<:ConditionOrFix}
-    foreach(name -> _check_within(model, name), names)
+    foreach(name -> _check_within(model, name; removal=true), names)
     given = _unblock(_make_condfix_values(model, map(_removal, names)...))
     foreach(vn -> _unprefixed(model, vn), keys(given))
     removed = _unprefix_values(given, last(extract_prefixes(model.context)))

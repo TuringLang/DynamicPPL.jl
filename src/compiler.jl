@@ -223,7 +223,7 @@ function _check_extent(node, model::Model, vn::VarName, value)
     extent === nothing && return nothing
     value isa Union{AbstractArray,Tuple} &&
         axes(value) != axes(extent) &&
-        _throw_reshaped(extent, value, model, AbstractPPL.getsym(vn))
+        _throw_reshaped(extent, value, model, AbstractPPL.getsym(vn), extent === node)
     if _beyond(extent, vn)
         sym = AbstractPPL.getsym(vn)
         name = VarName{sym}(
@@ -239,34 +239,42 @@ function _beyond(arg::AbstractArray, vn::VarName)
     return !checkbounds(Bool, arg, AbstractPPL.concretize_top_level(optic, arg).ix...)
 end
 _beyond(arg::Tuple, vn::VarName) = _beyond(keys(arg), vn)
-@noinline function _throw_reshaped(extent, value, model::Model, sym::Symbol)
+@noinline function _throw_reshaped(extent, value, model::Model, sym::Symbol, bound::Bool)
     name = prefix(model.context, VarName{sym}())
     passed, body = map(x -> map(length, axes(x)), (extent, value))
-    msg = if _allmissing(arguments(model)[sym])
-        "the body changed the argument `$name` from size $passed, as bound by `condition` or `fix`, to size $body; a bound argument must keep its shape, since its entries are matched by position. Keep the shape, or bind a value of the body's size instead."
+    msg = if bound || _allmissing(arguments(model)[sym])
+        "the argument `$name` has size $body at its tilde-statement but size $passed as bound by `condition` or `fix`; a bound argument must keep its shape, since its entries are matched by position. Keep the shape, or bind a value of the body's size instead."
     else
-        "the body changed the argument `$name` from size $passed, as passed to the model, to size $body; an argument passed with `missing` entries must keep its shape, since its entries are observed by position. Keep the shape, or pass the reshaped or extended argument instead, e.g. `model(vcat($name, fill(missing, n)))`."
+        "the argument `$name` has size $body at its tilde-statement but size $passed as passed to the model; an argument with entries to draw must keep its shape, since its entries are matched by position. Keep the shape, or pass the reshaped or extended argument instead, e.g. `model(vcat($name, fill(missing, n)))`."
     end
     throw(ArgumentError(msg))
 end
 # `name` lies outside `arg`, the value at `at`; `shown` maps an address to the name users see,
 # with any submodel prefix.
 @noinline function _throw_beyond(
-    arg::Union{AbstractArray,Tuple}, name::VarName, at::VarName, shown
+    arg::Union{AbstractArray,Tuple}, name::VarName, at::VarName, shown; removal=false
 )
     sym = AbstractPPL.getsym(at)
     root = AbstractPPL.getoptic(at) isa AbstractPPL.Iden
-    extent, eg = if arg isa AbstractVector
-        "$(length(arg)) entries", root ? ", e.g. `model(vcat($sym, fill(missing, n)))`" : ""
-    elseif arg isa Tuple
-        "$(length(arg)) entries", ""
+    extent = if arg isa AbstractArray && !(arg isa AbstractVector)
+        "size $(size(arg))"
     else
-        "size $(size(arg))", ""
+        "$(length(arg)) entries"
     end
     whose = root ? "the argument `$sym`" : "`$(shown(at))` in the argument"
+    tail = if removal
+        "there is nothing there to remove."
+    else
+        eg = if root && arg isa AbstractVector
+            ", e.g. `model(vcat($sym, fill(missing, n)))`"
+        else
+            ""
+        end
+        "a model cannot extend an argument it observes. Pass the extended argument instead, with `missing` where values should be drawn$eg."
+    end
     throw(
         ArgumentError(
-            "`$(shown(name))` lies beyond $whose passed to the model, which has $extent; a model cannot extend an argument it observes. Pass the extended argument instead, with `missing` where values should be drawn$eg.",
+            "`$(shown(name))` lies beyond $whose passed to the model, which has $extent; $tail",
         ),
     )
 end
