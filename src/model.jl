@@ -417,7 +417,8 @@ function _check_within(model::Model, vn::VarName; removal=false)
         extent(values) = _extent(_node_at(values, VarName{sym}()))
         arg = something(extent(conditioned), extent(fixed), Some(nothing))
     end
-    shown = k -> prefix(model.context, k)
+    (; context) = model
+    shown = k -> prefix(context, k)
     _check_within(arg, AbstractPPL.getoptic(name), VarName{sym}(), shown, removal, absent)
     return nothing
 end
