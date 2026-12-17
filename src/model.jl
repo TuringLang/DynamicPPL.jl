@@ -437,7 +437,13 @@ end
 function _check_within(
     value, optic::AbstractPPL.Property{S}, at::VarName, shown, removal, absent
 ) where {S}
-    absent || S in _fieldnames(value) || return nothing
+    if !absent && !(S in _fieldnames(value))
+        removal && return nothing
+        _throw_binding(
+            shown(AbstractPPL.append_optic(at, AbstractPPL.ohead(optic))),
+            " names no entry of the argument `$(shown(at))`; an argument is bound only whole, by a top-level entry or by a field.",
+        )
+    end
     return _check_entry(optic, at, shown)
 end
 # An argument is bound and removed only by whole entries, so each container inside it stays
@@ -955,6 +961,7 @@ _as_fields(value::VarNamedTuple) = VarNamedTuple(map(_as_fields, value.data))
 function _check_binding(::Type{CF}, model::Model, new::VarNamedTuple) where {CF}
     other = CF === Fix ? model.bindings.values.conditioned : model.bindings.values.fixed
     mapreduce(&, new; init=true) do (vn, value)
+        _check_within(model, vn)
         name = _unprefixed(model, vn)
         # Only user values reach here: argument observations are markers, never `missing`.
         _hasmissing(value) && _throw_binding(

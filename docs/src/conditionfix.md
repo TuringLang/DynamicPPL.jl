@@ -256,7 +256,8 @@ Use [`decondition`](@ref) and [`unfix`](@ref) to make bound variables latent aga
 
 *Covariates*, model arguments that the body only reads and never places on the left-hand side of `~`, cannot be bound; `x` in `linear_regression` is one.
 A binding or removal of an argument's position outside the value passed, or below one of its top-level entries, throws.
-Other names are not checked against the model: a binding of a name no tilde-statement reaches, such as a misspelt variable or a field an argument lacks, is kept and has no effect.
+Binding a field name an argument lacks throws an `ArgumentError`; removing one is a no-op.
+Other names are not checked against the model: a binding of a name no tilde-statement reaches, such as a misspelt variable, is kept and has no effect.
 
 Bindings of an argument apply before the model body runs: the body sees a copy of the argument with the bound values written in, and the caller's argument is not changed.
 A tilde-statement on an observed argument uses the value the body holds at that point, so after `y = 2 .* y` a conditioned `y[1]` observes twice its bound value.

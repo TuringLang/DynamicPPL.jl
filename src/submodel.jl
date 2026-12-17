@@ -278,7 +278,7 @@ function _shaped(model::Model, values::VarNamedTuple, absolute, removal=Val(fals
         sym = AbstractPPL.getsym(vn)
         haskey(values.data, sym) || return values
         node = values.data[sym]
-        _check_entries(node, arg, vn, absolute)
+        _check_entries(node, arg, vn, absolute, removal)
         return setindex!!(values, _shaped(node, arg, vn, absolute, removal), vn)
     end
 end
@@ -331,16 +331,21 @@ function _shaped(
 end
 
 # A parent's bindings and removals reach a child's argument only by whole entries too.
-_check_entries(node, arg, vn::VarName, absolute) = nothing
-function _check_entries(node::VarNamedTuples.PartialArray, arg, vn::VarName, absolute)
+_check_entries(node, arg, vn::VarName, absolute, removal) = nothing
+function _check_entries(
+    node::VarNamedTuples.PartialArray, arg, vn::VarName, absolute, removal
+)
     for i in CartesianIndices(node.mask)
         node.mask[i] && node.data[i] isa VarNamedTuples._PartialNode || continue
         entry = AbstractPPL.append_optic(vn, AbstractPPL.Index(Tuple(i), (;)))
         _throw_inside(entry, absolute)
     end
 end
-function _check_entries(node::VarNamedTuple, arg, vn::VarName, absolute)
+function _check_entries(
+    node::VarNamedTuple, arg, vn::VarName, absolute, ::Val{removal}
+) where {removal}
     for k in keys(node.data)
+        _check_within(arg, AbstractPPL.Property{k}(), vn, absolute, removal, _isabsent(arg))
         node.data[k] isa VarNamedTuples._PartialNode || continue
         _isabsent(arg) || k in _fieldnames(arg) || continue
         entry = AbstractPPL.append_optic(vn, AbstractPPL.Property{k}())

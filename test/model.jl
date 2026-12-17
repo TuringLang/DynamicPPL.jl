@@ -1477,6 +1477,9 @@ end
 @model doubled(y) = (y = 2 .* y; y ~ MvNormal(zeros(2), I))
 @model doubled_entries(y) = (y = 2 .* y; y[1] ~ Normal(); y[2] ~ Normal())
 @testset "argument bindings reach the body like passed data" begin
+    @test_throws "`y.parent` names no entry of the argument `y`" condition(
+        doubled_entries(view([1.0, missing], 1:2)), @varname(y.parent) => [9.0, 9.0]
+    )
     for y in ([1.0, 2.0], missing)
         whole = condition(doubled(y), @varname(y) => [3.0, 4.0])
         @test loglikelihood(whole, (;)) ≈ logpdf(MvNormal(zeros(2), I), [6.0, 8.0])
