@@ -214,7 +214,13 @@ function _check_extent(node, model::Model, vn::VarName, value)
     value isa Union{AbstractArray,Tuple} &&
         axes(value) != axes(extent) &&
         _throw_reshaped(extent, value, model, AbstractPPL.getsym(vn))
-    _beyond(extent, vn) && _throw_beyond(extent, vn, k -> prefix(model.context, k))
+    if _beyond(extent, vn)
+        sym = AbstractPPL.getsym(vn)
+        name = VarName{sym}(
+            AbstractPPL.concretize_top_level(AbstractPPL.getoptic(vn), extent)
+        )
+        _throw_beyond(extent, name, VarName{sym}(), k -> prefix(model.context, k))
+    end
     return nothing
 end
 # TODO: only the top-level index is checked, so a nested argument can still grow.
@@ -234,10 +240,12 @@ _beyond(arg::Tuple, vn::VarName) = _beyond(keys(arg), vn)
     end
     throw(ArgumentError(msg))
 end
-# `shown` maps `vn` to the name users see, with any submodel prefix.
-@noinline function _throw_beyond(arg::Union{AbstractArray,Tuple}, vn::VarName, shown)
-    sym = AbstractPPL.getsym(vn)
-    vn = VarName{sym}(AbstractPPL.concretize_top_level(AbstractPPL.getoptic(vn), arg))
+# `name` lies outside `arg`, the value at `at`; `shown` maps an address to the name users see,
+# with any submodel prefix.
+@noinline function _throw_beyond(
+    arg::Union{AbstractArray,Tuple}, name::VarName, at::VarName, shown
+)
+    sym = AbstractPPL.getsym(at)
     extent, eg = if arg isa AbstractVector
         "$(length(arg)) entries", ", e.g. `model(vcat($sym, fill(missing, n)))`"
     elseif arg isa Tuple
@@ -247,7 +255,7 @@ end
     end
     throw(
         ArgumentError(
-            "`$(shown(vn))` lies beyond the argument `$sym` passed to the model, which has $extent; a model cannot extend an argument it observes. Pass the extended argument instead, with `missing` where values should be drawn$eg.",
+            "`$(shown(name))` lies beyond the argument `$sym` passed to the model, which has $extent; a model cannot extend an argument it observes. Pass the extended argument instead, with `missing` where values should be drawn$eg.",
         ),
     )
 end

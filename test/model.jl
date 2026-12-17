@@ -310,7 +310,19 @@ const GDEMO_DEFAULT = DynamicPPL.TestUtils.demo_assume_observe_literal()
             masked = decondition(three_argument, @varname(x[[true, false, true]]))
             @test Set(keys(rand(masked))) ==
                 Set([@varname(m), @varname(x[1]), @varname(x[3])])
-            @test_throws BoundsError decondition(three_argument, @varname(x[[true, false]]))
+            # Every index form outside the argument throws as an integer one does.
+            for vn in (@varname(x[[true, false]]), @varname(x[3:4]), @varname(x[[1, 4]]))
+                @test_throws "lies beyond the argument `x`" decondition(three_argument, vn)
+            end
+            outside = DynamicPPL.templated_setindex!!(
+                VarNamedTuple(), 5.0, @varname(x[4]), zeros(4)
+            )
+            @test_throws "`x[4]` lies beyond" condition(three_argument, outside)
+            covered = condition(demo_argument(missing), @varname(x) => [1.0, 2.0])
+            @test_throws "`x[3]` lies beyond" fix(covered, @varname(x[3]) => 5.0)
+            # An empty splat is absent, as `missing` is, so it takes the binding's size.
+            @model splat_argument(x...) = (x[1] ~ Normal())
+            @test condition(splat_argument(), @varname(x[1]) => 1.0) isa Model
             @model function matrix_argument(x)
                 for i in axes(x, 1), j in axes(x, 2)
                     x[i, j] ~ Normal()

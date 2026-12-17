@@ -398,22 +398,39 @@ function _make_condfix_values(model::Model, values...)
     return _add_values(model, VarNamedTuple(), values, template)
 end
 _make_condfix_values(::Model, x::Union{NamedTuple,VarNamedTuple}) = _make_condfix_values(x)
-# A binding or removal that names by integer indices a position outside an argument throws as
-# an address beyond it does. Other index forms keep Julia's checks.
+# A binding or removal that names a position outside an argument throws as an address beyond
+# it does, whatever its index form.
 _check_within(::Model, _) = nothing
-function _check_within(model::Model, values::AbstractDict)
-    return foreach(p -> _check_within(model, p), values)
+function _check_within(model::Model, values::Union{AbstractDict,VarNamedTuple})
+    return foreach(vn -> _check_within(model, vn), keys(values))
 end
 _check_within(model::Model, (vn, _)::Pair{<:VarName}) = _check_within(model, vn)
 function _check_within(model::Model, vn::VarName)
     name = _unprefixed(model, vn)
-    arg = get(arguments(model), AbstractPPL.getsym(name), nothing)
-    optic = AbstractPPL.getoptic(name)
-    arg isa Union{AbstractArray,Tuple} && optic isa AbstractPPL.Index || return nothing
-    ix = AbstractPPL.concretize_top_level(optic, arg).ix
-    all(i -> i isa Integer, ix) &&
-        _beyond(arg, name) &&
-        _throw_beyond(arg, name, k -> prefix(model.context, k))
+    sym = AbstractPPL.getsym(name)
+    haskey(arguments(model), sym) || return nothing
+    arg = arguments(model)[sym]
+    if _isabsent(arg)
+        # An absent argument takes its positions from a binding with a known extent.
+        (; conditioned, fixed) = model.bindings.values
+        extent(values) = _extent(_node_at(values, VarName{sym}()))
+        arg = something(extent(conditioned), extent(fixed), Some(nothing))
+    end
+    shown = k -> prefix(model.context, k)
+    _check_within(arg, AbstractPPL.getoptic(name), VarName{sym}(), shown)
+    return nothing
+end
+_check_within(value, optic, at::VarName, shown) = nothing
+function _check_within(
+    value::Union{AbstractArray,Tuple}, optic::AbstractPPL.Index, at::VarName, shown
+)
+    positions = value isa Tuple ? keys(value) : value
+    ix =
+        AbstractPPL.concretize_top_level(
+            AbstractPPL.Index(optic.ix, optic.kw), positions
+        ).ix
+    name = AbstractPPL.append_optic(at, AbstractPPL.Index(ix, (;)))
+    checkbounds(Bool, positions, ix...) || _throw_beyond(value, name, at, shown)
     return nothing
 end
 _make_condfix_values(values::NamedTuple) = VarNamedTuple(values)
