@@ -224,7 +224,7 @@ end
 
 # setindex!! for PartialArray storage that never reads unassigned non-isbits entries.
 function _setindex_partial_array_data!!(data, mask, value, inds...; kw...)
-    if !isbitstype(eltype(data))
+    if !isempty(kw) || !isbitstype(eltype(data))
         value_type = if value isa AbstractArray && _is_multiindex(data, inds...; kw...)
             eltype(value)
         else

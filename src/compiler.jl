@@ -235,7 +235,7 @@ function _check_extent(node, model::Model, vn::VarName, value)
 end
 function _beyond(arg::AbstractArray, vn::VarName)
     optic = AbstractPPL.getoptic(vn)
-    optic isa AbstractPPL.Index || return false
+    optic isa AbstractPPL.Index && isempty(optic.kw) || return false
     return !checkbounds(Bool, arg, AbstractPPL.concretize_top_level(optic, arg).ix...)
 end
 _beyond(arg::Tuple, vn::VarName) = _beyond(keys(arg), vn)

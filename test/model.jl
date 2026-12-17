@@ -10,6 +10,7 @@ using Distributions
 using DynamicPPL
 using LinearAlgebra: I, Cholesky
 using ComponentArrays: ComponentVector
+using DimensionalData: DimensionalData as DD
 using MCMCChains: MCMCChains
 using Random: Random, Xoshiro
 using StableRNGs: StableRNG
@@ -415,6 +416,33 @@ const GDEMO_DEFAULT = DynamicPPL.TestUtils.demo_assume_observe_literal()
             )
             beyond = decondition(whole, @varname(a.x[4]))
             @test_throws "`a.x[4]` lies beyond the argument `x`" rand(beyond)
+            for bind in (condition, fix)
+                @test_throws "`a.x[0]` lies outside one-based storage" bind(
+                    whole, @varname(a.x[0]) => 1.0
+                )
+            end
+            for remove in (decondition, unfix)
+                @test_throws "`a.x[0]` lies outside one-based storage" remove(
+                    whole, @varname(a.x[0])
+                )
+            end
+            @model function dimensional_argument(x)
+                x = collect(x)
+                for i in eachindex(x)
+                    x[i] ~ Normal()
+                end
+                return x
+            end
+            dimensional = dimensional_argument(DD.DimArray([1.0, 2.0, 3.0], DD.X(1:3)))
+            removed = decondition(dimensional, @varname(x[X=2]))
+            @test keys(rand(Xoshiro(1), removed)) == [@varname(x[2])]
+            @test [DynamicPPL.hasconditioned(removed, @varname(x[X=i])) for i in 1:3] == [true, false, true]
+            for bind in (condition, fix)
+                @test bind(removed, @varname(x[X=2]) => 5.0)() == [1.0, 5.0, 3.0]
+            end
+            @model dimensional_draw(x) = x[X=2] ~ Normal()
+            removed = decondition(dimensional_draw(dimensional.args.x), @varname(x[X=2]))
+            @test keys(rand(Xoshiro(1), removed)) == [@varname(x[2])]
             # A removal naming no field of the argument removes nothing, also from a parent.
             @test keys(rand(decondition(argmodel, @varname(x.a)))) == [@varname(m)]
             @test keys(rand(decondition(whole, @varname(a.x.q)))) == keys(θ)

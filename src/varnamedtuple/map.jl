@@ -588,7 +588,7 @@ end
 function _overlaps(pa::PartialArray, optic::AbstractPPL.Index)
     _check_index_form(pa, optic.ix, nothing; colon=true)
     coptic = AbstractPPL.concretize_top_level(optic, pa.data)
-    ix = _within_extent(pa.mask, coptic.ix)
+    ix = isempty(coptic.kw) ? _within_extent(pa.mask, coptic.ix) : coptic.ix
     ix === nothing && return false
     # Views resolve selectors and component ranges, which `LinearIndices` does not.
     mask = view(pa.mask, ix...; coptic.kw...)
@@ -636,7 +636,7 @@ end
 function _covers(pa::PartialArray, optic::AbstractPPL.Index)
     _check_index_form(pa, optic.ix, nothing; colon=true)
     coptic = AbstractPPL.concretize_top_level(optic, pa.data)
-    checkbounds(Bool, pa.mask, coptic.ix...) || return false
+    isempty(coptic.kw) && !checkbounds(Bool, pa.mask, coptic.ix...) && return false
     mask = view(pa.mask, coptic.ix...; coptic.kw...)
     data = view(pa.data, coptic.ix...; coptic.kw...)
     return all(i -> mask[i] && _covers(data[i], coptic.child), eachindex(mask, data))

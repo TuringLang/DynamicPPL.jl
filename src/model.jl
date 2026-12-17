@@ -426,11 +426,12 @@ end
 _check_within(value, optic, at::VarName, shown, removal, absent) = nothing
 function _check_within(value, optic::AbstractPPL.Index, at::VarName, shown, removal, absent)
     _check_entry(optic, at, shown)
+    isempty(optic.kw) || return nothing
     value isa Union{AbstractArray,Tuple} || return nothing
     positions = value isa Tuple ? keys(value) : value
-    ix = AbstractPPL.concretize_top_level(AbstractPPL.ohead(optic), positions).ix
-    checkbounds(Bool, positions, ix...) && return nothing
-    name = AbstractPPL.append_optic(at, AbstractPPL.Index(ix, (;)))
+    head = AbstractPPL.concretize_top_level(AbstractPPL.ohead(optic), positions)
+    checkbounds(Bool, positions, head.ix...) && return nothing
+    name = AbstractPPL.append_optic(at, head)
     return _throw_beyond(value, name, at, shown; removal)
 end
 function _check_within(
@@ -1152,6 +1153,7 @@ function _add_values(model, vnt, (vn, value)::Pair{<:VarName}, template)
                 "template with `@of`, or name the positions instead",
             ),
         )
+    _check_binding_indices(root_template, AbstractPPL.getoptic(vn), vn)
     # An argument array sets the precision, as its markers may be the template.
     T = if arg isa AbstractArray
         _eltype(arg, AbstractPPL.getoptic(name))
@@ -1164,6 +1166,28 @@ function _add_values(model, vnt, (vn, value)::Pair{<:VarName}, template)
         ArgumentError("`$vn`: $(repr(value)) is not exactly representable in its storage"),
     )
     return new
+end
+
+_check_binding_indices(template, ::AbstractPPL.Iden, vn) = nothing
+function _check_binding_indices(template, optic::AbstractPPL.Property{S}, vn) where {S}
+    optic.child isa AbstractPPL.Iden && return nothing
+    child = VarNamedTuples.SharedGetProperty{S}()(template)
+    return _check_binding_indices(child, optic.child, vn)
+end
+function _check_binding_indices(template, optic::AbstractPPL.Index, vn)
+    if template isa NoTemplate
+        sizes = VarNamedTuples.get_maximum_size_from_indices(optic.ix...; optic.kw...)
+        positions = CartesianIndices(map(Base.OneTo, sizes))
+        checkbounds(Bool, positions, optic.ix...) || throw(
+            ArgumentError(
+                "`$vn` lies outside one-based storage; pass an `@of`/`of` template for other axes",
+            ),
+        )
+    end
+    optic.child isa AbstractPPL.Iden && return nothing
+    head = AbstractPPL.concretize_top_level(AbstractPPL.ohead(optic), template)
+    child = VarNamedTuples.index_template(template, head)
+    return _check_binding_indices(child, optic.child, vn)
 end
 
 # Storage for the root of `vn`, in the order the docstring of `_make_condfix_values` gives.
