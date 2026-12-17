@@ -410,7 +410,7 @@ A conditioned local variable, by contrast, takes its bound value at the tilde-st
 Its entries are matched to tilde-statements by position, so once the body reshapes, extends, filters or shortens it, a tilde-statement that draws one of its entries, or finds `missing` at an observed one, throws.
 To forecast, pass the extended argument, with `missing` where values should be drawn, as in `model(vcat(y, fill(missing, n)))`.
 Four cases are not checked, because checking them would cost valid tilde-statements: data observed through an index valid for the passed shape, such as `x[end]` after the body shortens `x`; data the body appends to a fully observed argument, which is observed; entries the body appends to an argument passed wholly as `missing` and left unbound, which are drawn if the body appends before its first tilde-statement and otherwise throw a `BoundsError`; and data the body appends inside an entry passed wholly as `missing`, which is drawn.
-Any such removal preserves the passed shape, including removal of a stored value, the whole argument, or all bindings in a role; an entry bound by `fix` is checked where it is written.
+This holds after any removal, including of a stored value, of the whole argument, and by `decondition(m)` or `unfix(m)`; an entry bound by `fix` is checked where it is written.
 Only an argument's top level is checked: a container inside it may hold `missing` only if it holds nothing else, and with the rule for bindings above it is observed or drawn as a whole.
 
 **Can a record be bound field by field?** Yes, when each field has its own tilde-statement: `condition(m, @varname(r.a) => 1.0)` binds one field and leaves the rest to the argument or to the model.
