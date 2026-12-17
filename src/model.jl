@@ -426,6 +426,9 @@ end
 _check_within(value, optic, at::VarName, shown, removal, absent) = nothing
 function _check_within(value, optic::AbstractPPL.Index, at::VarName, shown, removal, absent)
     _check_entry(optic, at, shown)
+    value isa Tuple && VarNamedTuples._tuple_index(
+        optic, value, shown(AbstractPPL.append_optic(at, optic))
+    )
     isempty(optic.kw) || return nothing
     value isa Union{AbstractArray,Tuple} || return nothing
     positions = value isa Tuple ? keys(value) : value

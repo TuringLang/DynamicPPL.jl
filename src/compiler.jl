@@ -191,8 +191,6 @@ end
     extent === nothing || !_beyond(extent, vn) || return false
     return overlaps(values, vn) && _covers_record(values, model, vn)
 end
-# Runs on the latent path, which has the body's value of the argument, so a changed shape is
-# reported before an address beyond it or "partly bound".
 @noinline function _check_argument(model::Model, vn::VarName, value)
     # TODO: data observed through an index valid for the passed shape, e.g. `y[end]`, is
     # unchecked.
@@ -702,9 +700,6 @@ function _observed_argument(
 end
 # Roles are fixed at construction: an address where the passed value held data is observed,
 # so a body that sets it to `missing` (`y[2] = missing` before `y[2] ~ D`) makes this throw.
-# A body that changes the argument's shape, e.g. `y = vcat(y, missing)`, throws as such
-# instead, asking for the extended argument. The shape is checked only once the body's value
-# is `missing`, so observing data costs nothing extra.
 @noinline function _throw_observed_missing(model::Model, vn::VarName, whole)
     sym = AbstractPPL.getsym(vn)
     node = _node_at(model.bindings.values.conditioned, VarName{sym}())

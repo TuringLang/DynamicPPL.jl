@@ -409,7 +409,7 @@ A conditioned local variable, by contrast, takes its bound value at the tilde-st
 **Can the body change an argument's shape?** Not for an argument passed with `missing` entries, one bound by `condition` or `fix`, or one after any removal by `decondition` or `unfix`.
 Its entries are matched to tilde-statements by position, so once the body reshapes, extends, filters or shortens it, a tilde-statement that draws one of its entries, or finds `missing` at an observed one, throws.
 To forecast, pass the extended argument, with `missing` where values should be drawn, as in `model(vcat(y, fill(missing, n)))`.
-Three cases are not checked, because checking them would cost valid tilde-statements: data observed through an index valid for the passed shape, such as `x[end]` after the body shortens `x`; data the body appends to a fully observed argument, which is observed; and entries the body appends to an argument passed wholly as `missing` and left unbound, which are drawn if the body appends before its first tilde-statement and otherwise throw a `BoundsError`.
+Four cases are not checked, because checking them would cost valid tilde-statements: data observed through an index valid for the passed shape, such as `x[end]` after the body shortens `x`; data the body appends to a fully observed argument, which is observed; entries the body appends to an argument passed wholly as `missing` and left unbound, which are drawn if the body appends before its first tilde-statement and otherwise throw a `BoundsError`; and data the body appends inside an entry passed wholly as `missing`, which is drawn.
 Any such removal preserves the passed shape, including removal of a stored value, the whole argument, or all bindings in a role; an entry bound by `fix` is checked where it is written.
 Only an argument's top level is checked: a container inside it may hold `missing` only if it holds nothing else, and with the rule for bindings above it is observed or drawn as a whole.
 
@@ -421,7 +421,7 @@ For an argument made latent with `decondition`, rebinding the record field by fi
 An address below such an entry, such as `y[1][2]` or `y.a[1]`, throws, so each container inside an argument is observed or drawn as a whole.
 Bind or remove the whole entry, or pass the inner container as its own argument.
 
-**Can a tuple slice be bound?** No: `@varname(y[1:2])` of a tuple throws. Bind the elements or the whole tuple.
+**Can a tuple slice be bound?** Directly binding `@varname(y[1:2])` of a tuple throws; bind the elements or the whole tuple. Through a parent, `@varname(a.y[1:2])` binds both tuple entries.
 
 ## Migration from 0.42
 
