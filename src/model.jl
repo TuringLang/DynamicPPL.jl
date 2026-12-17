@@ -1299,6 +1299,7 @@ end
 function _set_observed!!(vnt, x, vn)
     _allmissing(x) && return vnt
     _anymissing(x) || return templated_setindex!!(vnt, FromArgument(), vn, x)
+    x isa AbstractDict && _throw_dict_missing(vn)
     for (k, e) in _entries(x)
         _anymissing(e) && !_allmissing(e) && _throw_nested_missing(vn, k)
     end
@@ -1319,6 +1320,13 @@ end
     throw(
         ArgumentError(
             "the argument `$vn` holds `missing` inside its entry `$entry`, which also holds data; `missing` may appear only at an argument's top level, as an entry that is `missing` or holds only `missing`. Pass `$entry` as its own argument, or flatten the argument.",
+        ),
+    )
+end
+@noinline function _throw_dict_missing(vn::VarName)
+    throw(
+        ArgumentError(
+            "the argument `$vn` is a dictionary holding `missing`; a dictionary argument is observed whole, so it cannot hold `missing`. Pass a `NamedTuple`, or pass the missing entries as their own arguments.",
         ),
     )
 end
@@ -1527,6 +1535,7 @@ function _anymissing(x)
 end
 # The entries that an address can reach inside `x`, as `key => value` pairs.
 _entries(x::Union{AbstractArray,Tuple}) = pairs(x)
+_entries(x::AbstractDict) = pairs(x)
 _entries(x) = (k => getproperty(x, k) for k in _fieldnames(x))
 # The fields an address can name in `x`; arrays and tuples are addressed by position.
 _fieldnames(x) = propertynames(x)

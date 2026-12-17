@@ -1309,6 +1309,7 @@ end
         c.x[i] ~ Normal()
     end
 end
+@model copy_dict(d) = (d[:a] ~ Normal())
 @model function copy_tuple(t)
     for i in eachindex(t[1])
         t[1][i] ~ Normal()
@@ -1342,6 +1343,8 @@ end
     # An entry holding both data and `missing` is rejected when the model is built.
     @test_throws "holds `missing` inside its entry `c.x`" copy_field((x=data(),))
     @test_throws "holds `missing` inside its entry `t[1]`" copy_tuple((data(), 2.0))
+    @test_throws "is a dictionary holding `missing`" copy_dict(Dict(:a => missing))
+    @test copy_dict(Dict{Symbol,Any}(:a => 1.0))() == 1.0
     # A `missing` field of a mutable struct stays latent across evaluations.
     mutable_model = copy_mutable(CopyMutable(missing))
     @test Set(keys(rand(mutable_model))) == Set([@varname(s.x), @varname(a)])
