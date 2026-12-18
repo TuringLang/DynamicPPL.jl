@@ -281,14 +281,24 @@ A binding cannot hold `missing` or `nothing`; bind only the parts to observe, an
 [`decondition`](@ref) to make a conditioned part latent again.
 
 However, note that in this case each element of the multivariate random variable must be on
-its own tilde-statement. In other words, if we write `m ~ MvNormal(...)`, then we cannot
-condition on only `m[1]`. Attempting to do so may abort model evaluation with an unrelated
-`DimensionMismatch`, or the conditioning may be silently ignored, with `m` sampled afresh.
-(In principle, for some distributions this can be possible, specifically when the
-distribution can be factorised into independent components, like an MvNormal with a
-diagonal covariance matrix. However, this is not currently implemented.)
+its own tilde-statement. In other words, if we write `m ~ MvNormal(...)`, then conditioning
+on only `m[1]` throws an `ArgumentError` when the tilde-statement runs. (In principle, for
+some distributions this can be possible, specifically when the distribution can be
+factorised into independent components, like an MvNormal with a diagonal covariance matrix.
+However, this is not currently implemented.)
 
 ```jldoctest condition
+julia> @model demo_joint() = m ~ product_distribution([Normal(), Normal()]);
+
+julia> first_only = @vnt begin
+           @template m = zeros(2)
+           m[1] := 1.0
+       end;
+
+julia> condition(demo_joint(), first_only)()
+ERROR: ArgumentError: `m` is partly bound: one tilde-statement cannot mix bound and latent positions
+[...]
+
 julia> @model function demo_mv(::Type{TV}=Float64) where {TV}
            m = Vector{TV}(undef, 2)
            m[1] ~ Normal()
@@ -298,6 +308,9 @@ julia> @model function demo_mv(::Type{TV}=Float64) where {TV}
 demo_mv (generic function with 3 methods)
 
 julia> model = demo_mv();
+
+julia> condition(model, first_only)()[1]
+1.0
 ```
 
 Intuitively one might also expect to be able to write `model | (m[2] = 1.0, )`. You cannot
@@ -1303,30 +1316,28 @@ VarNamedTuples._haskey_optic(::FromArgument, ::AbstractPPL.Property) = true
 
 # Argument observations are decided per entry at construction. An absent argument
 # (`missing`, `()`, `(;)`) is latent. When `_missing_in_type` rules out `missing` from the
-# type alone, as for numbers and concretely typed containers without `Missing`, or the value
-# holds none, the argument is observed whole, as one `FromArgument()` marker that matches
-# every address. Otherwise each top-level entry from `_entries` (arrays, tuples and
-# `NamedTuple`s by `pairs`, other structs by `propertynames`) that is neither `missing` nor
-# a container of only `missing` (`_allmissing`) gets a marker at an address built from its
-# key by `_child_optic`; an entry holding both data and `missing` throws, since the shape
-# rule reaches only the top level. To support another container, add an `_entries` method
-# returning one `key => value` pair per entry a tilde-statement can address, and a
-# `_child_optic` method for a new key type. The tilde-statement and `VarNamedTuple` must
-# accept those addresses too, which is why a `Dict` argument with `missing` entries is
-# unsupported; structs are assumed to expose the addressed fields as `propertynames`. If
-# arguments stop accepting `missing` entries, every observed argument is one marker, and
-# `_set_observed!!`, `_entries` and `_child_optic` can go; marker arrays remain for
-# elementwise `decondition`. At a tilde-statement, `_isbound` reads these markers. A marked
-# address is observed, and a body that sets it to `missing` throws. An unmarked address
-# inside the passed extent, passed as `missing` or removed by `decondition`, is drawn, even
-# where the body assigns data. Where such an address is drawn, the body's value must keep
-# the passed top-level axes and the address must lie within them, so forecasting passes the
-# extended argument (`vcat(y, fill(missing, n))`). A fully observed argument's extent is
-# checked only where the body holds `missing`, so data the body appends to it is observed.
-# An argument passed wholly as `missing` has no markers, and checking it would cost every
-# latent tilde-statement, so entries the body appends to it are drawn. An address over
-# marked and unmarked entries at once, such as `y[1:2]` for `y = [1.0, missing]`, throws
-# "partly bound". A fixed argument entry is checked as a drawn one.
+# type alone, or the value holds none, the argument is observed whole, as one
+# `FromArgument()` marker that matches every address. Otherwise each top-level entry from
+# `_entries` that is neither `missing` nor all `missing` (`_allmissing`) gets a marker at the
+# address `_child_optic` builds from its key; an entry holding both data and `missing`
+# throws, since the shape rule reaches only the top level.
+#
+# To support another container, add an `_entries` method returning one `key => value` pair
+# per addressable entry, and a `_child_optic` method for a new key type. The tilde-statement
+# and `VarNamedTuple` must accept those addresses too, which is why a `Dict` argument with
+# `missing` entries is unsupported; structs expose addressed fields as `propertynames`. If
+# arguments stop accepting `missing` entries, `_set_observed!!`, `_entries` and
+# `_child_optic` can go; marker arrays remain for elementwise `decondition`.
+#
+# At a tilde-statement, `_isbound` reads these markers. A marked address is observed, and a
+# body that sets it to `missing` throws. An unmarked address inside the passed extent, passed
+# as `missing` or removed by `decondition`, is drawn, even where the body assigns data; the
+# body's value must then keep the passed top-level axes, and the address lie within them. A
+# fully observed argument's extent is checked only where the body holds `missing`, so data
+# appended to it is observed. An argument passed wholly as `missing` has no markers, and
+# checking it would cost every latent tilde-statement, so entries appended to it are drawn.
+# An address over marked and unmarked entries, such as `y[1:2]` for `y = [1.0, missing]`,
+# throws "partly bound". A fixed argument entry is checked as a drawn one.
 function _argument_observations(model::Model)
     vnt = VarNamedTuple()
     for sym in args_on_lhs(model)
@@ -1768,9 +1779,11 @@ end
     prepare_model_argument(model::Model, name::VarName, value)
 
 Return the value of the argument `name` that the model body sees: `value` itself when it is
-observed whole, or a copy holding the conditioned and fixed values of `model` at `name`, so
-that evaluation never writes into the caller's argument. A `value` other than the model's
-own argument is already a copy, and is written into.
+observed whole, the bound value itself when `name` is bound whole, and otherwise a copy of
+`value` holding the partial bindings of `model` at `name`, so that evaluation never writes
+into the caller's argument. A `missing` `value` takes storage from the bindings instead, or
+stays `missing` when they give none. A `value` other than the model's own argument is
+already a copy, and is written into.
 """
 function prepare_model_argument(model::Model, name::VarName, value)
     # Argument bindings enter the body like passed data, so code before a tilde-statement sees

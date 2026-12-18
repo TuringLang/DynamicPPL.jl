@@ -88,7 +88,7 @@ An argument may hold `missing` only at its top level. A nested container mixing 
 
 `condition`, `fix`, `decondition` and `unfix` address an argument only whole, by a top-level entry (`y[3]`, `y[2:3]`) or by a field (`y.a`). An address below an entry (`y[1][2]`), a positional index outside the argument, or a property naming no entry (`y.zzz`) throws an `ArgumentError`. Removing such a property is a no-op. See [binding rules](docs/src/conditionfix.md#binding-rules).
 
-`condition` and `fix` throw for a value containing `missing` or `nothing`; use `decondition` or `unfix` to make a variable latent. Bindings of a covariate, an argument never on the left of `~`, throw. On a prefixed model, bindings take absolute names, such as `@varname(p.y)`.
+`condition` and `fix` throw for a value containing `missing` or `nothing`; use `decondition` or `unfix` to make a variable latent. Bindings of a covariate, an argument never on the left of `~`, throw. On a prefixed model, a relative name, previously ignored, now throws; use the absolute name, such as `@varname(p.y)`.
 
 A binding that overlaps one in the other role, including an argument observation, throws; previously the fixed value was used. `decondition` first: `fix(decondition(f(data), @varname(x)); x=w)`. An address given twice in one call also throws. See [binding rules](docs/src/conditionfix.md#binding-rules).
 

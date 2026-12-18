@@ -13,13 +13,13 @@ The final section describes how to update code written for DynamicPPL 0.42.
 
 ## Missing data at a glance
 
-In a model argument, `missing` marks a value you do not have: the model draws it instead of observing it. It is the only such marker. Draws go into a copy of each argument that can hold `missing`, so the data you pass in is not changed, except through a local alias such as `y = data.y` (see [Missing data](@ref)).
+In a model argument, `missing` marks a value you do not have: the model draws it instead of observing it. Draws go into a copy of each argument that can hold `missing`, so the data you pass in is not changed, except through a local alias such as `y = data.y` (see [Missing data](@ref)).
 
-An argument passed as `missing`, or as an empty tuple or record such as an empty splat, is drawn at each of its tilde-statements unless bound, even if the body rebinds it. The body can therefore allocate storage for the draws, as in `x === missing && (x = Vector{Float64}(undef, n))`. The rules below apply to every other argument.
+An argument passed as `missing`, or as an empty `Tuple` or `NamedTuple` such as an empty splat, is drawn at each of its tilde-statements unless bound, even if the body rebinds it. The body can therefore allocate storage for the draws, as in `x === missing && (x = Vector{Float64}(undef, n))`. The rules below apply to every other argument.
 
 **Arguments, scalar tilde-statements** such as `y ~ Normal()`, `y[i] ~ Normal()` or `r.a ~ Normal()`:
 
-  - If the value passed at the variable's address is `missing`, the variable is drawn; otherwise it is observed. The model records this when it is constructed, so a body that rebinds an argument, as in `y = reverse(y)`, changes the values observed but not which addresses are observed. The address can be anywhere in an argument: the whole argument, an array or matrix entry, a tuple element, a record or struct field, a splat entry, a keyword default, or an argument passed to a submodel.
+  - If the value passed at the variable's address is `missing`, the variable is drawn; otherwise it is observed. The model records this when it is constructed, so a body that rebinds an argument, as in `y = reverse(y)`, changes the values observed but not which addresses are observed; if it leaves `missing` at an observed address, that address's tilde-statement throws. The address can be anywhere in an argument: the whole argument, an array or matrix entry, a tuple element, a field of a *record* (a `NamedTuple` or struct), a splat entry, a keyword default, or an argument passed to a submodel.
   - Until its tilde-statement runs, the model body sees the value passed in: `missing`, or the original data if that entry was deconditioned.
   - `nothing` has no special meaning. It is treated as data, so evaluating the density fails.
 
@@ -32,12 +32,12 @@ An argument passed as `missing`, or as an empty tuple or record such as an empty
 **`condition` and `fix`, scalar tilde-statements:**
 
   - `condition` observes the value you bind, including at a `missing` entry of an argument: `condition(m, @varname(y[2]) => 5.0)` observes `y[2] = 5.0`.
-  - `fix` holds the value you bind, but it does not replace data passed as an argument. To fix such an entry, `decondition` it first.
+  - `fix` holds the value you bind, but fixing data passed as an argument throws. To fix such an entry, `decondition` it first.
   - Bound values cannot contain `missing` or `nothing`. To make a variable latent again, use `decondition` or `unfix`; `decondition` also applies to data passed as arguments.
 
 **`condition` and `fix`, multivariate tilde-statements:**
 
-  - A multivariate tilde-statement observes, fixes or draws its variable as a whole. Binding the whole variable observes or fixes it; as with scalars, `fix` does not replace argument data.
+  - A multivariate tilde-statement observes, fixes or draws its variable as a whole. Binding the whole variable observes or fixes it; as with scalars, fixing argument data throws.
   - `condition` of some elements also works when the remaining elements are argument data: with `y = [1.0, missing]`, `condition(m, @varname(y[2]) => 5.0)` observes `y = [1.0, 5.0]`.
   - Other partial bindings raise an error, and so does `decondition` or `unfix` of a single element that the model observes or fixes. Bind or remove the whole variable instead.
   - As with scalars, bound values cannot contain `missing` or `nothing`.
@@ -144,7 +144,7 @@ rand(Xoshiro(1), fixed_model)
 ```
 
 Only `m` remains to be drawn.
-`fixed_model` keeps the observations of `observed` and adds the fixed value of `c`; `fixed` and `conditioned` list the two roles separately.
+`fixed_model` keeps the observations of `observed` and adds the fixed value of `c`; `fixed` and `conditioned` list fixed values and observations separately.
 
 ## Binding inputs and storage
 
@@ -259,12 +259,12 @@ A binding or removal of an argument's position outside the value passed, or belo
 Binding a property that names no entry of an argument, such as a field it lacks (`y.zzz`) or a property of an array (`y.parent` of a view), throws an `ArgumentError`; removing one is a no-op.
 Other names are not checked against the model: a binding of a name no tilde-statement reaches, such as a misspelt variable, is kept and has no effect.
 
-Bindings of an argument apply before the model body runs: the body sees a copy of the argument with the bound values written in, and the caller's argument is not changed.
+Bindings of an argument apply before the model body runs, and the caller's argument is not changed.
+A binding of part of an argument is written into a copy of the argument at its position, while a binding of the whole argument replaces it with the bound value itself.
 A tilde-statement on an observed argument uses the value the body holds at that point, so after `y = 2 .* y` a conditioned `y[1]` observes twice its bound value.
 One on a fixed argument restores its bound value, although code before it saw the doubled value.
 Local variables, such as `y` in `linear_regression`, obtain their bindings at the tilde-statement itself.
-Bound values are used in place, not copied, so the model body must not mutate a value supplied through `condition` or `fix`.
-Bound values are written into an argument before the body runs, so a body that reorders or rebinds a bound argument, as `y = reverse(y)` does after `fix(m, @varname(y[1]) => 0.5)`, gets the bound value at its original position; this is the user's responsibility.
+Bound values are used in place, not copied: a whole argument or a local variable receives the bound value itself, so the model body must not mutate it.
 
 ## Submodels
 
@@ -338,11 +338,15 @@ To remove elements one by one, bind them separately.
 
 Removed names take the address forms that `condition` accepts, and resolve against the same storage: a template passed last, an existing binding of the same root, or the model argument of that name.
 So `begin`, `end`, `:` and Boolean masks resolve wherever a binding would; without storage, the first three throw.
+Where more of the address follows, as in `z[begin].x` below a submodel address, `begin` and `end` need a template; an existing binding does not resolve them.
 A range at a submodel address reaches each submodel in it:
 
 ```@example conditionfix
 released = decondition(bound_child, @varname(z[1:2].x))
-@assert Set(keys(rand(Xoshiro(1), released))) == Set([@varname(z[i].x) for i in 1:3])
+@assert isempty(conditioned(released))
+@assert released(Xoshiro(1))[1] != 1.0
+first_released = decondition(bound_child, @varname(z[begin].x), @of(z = of(Array, 3)))
+@assert isempty(conditioned(first_released))
 ```
 
 A parent resolves its removals itself, without the shapes of a child's arguments.
@@ -406,22 +410,29 @@ Which entries are observed follows the value passed, so a tilde-statement on an 
 This also holds when `condition` binds the argument, because the binding replaces the argument before the body runs.
 A conditioned local variable, by contrast, takes its bound value at the tilde-statement.
 
-**Can the body change an argument's shape?** Not for an argument passed with `missing` entries, one bound by `condition` or `fix`, or one passed with data after any removal by `decondition` or `unfix`.
-Its entries are matched to tilde-statements by position, so once the body reshapes, extends, filters or shortens it, a tilde-statement that draws one of its entries, or finds `missing` at an observed one, throws.
+**Can the body change an argument's shape?** Not if the argument has an entry to draw or to fix.
+An entry is drawn when it is passed as `missing`, or removed by `decondition` or `unfix`, and `condition` does not bind it; it is fixed when `fix` binds it.
+Entries are matched to tilde-statements by position, so once the body reshapes, extends, filters or shortens such an argument, a tilde-statement that draws one of its entries, or finds `missing` at an observed one, throws; an entry bound by `fix` is checked where it is written.
+An argument whose entries are all observed, as passed data or through `condition`, may change shape.
 To forecast, pass the extended argument, with `missing` where values should be drawn, as in `model(vcat(y, fill(missing, n)))`.
-Four cases are not checked, because checking them would cost valid tilde-statements: data observed through an index valid for the passed shape, such as `x[end]` after the body shortens `x`; data the body appends to a fully observed argument, which is observed; entries the body appends to an argument passed wholly as `missing` and left unbound, which are drawn if the body appends before its first tilde-statement and otherwise throw a `BoundsError`; and data the body appends inside an entry passed wholly as `missing`, which is drawn.
-This holds after any removal, including of a stored value, of the whole argument, and by `decondition(m)` or `unfix(m)`; an entry bound by `fix` is checked where it is written.
-Only an argument's top level is checked: a container inside it may hold `missing` only if it holds nothing else, and with the rule for bindings above it is observed or drawn as a whole.
+Four cases are not checked, because checking them would cost valid tilde-statements:
+
+  - data observed through an index valid for the passed shape, such as `x[end]` after the body shortens `x`;
+  - data the body appends to a fully observed argument, which is observed;
+  - entries the body appends to an argument passed wholly as `missing` and left unbound: they are drawn if the body appends before its first tilde-statement, and otherwise calling the model draws them but `rand(rng, model)` throws a `BoundsError`;
+  - data the body appends inside an entry passed wholly as `missing`, which is drawn.
+
+Only an argument's top level is checked: a container inside it may hold `missing` only if it holds nothing else, and since a binding cannot reach inside it either (see below), it is observed or drawn as a whole.
 
 **Can a record be bound field by field?** Yes, when each field has its own tilde-statement: `condition(m, @varname(r.a) => 1.0)` binds one field and leaves the rest to the argument or to the model.
 A single tilde-statement over the whole record, such as `r ~ product_distribution((a=Normal(), b=Normal()))`, needs every field bound.
-For an argument made latent with `decondition`, rebinding the record field by field throws "partly bound" even then; bind the whole record instead.
+An argument passed as `missing` has no fields to bind one by one: binding its fields throws when the model runs, with "partly bound" for a single tilde-statement even when every field is bound. Bind the whole record instead, as in `condition(m; r=(a=1.0, b=2.0))`.
 
 **Can a binding reach inside an argument's entry?** No: `condition`, `fix`, `decondition` and `unfix` address an argument whole, by a top-level entry in any index form, or by a field of a record argument.
 An address below such an entry, such as `y[1][2]` or `y.a[1]`, throws, so each container inside an argument is observed or drawn as a whole.
 Bind or remove the whole entry, or pass the inner container as its own argument.
 
-**Can a tuple slice be bound?** Directly binding `@varname(y[1:2])` of a tuple throws; bind the elements or the whole tuple. Through a parent, `@varname(a.y[1:2])` binds both tuple entries.
+**Can a tuple slice be bound?** Directly binding `@varname(y[1:2])` of a tuple throws; bind the elements or the whole tuple. Through a parent, `@varname(a.y[1:2])` binds both tuple entries when its value is an array, one element per entry; a tuple or other value throws when the child is reached.
 
 ## Migration from 0.42
 
@@ -443,7 +454,7 @@ Use `condition`, `fix`, `decondition`, `unfix`, `conditioned` and `fixed` instea
   - A binding inside or around an earlier one in the same role throws: `condition(condition(m; y=[5.0, 6.0, 7.0]), @varname(y[1]) => 1.5)` becomes `condition(m; y=[1.5, 6.0, 7.0])`.
   - Overlapping observed and fixed bindings throw. Remove the old role first: `fix(condition(m; x=data); x=value)` becomes `fix(decondition(condition(m; x=data), @varname(x)); x=value)`, and `fix(f(data); x=value)` for an argument observation becomes `fix(decondition(f(data), @varname(x)); x=value)`.
   - A parent binding over a child's own binding throws. Remove it at the child's address first, as in `condition(decondition(p, @varname(a.y)), @varname(a.y) => v)`.
-  - Use absolute names on a prefixed model: `condition(prefix(m, @varname(p)); y=v)` becomes `condition(prefix(m, @varname(p)), @varname(p.y) => v)`.
+  - On a prefixed model, a relative name, previously ignored, now throws; use the absolute name: `condition(prefix(m, @varname(p)); y=v)` becomes `condition(prefix(m, @varname(p)), @varname(p.y) => v)`.
   - For partial writes into `Float32` storage, pass `Float32(0.1)` instead of `0.1`.
 
 A splat on the left-hand side of `~` is bound as one argument: a positional splat `xs...` as a `Tuple`, a keyword splat `kw...` as a `NamedTuple`.
