@@ -6,14 +6,14 @@ Base.merge(x1::VarNamedTuple) = x1
 
 # This needs to be a generated function for type stability.
 @generated function _merge(
-    vnt1::VarNamedTuple{names1}, vnt2::VarNamedTuple{names2}, ::Val{true}
-) where {names1,names2}
+    vnt1::VarNamedTuple{names1}, vnt2::VarNamedTuple{names2}, recurse::R
+) where {names1,names2,R<:Union{Val{true},Function}}
     all_names = union(names1, names2)
     exs = Expr[]
     push!(exs, :(data = (;)))
     for name in all_names
         val_expr = if name in names1 && name in names2
-            :(_merge(vnt1.data.$name, vnt2.data.$name, Val(true)))
+            :(_merge(vnt1.data.$name, vnt2.data.$name, recurse))
         elseif name in names1
             :(vnt1.data.$name)
         else
@@ -25,12 +25,7 @@ Base.merge(x1::VarNamedTuple) = x1
     return Expr(:block, exs...)
 end
 
-# A whole value and values set inside it never merge: whole-then-inside would drop the rest
-# of the whole value, and rejecting both orders keeps the result independent of call order.
-const _WholeValue = Union{AbstractArray,Tuple,NamedTuple}
 const _PartialNode = Union{PartialArray,PartialTuple,VarNamedTuple}
-_merge(::_WholeValue, ::_PartialNode, ::Val{true}) = _throw_mixed_depth_merge()
-_merge(::_PartialNode, ::_WholeValue, ::Val{true}) = _throw_mixed_depth_merge()
 function _throw_mixed_depth_merge()
     throw(
         ArgumentError(
@@ -569,4 +564,85 @@ function Base.length(vnt::VarNamedTuple)
         len += _leaf_count(subdata)
     end
     return len
+end
+
+_isempty_node(x) = false
+_isempty_node(pa::PartialArray) = !any(pa.mask)
+_isempty_node(pt::PartialTuple) = !any(_isset, pt.data)
+
+"""
+    overlaps(vnt::VarNamedTuple, vn::VarName)
+
+Return `true` if `vnt` holds a value at, above or below `vn`. A whole value covers every
+address below it.
+"""
+overlaps(vnt::VarNamedTuple, vn::VarName) = _overlaps(vnt, AbstractPPL.varname_to_optic(vn))
+_overlaps(x, ::AbstractPPL.Iden) = !_isempty_node(x)
+_overlaps(x, ::AbstractPPL.AbstractOptic) = true
+_overlaps(::VarNamedTuple, ::AbstractPPL.Index) = false
+# Extensions resolve fields of arrays that have them, such as `ComponentArray`s.
+_overlaps(::PartialArray, ::AbstractPPL.Property) = false
+function _overlaps(vnt::VarNamedTuple, optic::AbstractPPL.Property{S}) where {S}
+    return haskey(vnt.data, S) && _overlaps(vnt.data[S], optic.child)
+end
+function _overlaps(pa::PartialArray, optic::AbstractPPL.Index)
+    _check_index_form(pa, optic.ix, nothing; colon=true)
+    coptic = AbstractPPL.concretize_top_level(optic, pa.data)
+    ix = isempty(coptic.kw) ? _within_extent(pa.mask, coptic.ix) : coptic.ix
+    ix === nothing && return false
+    # Views resolve selectors and component ranges, which `LinearIndices` does not.
+    mask = view(pa.mask, ix...; coptic.kw...)
+    data = view(pa.data, ix...; coptic.kw...)
+    return any(i -> mask[i] && _overlaps(data[i], coptic.child), eachindex(mask, data))
+end
+# The positions of `ix` within `mask`, or `nothing` if none; indexing checks other forms. A
+# range may extend past growable storage, whose extent is the largest index bound so far.
+function _within_extent(mask::AbstractArray, ix::Tuple)
+    checkbounds(Bool, mask, ix...) && return ix
+    inds = Base.to_indices(mask, ix)
+    all(i -> i isa Integer, inds) && return nothing
+    length(inds) == ndims(mask) && !any(i -> i isa Base.LogicalIndex, inds) || return ix
+    kept = map((i, ax) -> filter(in(ax), vcat(i)), inds, axes(mask))
+    return any(isempty, kept) ? nothing : kept
+end
+function _overlaps(pt::PartialTuple, optic::AbstractPPL.Index)
+    i = only(_tuple_index(optic, pt.data).ix)
+    checkbounds(Bool, keys(pt.data), i) || return false
+    return _isset(pt.data[i]) && _overlaps(pt.data[i].value, optic.child)
+end
+
+"""
+    covers(vnt::VarNamedTuple, vn::VarName)
+
+Return `true` if `vnt` holds a value at or above every address in `vn`.
+"""
+covers(vnt::VarNamedTuple, vn::VarName) = _covers(vnt, AbstractPPL.varname_to_optic(vn))
+_covers(x, ::AbstractPPL.AbstractOptic) = true
+# A record has no known extent and growable storage may lack positions, so neither is covered.
+_covers(::VarNamedTuple, ::AbstractPPL.Iden) = false
+function _covers(pa::PartialArray, optic::AbstractPPL.Iden)
+    pa.data isa GrowableArray && return false
+    return all(pa.mask) && all(x -> _covers(x, optic), pa.data)
+end
+function _covers(pt::PartialTuple, optic::AbstractPPL.Iden)
+    return all(s -> _isset(s) && _covers(s.value, optic), pt.data)
+end
+_covers(::VarNamedTuple, ::AbstractPPL.Index) = false
+# As for `_overlaps`, extensions resolve fields of arrays.
+_covers(::PartialArray, ::AbstractPPL.Property) = false
+function _covers(vnt::VarNamedTuple, optic::AbstractPPL.Property{S}) where {S}
+    return haskey(vnt.data, S) && _covers(vnt.data[S], optic.child)
+end
+function _covers(pa::PartialArray, optic::AbstractPPL.Index)
+    _check_index_form(pa, optic.ix, nothing; colon=true)
+    coptic = AbstractPPL.concretize_top_level(optic, pa.data)
+    isempty(coptic.kw) && !checkbounds(Bool, pa.mask, coptic.ix...) && return false
+    mask = view(pa.mask, coptic.ix...; coptic.kw...)
+    data = view(pa.data, coptic.ix...; coptic.kw...)
+    return all(i -> mask[i] && _covers(data[i], coptic.child), eachindex(mask, data))
+end
+function _covers(pt::PartialTuple, optic::AbstractPPL.Index)
+    i = only(_tuple_index(optic, pt.data).ix)
+    checkbounds(Bool, keys(pt.data), i) || return false
+    return _isset(pt.data[i]) && _covers(pt.data[i].value, optic.child)
 end

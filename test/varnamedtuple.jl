@@ -1331,6 +1331,12 @@ end
                 @test_throws "values set inside it" merge(whole, part)
                 @test_throws "values set inside it" merge(part, whole)
             end
+            inside = VarNamedTuple(; s=VarNamedTuple(; y=2))
+            for leaf in (1.0, "s", :s, 1 + 2im)
+                scalar = VarNamedTuple(; s=leaf)
+                @test_throws "values set inside it" merge(scalar, inside)
+                @test_throws "values set inside it" merge(inside, scalar)
+            end
         end
 
         # TODO(penelopeysm): This set of tests fails. The reason is because later on we
@@ -2705,6 +2711,16 @@ end
     @test_throws "would widen it to Float64" AbstractPPL.of(VarNamedTuple(; x=1//2))
     tuple_node = templated_setindex!!(VarNamedTuple(), 1.0, @varname(x[1]), (0.0, 0.0))
     @test_throws "`x` of type" AbstractPPL.of(tuple_node)
+end
+
+@testset "partial merges" begin
+    matrix_part = templated_setindex!!(VarNamedTuple(), 1.0, @varname(x[1, 1]), zeros(2, 2))
+    @test_throws "dimensions" merge(
+        matrix_part, setindex!!(VarNamedTuple(), 9.0, @varname(x[1]))
+    )
+    @test_throws "different axes" merge(
+        matrix_part, setindex!!(VarNamedTuple(), 9.0, @varname(x[3, 1]))
+    )
 end
 
 @info "Completed $(@__FILE__) in $(now() - __now__)."

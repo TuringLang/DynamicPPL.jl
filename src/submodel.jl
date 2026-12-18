@@ -173,6 +173,282 @@ function tilde_assume!!(
     return _evaluate!!(right, vi, context, vn)
 end
 
+"""
+    inherit_bindings(f, parent::Model, right, vn::VarName, template, vi)
+
+Evaluate `right` with `f`, which calls `tilde_assume!!`, after inheriting the parent's
+bindings.
+
+For a submodel at `vn`, apply the parent's bindings and removals below its address in
+its own names. Parent bindings cannot replace the child's bindings or argument observations.
+Evaluate inside the inheritance barrier because the resulting submodel type can depend
+on runtime bindings. `f` comes from the tilde-statement, so each level of nested submodels
+calls `tilde_assume!!` from a different method: Julia 1.10 widens the types of a recursive
+call made from the same method at every level.
+"""
+function inherit_bindings(f::F, parent::Model, right, vn::VarName, template, vi) where {F}
+    inargnames(vn, parent) && _check_argument(parent, vn, template)
+    return f(parent.context, right, vn, template, vi)
+end
+# Inlined: as a call it costs each child about 15 ns more.
+@inline function inherit_bindings(
+    f::F, parent::Model, submodel::Submodel{M,AutoPrefix}, vn::VarName, template, vi
+) where {F,M<:Model,AutoPrefix}
+    inargnames(vn, parent) && throw(
+        ArgumentError(
+            "`$(prefix(parent.context, vn))`: submodel LHS cannot be an argument"
+        ),
+    )
+    child = submodel.model
+    # The child's names, as the parent's tilde-statements would write them.
+    own_prefix = last(extract_prefixes(child.context))
+    address = if !AutoPrefix
+        own_prefix
+    elseif own_prefix === nothing
+        vn
+    else
+        AbstractPPL.prefix(own_prefix, vn)
+    end
+    (; values, in_submodels) = parent.bindings
+    values = (; conditioned=_without_markers(parent, values.conditioned), values.fixed)
+    inside = map(v -> _values_below(v, address), values)
+    removed = map(mask -> _removals_below(mask, address), in_submodels)
+    return _inherit(
+        f,
+        parent,
+        submodel,
+        address,
+        inside.conditioned,
+        inside.fixed,
+        removed.deconditioned,
+        removed.unfixed,
+        vn,
+        template,
+        vi,
+    )
+end
+# A function barrier: whether the parent binds below `address` is known only at run time, and
+# splitting here keeps the submodel's type to one per case. Separate arguments, not a tuple or
+# `Vararg`, keep nested submodels inferred under Julia's recursion limit.
+function _inherit(
+    f::F,
+    parent::Model,
+    submodel::Submodel{M,AutoPrefix},
+    address,
+    conditioned_inside,
+    fixed_inside,
+    deconditioned,
+    unfixed,
+    vn,
+    template,
+    vi,
+) where {F,M,AutoPrefix}
+    child = submodel.model
+    own = child.bindings
+    # Errors name the child's variables as its output does.
+    absolute(k) = prefix(parent.context, _prefixed(k, address))
+    deconditioned = _shaped(child, deconditioned, absolute, Val(true))
+    unfixed = _shaped(child, unfixed, absolute, Val(true))
+    conditioned = _cut_markers(child, own.values.conditioned, deconditioned)
+    conditioned_inside = _shaped(child, conditioned_inside, absolute)
+    fixed_inside = _shaped(child, fixed_inside, absolute)
+    conditioned = _remove(conditioned, deconditioned, absolute)
+    fixed = _remove(own.values.fixed, unfixed, absolute)
+    # TODO: with an unprefixed child sharing its argument, a parent cannot bind its entries.
+    _check_disjoint(conditioned_inside, conditioned, absolute)
+    _check_disjoint(conditioned_inside, fixed, absolute)
+    _check_disjoint(fixed_inside, conditioned, absolute)
+    _check_disjoint(fixed_inside, fixed, absolute)
+    model = _with_bindings(
+        child,
+        merge(conditioned_inside, conditioned),
+        merge(fixed_inside, fixed),
+        _merge_in_submodels(deconditioned, own.in_submodels.deconditioned),
+        _merge_in_submodels(unfixed, own.in_submodels.unfixed),
+    )
+    return f(parent.context, to_submodel(model, AutoPrefix), vn, template, vi)
+end
+
+# The parent cannot size a child's argument, so it binds or removes the argument's elements in
+# growable storage; give that storage the argument's shape, as a template would. An entry
+# outside the argument throws.
+_shaped(::Model, removed::AllAddresses, absolute, removal) = removed
+function _shaped(model::Model, values::VarNamedTuple, absolute, removal=Val(false))
+    return _map_arguments(model, values) do values, vn, arg
+        sym = AbstractPPL.getsym(vn)
+        haskey(values.data, sym) || return values
+        node = values.data[sym]
+        _check_entries(node, arg, vn, absolute, removal)
+        return setindex!!(values, _shaped(node, arg, vn, absolute, removal), vn)
+    end
+end
+_shaped(node, arg, ::VarName, absolute, removal) = node
+function _shaped(
+    node::VarNamedTuples.PartialArray{<:Any,<:Any,<:VarNamedTuples.GrowableArray},
+    arg::AbstractArray,
+    vn::VarName,
+    absolute,
+    ::Val{removal},
+) where {removal}
+    for i in CartesianIndices(node.mask)
+        ix = Tuple(i)
+        node.mask[i] && !checkbounds(Bool, arg, ix...) || continue
+        name = AbstractPPL.append_optic(vn, AbstractPPL.Index(ix, (;)))
+        _throw_beyond(arg, name, vn, absolute; removal)
+    end
+    # A removal with one index per dimension already matches the argument's positions.
+    removal && ndims(node) == ndims(arg) && return node
+    T = eltype(node.data)
+    data = T <: eltype(arg) ? similar(arg) : similar(arg, T)
+    mask = fill!(similar(data, Bool), false)
+    for i in CartesianIndices(node.mask)
+        node.mask[i] || continue
+        data[Tuple(i)...] = node.data[i]
+        mask[Tuple(i)...] = true
+    end
+    return VarNamedTuples.PartialArray(data, mask)
+end
+function _shaped(
+    node::VarNamedTuples.PartialArray{<:Any,<:Any,<:VarNamedTuples.GrowableArray},
+    arg::Tuple,
+    vn::VarName,
+    absolute,
+    ::Val{removal},
+) where {removal}
+    for i in CartesianIndices(node.mask)
+        node.mask[i] || continue
+        x = node.data[i]
+        # A value other than an array, bound to a range, is one block over its positions.
+        x isa VarNamedTuples.ArrayLikeBlock && throw(
+            ArgumentError(
+                "`$(absolute(AbstractPPL.append_optic(vn, AbstractPPL.Index(x.ix, x.kw))))` " *
+                "spans entries of a tuple argument; bind an array with one value per " *
+                "entry, or bind the entries one by one",
+            ),
+        )
+        name = AbstractPPL.append_optic(vn, AbstractPPL.Index(Tuple(i), (;)))
+        VarNamedTuples._tuple_index(AbstractPPL.getoptic(name), arg, absolute(name))
+        checkbounds(Bool, keys(arg), i[1]) ||
+            _throw_beyond(arg, name, vn, absolute; removal)
+    end
+    T = eltype(node.data)
+    slots = ntuple(Val(length(arg))) do i
+        set = checkbounds(Bool, node.mask, i) && node.mask[i]
+        set ? VarNamedTuples.TupleSlot{T}(node.data[i]) : VarNamedTuples.TupleSlot{T}()
+    end
+    return VarNamedTuples.PartialTuple(slots)
+end
+
+# A parent's bindings and removals reach a child's argument only by whole entries too.
+_check_entries(node, arg, vn::VarName, absolute, removal) = nothing
+function _check_entries(
+    node::VarNamedTuples.PartialArray, arg, vn::VarName, absolute, removal
+)
+    for i in CartesianIndices(node.mask)
+        node.mask[i] && node.data[i] isa VarNamedTuples._PartialNode || continue
+        entry = AbstractPPL.append_optic(vn, AbstractPPL.Index(Tuple(i), (;)))
+        _throw_inside(entry, absolute)
+    end
+end
+function _check_entries(
+    node::VarNamedTuple, arg, vn::VarName, absolute, ::Val{removal}
+) where {removal}
+    for k in keys(node.data)
+        _check_within(arg, AbstractPPL.Property{k}(), vn, absolute, removal, _isabsent(arg))
+        node.data[k] isa VarNamedTuples._PartialNode || continue
+        _isabsent(arg) || k in _fieldnames(arg) || continue
+        entry = AbstractPPL.append_optic(vn, AbstractPPL.Property{k}())
+        _throw_inside(entry, absolute)
+    end
+end
+
+# Markers stand for the model's own arguments, which its submodels do not see.
+function _without_markers(model::Model, values::VarNamedTuple)
+    return _map_arguments(model, values) do values, vn, arg
+        sym = AbstractPPL.getsym(vn)
+        haskey(values.data, sym) || return values
+        node = _unmarked(values.data[sym], arg)
+        data = Base.structdiff(values.data, NamedTuple{(sym,)})
+        return VarNamedTuple(
+            node === nothing ? data : merge(data, NamedTuple{(sym,)}((node,)))
+        )
+    end
+end
+_unmarked(node, arg) = _cut(node, true, arg)
+_unmarked(::VarNamedTuples.PartialArray{FromArgument}, arg) = nothing
+
+# A function barrier: Julia 1.10 splits the small `Union` that `merge` returns only at a
+# call, so building the `NamedTuple` inline leaves the submodel's type abstract.
+function _with_bindings(child::Model, conditioned, fixed, deconditioned, unfixed)
+    values = (; conditioned, fixed)
+    in_submodels = (; deconditioned, unfixed)
+    return _rebuild(child; bindings=(; values, in_submodels))
+end
+
+_prefixed(vn::VarName, ::Nothing) = vn
+_prefixed(vn::VarName, address::VarName) = AbstractPPL.prefix(vn, address)
+
+_prefix_values(values::VarNamedTuple, ::Nothing) = values
+_prefix_values(values::VarNamedTuple{()}, ::VarName) = values
+function _prefix_values(values::VarNamedTuple, vn_prefix::VarName)
+    return setindex!!(VarNamedTuple(), values, vn_prefix)
+end
+_unprefix_values(values::VarNamedTuple, ::Nothing) = values
+function _unprefix_values(values::VarNamedTuple, vn_prefix::VarName)
+    return something(_node_at(values, vn_prefix), VarNamedTuple())
+end
+
+# The parent's values below the submodel's address, under the child's names. A value bound
+# at or above the address would have to hold the child's variables, not a value.
+_values_below(values::VarNamedTuple, ::Nothing) = values
+function _values_below(values::VarNamedTuple, address::VarName)
+    node = _path_node(values, AbstractPPL.varname_to_optic(address))
+    node === nothing && return VarNamedTuple()
+    node isa VarNamedTuple && return node
+    # Below an index a bound `NamedTuple` stays whole, alone or in an array bound above the
+    # address; its fields are the submodel's names.
+    value = haskey(values, address) ? values[address] : nothing
+    value isa NamedTuple && return _as_fields(value)
+    throw(
+        ArgumentError(
+            "`$address` is a submodel's address; bind the submodel's variables below it instead",
+        ),
+    )
+end
+# A removal at or above the submodel's address removes every name in the child.
+_removals_below(mask, ::Nothing) = mask
+_removals_below(all::AllAddresses, ::VarName) = all
+function _removals_below(mask::VarNamedTuple, address::VarName)
+    node = _path_node(mask, AbstractPPL.varname_to_optic(address))
+    node === nothing && return VarNamedTuple()
+    node isa VarNamedTuple && return node
+    node isa VarNamedTuples._PartialNode && throw(
+        ArgumentError(
+            "`$address` is a submodel's address; remove the submodel's variables below it instead",
+        ),
+    )
+    return AllAddresses()
+end
+
+_check_disjoint(::VarNamedTuple, ::VarNamedTuple{()}, absolute) = nothing
+_check_disjoint(::VarNamedTuple{()}, ::VarNamedTuple, absolute) = nothing
+_check_disjoint(::VarNamedTuple{()}, ::VarNamedTuple{()}, absolute) = nothing
+# Walks the parent's side, which is small next to a child's argument observations.
+function _check_disjoint(parent::VarNamedTuple, child::VarNamedTuple, absolute)
+    mapreduce(&, parent; init=true) do (vn, _)
+        overlaps(child, vn) && _throw_replaced(absolute(vn))
+        return true
+    end
+    return nothing
+end
+@noinline function _throw_replaced(vn)
+    throw(
+        ArgumentError(
+            "a parent binding cannot replace the submodel's binding of `$vn`; remove the submodel's binding first",
+        ),
+    )
+end
+
 # When automatic prefixing is used, the submodel itself doesn't carry the
 # prefix, as the prefix is obtained from the LHS of `~` (whereas the submodel
 # is on the RHS). The prefix can only be obtained in `tilde_assume!!`, and then
@@ -202,13 +478,11 @@ function _evaluate!!(
         submodel_context_prefixed, leafcontext(parent_context)
     )
 
-    # (3) We need to use the parent model's context to wrap the whole thing, so that
-    # e.g. if the user conditions the parent model, the conditioned variables will be
-    # correctly picked up when evaluating the submodel.
+    # (3) The parent's context supplies its prefixes; `inherit_bindings`, its bindings.
     eval_context = setleafcontext(parent_context, submodel_context)
 
     # (4) Finally, we need to store that context inside the submodel.
-    model = contextualize(submodel.model, eval_context)
+    model = _rebuild(submodel.model; context=eval_context)
 
     # Evaluate the wrapped model. These two lines are a verbatim copy of the body of
     # `_evaluate!!(model::Model, ::AbstractVarInfo)` (in `model.jl`), and the duplication is
@@ -223,53 +497,6 @@ function _evaluate!!(
     return model.f(args...; kwargs...)
 end
 
-function tilde_observe!!(
-    context::AbstractContext,
-    right::DynamicPPL.Submodel,
-    left::Any,
-    vn::VarName,
-    template::Any,
-    vi::AbstractVarInfo,
-)
-    # TODO(penelopeysm) This is VERY BAD. See
-    # https://github.com/TuringLang/DynamicPPL.jl/issues/1246.
-    #
-    # We need a much more principled way of dealing with this. The problem is that, if we
-    # have
-    #
-    # @model inner() = a ~ Normal()
-    # @model function f()
-    #    x ~ to_submodel(inner())
-    # end
-    # model = f() | (@varname(x.a) => 2.0)
-    #
-    # and a user conditions the top-level model on `x.a` (for example), then when we check
-    # whether `x` is conditioned, we will find that it indeed is (since the conditioned
-    # values will have `values.data.x` pointing to a VNT). That sends us down the path of
-    # tilde_observe!!, so we HAVE to deal with this by calling evaluate.
-    #
-    # What we actually want to forbid is conditioning on the RETURN VALUE. That is, we don't
-    # want someone to think that they can do
-    #
-    # model = f() | (@varname(x) => 3.0)
-    #
-    # or indeed
-    #
-    # @model function f2(x)
-    #     x ~ to_submodel(inner())
-    # end
-    # model2 = f2(3.0)
-    # 
-    # These are the cases that we want to ban. BUT WE HAVE NO WAY OF FIGURING OUT WHICH ONE
-    # THE USER MEANT ---- BECAUSE WE LUMP THE RETURN VALUE AND LATENTS INTO ONE THING.
-    # This is REALLY, really frustrating.
-    #
-    # What we do here is to just evaluate the submodel so that we handle the first case
-    # above correctly. The other cases USED to error; however, now they will work (and the
-    # submodel will be evaluated, but the value of `x` will be ignored). That is probably
-    # not what the user wants, but hey, it'll make tests pass.
-    return _evaluate!!(right, vi, context, vn)
-end
 function tilde_observe!!(
     ::AbstractContext, ::DynamicPPL.Submodel, left, ::Nothing, template, ::AbstractVarInfo
 )

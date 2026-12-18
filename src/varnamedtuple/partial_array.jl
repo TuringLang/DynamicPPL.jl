@@ -23,9 +23,18 @@ elements of `x1` and `x2` to merge those.
 Unlike `Base.merge`, this function is defined for all types, and by default returns the
 second argument. It is overridden for `PartialArray` and `VarNamedTuple`, since they are
 nested containers, and the `recursive` argument allows us to control whether we want to
-merge its nested values as well.
+merge its nested values as well. A `Function` passed as `recursive` combines leaf values while
+merging these containers recursively.
 """
-_merge(_, x2, _) = x2
+function _merge(x1, x2, recurse::R) where {R<:Union{Val,Function}}
+    # A whole value and values set inside it never merge: whole-then-inside would drop the
+    # rest of the whole value, and rejecting both orders keeps the result order-independent.
+    recurse isa Val{true} &&
+        (x1 isa _PartialNode) != (x2 isa _PartialNode) &&
+        _throw_mixed_depth_merge()
+    # TODO: reject `x[1]` then `x.a`, as `condition` rejects `x.a` then `x[1]`.
+    return recurse isa Val ? x2 : recurse(x1, x2)
+end
 
 """
     ArrayLikeBlock{T,I,N,S}
@@ -77,7 +86,7 @@ Base.collect(ga::GrowableArray) = collect(ga.data)
 Base.similar(ga::GrowableArray, ::Type{T}) where {T} = GrowableArray(similar(ga.data, T))
 Base.similar(ga::GrowableArray, sz::Tuple) = GrowableArray(similar(ga.data, sz))
 # single-element indexing
-Base.getindex(ga::GrowableArray, ix::Vararg{Int}) = getindex(ga.data, ix...)
+Base.getindex(ga::GrowableArray, ix::Vararg{Integer}) = getindex(ga.data, ix...)
 function Base.copyto!(dest::GrowableArray, src::GrowableArray, args...)
     return copyto!(dest.data, src.data, args...)
 end
@@ -216,7 +225,7 @@ end
 
 # setindex!! for PartialArray storage that never reads unassigned non-isbits entries.
 function _setindex_partial_array_data!!(data, mask, value, inds...; kw...)
-    if !isbitstype(eltype(data))
+    if !isempty(kw) || !isbitstype(eltype(data))
         value_type = if value isa AbstractArray && _is_multiindex(data, inds...; kw...)
             eltype(value)
         else
@@ -373,8 +382,8 @@ end
 # Must throw, not report a miss, for an index that is resolved against the shape of storage
 # built without a template (`begin`, `end`, `:`), a Boolean mask whose axes differ from the
 # storage's, or an index with another number of dimensions: the element it names depends
-# on the unknown shape.
-function _check_index_form(pa::PartialArray, inds, vn)
+# on the unknown shape. With `colon=true`, `:` names every stored position.
+function _check_index_form(pa::PartialArray, inds, vn; colon=false)
     pa.data isa GrowableArray || return nothing
     n = 0
     masks_fit = true
@@ -388,7 +397,16 @@ function _check_index_form(pa::PartialArray, inds, vn)
         end
     end
     resolved = !_has_colon_or_dynamicindex(inds)
-    resolved && masks_fit && n == ndims(pa) && return nothing
+    known = colon ? !any(i -> i isa AbstractPPL.DynamicIndex, inds) : resolved
+    known && masks_fit && n == ndims(pa) && return nothing
+    colon && throw(
+        ArgumentError(
+            "Cannot resolve an index against values set with $(ndims(pa))-dimensional " *
+            "indices without a template: the elements it names depend on the array's " *
+            "unknown shape. Set the values with a template or as a whole array, or " *
+            "use `:` or matching indices.",
+        ),
+    )
     throw(
         ArgumentError(
             "Cannot look up `$vn` in values set with $(ndims(pa))-dimensional indices " *
@@ -480,11 +498,6 @@ function Base.haskey(pa::PartialArray, inds::Vararg{Any}; kw...)
         # ArrayLikeBlock in its entirety.
         _can_get_arraylikeblock(subview)
     end
-end
-
-function BangBang.delete!!(pa::PartialArray, inds::Vararg{Any}; kw...)
-    fill!(view(pa.mask, inds...; kw...), false)
-    return pa
 end
 
 """
@@ -729,7 +742,9 @@ function _has_compatible_vector_axes(v1::AbstractVector, v2::AbstractVector)
         properties,
     )
 end
-function _merge(pa1::PartialArray, pa2::PartialArray, recurse::Val)
+function _merge(
+    pa1::PartialArray, pa2::PartialArray, recurse::R
+) where {R<:Union{Val,Function}}
     # Growable storage records a minimum extent, even when the other array has a template.
     if (pa1.data isa GrowableArray || pa2.data isa GrowableArray) &&
         ndims(pa1) == ndims(pa2)
@@ -754,8 +769,19 @@ function _merge(pa1::PartialArray, pa2::PartialArray, recurse::Val)
     # TODO(penelopeysm) In general, we should like to catch more cases (e.g. where the
     # underlying Array type is different). However I don't know how to reliably check for
     # that.
+    ndims(pa1) == ndims(pa2) || throw(
+        ArgumentError(
+            "Cannot merge values indexed with $(ndims(pa1)) and $(ndims(pa2)) " *
+            "dimensions; index the array with as many indices as it has dimensions.",
+        ),
+    )
     if axes(pa1.data) != axes(pa2.data)
-        throw(ArgumentError("Cannot merge PartialArrays with different axes"))
+        throw(
+            ArgumentError(
+                "Cannot merge values with different axes; set values within the axes " *
+                "of the whole array, or give a template with the full shape.",
+            ),
+        )
     end
     result = copy(pa2)
     new_data, new_mask = result.data, result.mask
@@ -779,11 +805,13 @@ at `ind` set, this function will attempt to merge the values recursively.
 
 Returns the value to be set at `ind`, plus the value of the mask at `ind`.
 """
-function _merge_element(x1::PartialArray, x2::PartialArray, ind, ::Val{true})
+function _merge_element(
+    x1::PartialArray, x2::PartialArray, ind, recurse::R
+) where {R<:Union{Val{true},Function}}
     m1 = x1.mask[ind]
     m2 = x2.mask[ind]
     return if m1 && m2
-        _merge(x1.data[ind], x2.data[ind], Val(true)), true
+        _merge(x1.data[ind], x2.data[ind], recurse), true
     else
         _merge_element(x1, x2, ind, Val(false))
     end

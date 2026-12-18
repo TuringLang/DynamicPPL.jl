@@ -9,8 +9,12 @@ using AbstractPPL: AbstractPPL
 using Distributions
 using DynamicPPL
 using LinearAlgebra: I, Cholesky
+using ComponentArrays: ComponentVector
+using DimensionalData: DimensionalData as DD
 using MCMCChains: MCMCChains
+using OffsetArrays: OffsetArray
 using Random: Random, Xoshiro
+using StableRNGs: StableRNG
 using Test
 
 short_varinfo_name(::DynamicPPL.ThreadSafeVarInfo) = "ThreadSafeVarInfo"
@@ -150,15 +154,15 @@ const GDEMO_DEFAULT = DynamicPPL.TestUtils.demo_assume_observe_literal()
         end
         model = demo_condition()
 
-        # Test that different syntaxes work and give the same underlying CondFixContext
+        # Test that different syntaxes give the same bindings
         @testset "conditioning NamedTuple" begin
             expected_values = @vnt begin
                 y := 2
             end
-            @test condition(model, (y=2,)).context.values == expected_values
-            @test condition(model; y=2).context.values == expected_values
-            @test condition(model; y=2).context.values == expected_values
-            @test (model | (y=2,)).context.values == expected_values
+            @test conditioned(condition(model, (y=2,))) == expected_values
+            @test conditioned(condition(model; y=2)) == expected_values
+            @test conditioned(condition(model; y=2)) == expected_values
+            @test conditioned(model | (y=2,)) == expected_values
             conditioned_model = condition(model, (y=2,))
             @test keys(VarInfo(conditioned_model)) == [@varname(x)]
         end
@@ -168,10 +172,10 @@ const GDEMO_DEFAULT = DynamicPPL.TestUtils.demo_assume_observe_literal()
             expected_values = @vnt begin
                 y := 2
             end
-            @test condition(model, Dict(@varname(y) => 2)).context.values == expected_values
-            @test condition(model, @varname(y) => 2).context.values == expected_values
-            @test (model | (@varname(y) => 2,)).context.values == expected_values
-            @test (model | (@varname(y) => 2)).context.values == expected_values
+            @test conditioned(condition(model, Dict(@varname(y) => 2))) == expected_values
+            @test conditioned(condition(model, @varname(y) => 2)) == expected_values
+            @test conditioned(model | (@varname(y) => 2,)) == expected_values
+            @test conditioned(model | (@varname(y) => 2)) == expected_values
             conditioned_model = condition(model, Dict(@varname(y) => 2))
             @test keys(VarInfo(conditioned_model)) == [@varname(x)]
 
@@ -180,7 +184,7 @@ const GDEMO_DEFAULT = DynamicPPL.TestUtils.demo_assume_observe_literal()
                 x := 1
                 y := 2
             end
-            @test condition(model, (@varname(x) => 1, @varname(y) => 2)).context.values ==
+            @test conditioned(condition(model, (@varname(x) => 1, @varname(y) => 2))) ==
                 expected_values
             conditioned_model = condition(model, (@varname(x) => 1, @varname(y) => 2))
             @test keys(VarInfo(conditioned_model)) == []
@@ -191,18 +195,312 @@ const GDEMO_DEFAULT = DynamicPPL.TestUtils.demo_assume_observe_literal()
             expected_values = @vnt begin
                 y := 2
             end
-            @test condition(model, (@vnt begin
+            @test conditioned(condition(model, (@vnt begin
                 y := 2
-            end)).context.values == expected_values
-            @test (model | (@vnt begin
+            end))) == expected_values
+            @test conditioned(model | (@vnt begin
                 y := 2
-            end)).context.values == expected_values
+            end)) == expected_values
         end
 
         @testset "deconditioning" begin
             conditioned_model = condition(model, (y=2,))
             deconditioned_model = decondition(conditioned_model)
             @test keys(VarInfo(deconditioned_model)) == [@varname(x), @varname(y)]
+        end
+
+        @testset "removal markers of arguments" begin
+            @model function demo_argument(x)
+                m ~ Normal()
+                for i in eachindex(x)
+                    x[i] ~ Normal(m)
+                end
+            end
+            argmodel = demo_argument([1.0, 2.0])
+            # A removal replaces the removals below it, and a later binding wins over it.
+            once = decondition(decondition(argmodel, @varname(x[1])), @varname(x))
+            @test once == decondition(argmodel, @varname(x))
+            # Models that remove every name compare and hash alike.
+            everything = decondition(argmodel)
+            @test decondition(everything, @varname(x[1])) == everything
+            @test hash(decondition(everything, @varname(x[1]))) == hash(everything)
+            cycle(m) = decondition(condition(m, @varname(x) => [3.0, 4.0]), @varname(x))
+            # Repeated binding and removal must not grow the model type: deep types
+            # overflow the stack in Mooncake.
+            @test typeof(cycle(cycle(once))) == typeof(once)
+            rebound = condition(once, @varname(x) => [3.0, 4.0])
+            @test keys(rand(rebound)) == [@varname(m)]
+            @test conditioned(rebound)[@varname(x)] == [3.0, 4.0]
+            # A marker at a submodel address still removes the child's own observation.
+            @model inner_argument(y) = y ~ Normal()
+            @model outer_argument() = a ~ to_submodel(inner_argument(1.0))
+            replaced = condition(
+                decondition(outer_argument(), @varname(a.y)), @varname(a.y) => 3.0
+            )
+            @test logjoint(replaced, (;)) ≈ logpdf(Normal(), 3.0)
+            # Removing more elements of an argument keeps the model type.
+            first_element = decondition(argmodel, @varname(x[1]))
+            @test typeof(decondition(first_element, @varname(x[2]))) ==
+                typeof(first_element)
+            # Overlapping removals add up in either order.
+            @model function vector_argument(x)
+                for i in eachindex(x)
+                    x[i] ~ Normal()
+                end
+            end
+            overlapping = vector_argument([1.0, 2.0, 3.0])
+            for (a, b) in
+                ((@varname(x[1:2]), @varname(x[2:3])), (@varname(x[2:3]), @varname(x[1:2])))
+                @test length(rand(decondition(decondition(overlapping, a), b))) == 3
+            end
+            @test Set(keys(rand(decondition(argmodel, @varname(x[end]))))) ==
+                Set([@varname(m), @varname(x[2])])
+            # Deriving models leaves the input model unchanged.
+            before = deepcopy((conditioned(first_element), fixed(first_element)))
+            decondition(first_element, @varname(x[2]))
+            unfix(fix(first_element, @varname(m) => 0.0), @varname(m))
+            condition(first_element, @varname(x[1]) => 3.0)
+            @test (conditioned(first_element), fixed(first_element)) == before
+            @test Set(keys(rand(first_element))) == Set([@varname(m), @varname(x[1])])
+            given = DynamicPPL.templated_setindex!!(
+                VarNamedTuple(), 3.0, @varname(x[1]), zeros(2)
+            )
+            condition(argmodel, given, @varname(x[2]) => 4.0)
+            @test !haskey(given, @varname(x[2]))
+            # Removing every element, one by one or as a range, removes the argument.
+            @model whole_argument(x) = x ~ MvNormal(zeros(2), I)
+            each = decondition(whole_argument([1.0, 2.0]), @varname(x[1]), @varname(x[2]))
+            @test keys(rand(each)) == [@varname(x)]
+            whole = decondition(each, @varname(x))
+            @test keys(rand(whole)) == [@varname(x)]
+            @test decondition(whole, @varname(x)) == whole
+            # A whole removal also reaches the longer `x` of a child that shares the names.
+            @model third_entry(x) = x[3] ~ Normal()
+            @model shorter(x) = (
+                x[1] ~ Normal();
+                s ~ to_submodel(third_entry([missing, missing, 3.0]), false)
+            )
+            chained = decondition(
+                decondition(shorter([1.0, 2.0]), @varname(x[1:2])), @varname(x)
+            )
+            @test loglikelihood(chained, InitFromPrior()) == 0.0
+            range = decondition(whole_argument([1.0, 2.0]), @varname(x[1:2]))
+            @test keys(rand(range)) == [@varname(x)]
+            # A mask removes the argument positions it selects, after Julia's shape check.
+            three_argument = demo_argument([1.0, 2.0, 3.0])
+            masked = decondition(three_argument, @varname(x[[true, false, true]]))
+            @test Set(keys(rand(masked))) ==
+                Set([@varname(m), @varname(x[1]), @varname(x[3])])
+            # Every index form outside the argument throws as an integer one does.
+            for vn in (@varname(x[[true, false]]), @varname(x[3:4]), @varname(x[[1, 4]]))
+                @test_throws "lies beyond the argument `x`" decondition(three_argument, vn)
+            end
+            @test_throws "nothing there to remove" decondition(
+                three_argument, @varname(x[4])
+            )
+            outside = DynamicPPL.templated_setindex!!(
+                VarNamedTuple(), 5.0, @varname(x[4]), zeros(4)
+            )
+            @test_throws "`x[4]` lies beyond" condition(three_argument, outside)
+            covered = condition(demo_argument(missing), @varname(x) => [1.0, 2.0])
+            @test_throws "`x[3]` lies beyond" fix(covered, @varname(x[3]) => 5.0)
+            # An empty splat is absent, as `missing` is.
+            @model splat_argument(x...) = (x[1] ~ Normal())
+            unstored = condition(splat_argument(), @varname(x[1]) => 1.0)
+            @test_throws "has no storage" unstored()
+            # An argument is bound and removed only by whole entries, also when absent.
+            inside = "inside the entry"
+            nested = demo_argument([[1.0, 2.0], [3.0]])
+            @test_throws inside condition(nested, @varname(x[1][2]) => 1.0)
+            for bind in (condition, fix, (|))
+                @test_throws inside bind(nested, (@varname(x[1][2]) => 1.0,))
+                @test_throws "`x[0]` lies beyond the argument `x`" bind(
+                    three_argument, (@varname(x[0]) => 1.0,)
+                )
+            end
+            @test_throws inside fix(demo_argument([missing, 2.0]), @varname(x[1].a) => 1.0)
+            @test_throws inside decondition(nested, @varname(x[1][2]))
+            @test_throws inside unfix(three_argument, @varname(x[1][3]))
+            @test_throws inside condition(demo_argument(missing), @varname(x[1][2]) => 1.0)
+            record = demo_argument((a=[1.0, 2.0],))
+            @test_throws "inside the entry `x.a`" decondition(record, @varname(x.a[1]))
+            @test decondition(record, @varname(x.b[1])) isa Model
+            @model function matrix_argument(x)
+                for i in axes(x, 1), j in axes(x, 2)
+                    x[i, j] ~ Normal()
+                end
+            end
+            diagonal = decondition(
+                matrix_argument([1.0 2.0; 3.0 4.0]), @varname(x[[true false; false true]])
+            )
+            @test Set(keys(rand(diagonal))) == Set([@varname(x[1, 1]), @varname(x[2, 2])])
+            # A parent's removal within a child's argument resolves at the parent, as
+            # `condition` does: the child's argument shape comes from a template.
+            @model linear_argument(x) =
+                for i in eachindex(x)
+                    x[i] ~ Normal()
+                end
+            @model outer_argument(f, x) = a ~ to_submodel(f(x))
+            M = [1.0 2.0; 3.0 4.0]
+            of3 = AbstractPPL.@of(a = (x=AbstractPPL.of(Array, 3),))
+            of22 = AbstractPPL.@of(a = (x=AbstractPPL.of(Array, 2, 2),))
+            forms = [
+                (demo_argument, [1.0, 2.0, 3.0], @varname(x[end]), of3),
+                (demo_argument, [1.0, 2.0, 3.0], @varname(x[[true, false, true]]), of3),
+                (matrix_argument, M, @varname(x[3]), of22),
+                (matrix_argument, M, @varname(x[:, 2]), of22),
+                (linear_argument, M, @varname(x[1, 2]), of22),
+            ]
+            for (f, x, vn, template) in forms
+                own = keys(rand(decondition(f(x), vn)))
+                vn_a = AbstractPPL.prefix(vn, @varname(a))
+                with = template === nothing ? () : (template,)
+                parent = keys(rand(decondition(outer_argument(f, x), vn_a, with...)))
+                @test Set(parent) == Set(map(k -> AbstractPPL.prefix(k, @varname(a)), own))
+            end
+            # Without a template, `end` or a slice, which need the argument's shape, throw
+            # there or at the child; integer indices take the shape at the child.
+            for (f, x, vn) in forms[[1, 4]]
+                vn_a = AbstractPPL.prefix(vn, @varname(a))
+                @test_throws ArgumentError rand(decondition(outer_argument(f, x), vn_a))
+            end
+            linear = decondition(outer_argument(linear_argument, M), @varname(a.x[1, 2]))
+            @test keys(rand(linear)) == [@varname(a.x[1, 2])]
+            linear = decondition(outer_argument(matrix_argument, M), @varname(a.x[3]))
+            @test keys(rand(linear)) == [@varname(a.x[1, 2])]
+            @test_throws BoundsError decondition(
+                outer_argument(matrix_argument, M), @varname(a.x[2:5]), of22
+            )
+            # A removal outside the child leaves its bindings, and their type, alone.
+            whole = outer_argument(demo_argument, [1.0, 2.0, 3.0])
+            elsewhere = decondition(whole, @varname(b))
+            θ = rand(whole)
+            allocations(m) = (logjoint(m, θ); @allocations logjoint(m, θ))
+            @test keys(rand(elsewhere)) == keys(θ)
+            @test allocations(elsewhere) == allocations(whole)
+            # A removal within an argument that holds no observation is a no-op.
+            @model mv_argument(x) = x ~ MvNormal(zeros(2), I)
+            absent = decondition(outer_argument(mv_argument, missing), @varname(a.x[1]))
+            @test keys(rand(absent)) == [@varname(a.x)]
+            # Tuple elements are addressed by a single integer.
+            @model tuple_argument(x) = (x[1] ~ Normal(); x[2] ~ Normal())
+            @test keys(rand(decondition(tuple_argument((1.0, 2.0)), @varname(x[2])))) ==
+                [@varname(x[2])]
+            @test_throws "single integer" decondition(
+                tuple_argument((1.0, 2.0)), @varname(x[1:2])
+            )
+            # A field of a `ComponentVector` and its index name the same storage.
+            @model function component_argument(x)
+                x.a ~ Normal()
+                return x.b ~ MvNormal(zeros(2), I)
+            end
+            component = component_argument(ComponentVector(; a=1.0, b=[2.0, 3.0]))
+            @test_throws "partly bound" rand(decondition(component, @varname(x[2])))
+            @test_throws "inside the entry `x.b`" decondition(component, @varname(x.b[1]))
+            @test isempty(keys(rand(decondition(component, @varname(x.c)))))
+            # Binding or removing a field leaves the other fields observed.
+            @test isempty(keys(rand(condition(component, @varname(x.a) => 5.0))))
+            @test keys(rand(decondition(component, @varname(x.a)))) == [@varname(x[1])]
+            mixed = condition(decondition(component, @varname(x[1])), @varname(x.a) => 5.0)
+            @test isempty(keys(rand(mixed)))
+            by_index = conditioned(condition(component, @varname(x[1]) => 5.0))
+            @test by_index[@varname(x.a)] == 5.0
+            # A removal naming a position outside the argument throws, also from a parent.
+            @test_throws "`x[3]` lies beyond the argument `x`" unfix(
+                argmodel, @varname(x[3])
+            )
+            beyond = decondition(whole, @varname(a.x[4]))
+            @test_throws "`a.x[4]` lies beyond the argument `x`" rand(beyond)
+            for bind in (condition, fix)
+                @test_throws "outside one-based storage" bind(
+                    whole, @varname(a.x[0]) => 1.0
+                )
+            end
+            for remove in (decondition, unfix)
+                @test_throws "outside one-based storage" remove(whole, @varname(a.x[0]))
+            end
+            @model function dimensional_argument(x)
+                x = collect(x)
+                for i in eachindex(x)
+                    x[i] ~ Normal()
+                end
+                return x
+            end
+            dimensional = dimensional_argument(DD.DimArray([1.0, 2.0, 3.0], DD.X(1:3)))
+            removed = decondition(dimensional, @varname(x[X=2]))
+            @test keys(rand(Xoshiro(1), removed)) == [@varname(x[2])]
+            for bind in (condition, fix)
+                @test bind(removed, @varname(x[X=2]) => 5.0)() == [1.0, 5.0, 3.0]
+            end
+            @model dimensional_draw(x) = x[X=2] ~ Normal()
+            removed = decondition(dimensional_draw(dimensional.args.x), @varname(x[X=2]))
+            @test keys(rand(Xoshiro(1), removed)) == [@varname(x[2])]
+            # A removal naming no field of the argument removes nothing, also from a parent.
+            @test keys(rand(decondition(argmodel, @varname(x.a)))) == [@varname(m)]
+            @test keys(rand(decondition(whole, @varname(a.x.q)))) == keys(θ)
+            # A property of an argument addressed by position names none of its entries.
+            viewed = demo_argument(view([1.0, 2.0, 3.0], 1:2))
+            @test keys(rand(decondition(viewed, @varname(x.parent)))) == [@varname(m)]
+            nested = outer_argument(demo_argument, view([1.0, 2.0, 3.0], 1:2))
+            @test keys(rand(decondition(nested, @varname(a.x.parent)))) == [@varname(a.m)]
+            # Removing every field of a record leaves no empty record bound.
+            @model record_argument(x) = (x.a ~ Normal(); x.b ~ Normal())
+            fields = (@varname(x.a), @varname(x.b))
+            @test !haskey(
+                conditioned(decondition(record_argument((a=1.0, b=2.0)), fields...)),
+                @varname(x),
+            )
+        end
+
+        @testset "removal of bound values" begin
+            @model function three()
+                x = zeros(3)
+                for i in eachindex(x)
+                    x[i] ~ Normal()
+                end
+            end
+            listed(m) = keys(DynamicPPL.conditioned(m))
+            of3 = AbstractPPL.@of(x = AbstractPPL.of(Array, 3))
+            # A value is removed whole, never in part.
+            whole = condition(three(), @varname(x) => [1.0, 2.0, 3.0])
+            @test_throws "without naming" decondition(whole, @varname(x[2]))
+            @test isempty(listed(decondition(whole, @varname(x))))
+            fixed_whole = fix(three(), @varname(x) => [1.0, 2.0, 3.0])
+            @test_throws "without naming" unfix(fixed_whole, @varname(x[2]))
+            block = condition(three(), @varname(x[1:2]) => (1.0, 2.0), of3)
+            @test_throws "without naming" decondition(block, @varname(x[1]))
+            @test_throws "without naming" decondition(block, @varname(x[2:3]))
+            @test isempty(listed(decondition(block, @varname(x[1:2]))))
+            # Values bound separately are removed by any name at or above them.
+            each = condition(three(), (@varname(x[i]) => Float64(i) for i in 1:3)..., of3)
+            @test listed(decondition(each, @varname(x[2]))) ==
+                [@varname(x[1]), @varname(x[3])]
+            @test listed(decondition(each, @varname(x[2:3]))) == [@varname(x[1])]
+            # `begin`, `end` and masks resolve against the storage of the bound values.
+            @test listed(decondition(each, @varname(x[end]))) ==
+                [@varname(x[1]), @varname(x[2])]
+            @test listed(decondition(each, @varname(x[[true, false, true]]))) ==
+                [@varname(x[2])]
+            # Removing every position of a value removes the value.
+            @test isempty(listed(decondition(whole, @varname(x[1:3]))))
+            # A record bound field by field has no positions to remove.
+            @model function record()
+                x = ComponentVector(; a=0.0, b=[0.0, 0.0])
+                x.a ~ Normal()
+                return x.b ~ MvNormal(zeros(2), I)
+            end
+            fields = condition(record(), @varname(x.a) => 1.0, @varname(x.b) => [2.0, 3.0])
+            @test_throws "field by field" decondition(fields, @varname(x[1]))
+            of_record = AbstractPPL.@of(
+                x = AbstractPPL.of(ComponentVector(; a=0.0, b=[0.0, 0.0]))
+            )
+            @test_throws "field by field" decondition(fields, @varname(x[1]), of_record)
+            @test listed(decondition(fields, @varname(x.a))) == [@varname(x.b)]
+            # A parent's removal reaches a submodel's binding on the same terms.
+            @model outer() =
+                a ~ to_submodel(condition(three(), @varname(x) => [1.0, 2.0, 3.0]))
+            @test_throws "without naming" rand(decondition(outer(), @varname(a.x[2])))
+            @test length(rand(decondition(outer(), @varname(a.x)))) == 3
         end
     end
 
@@ -774,6 +1072,139 @@ end
     @test_throws ArgumentError rand(Xoshiro(1), condition(masked_local(), short))
 end
 
+@model function two_local()
+    z = zeros(2)
+    for i in 1:2
+        z[i] ~ Normal()
+    end
+end
+@testset "binding a local array element by element" begin
+    z1 = @varname(z[1]) => 1.0
+    z2 = @varname(z[2]) => 2.0
+    model = condition(condition(two_local(), z1), z2)
+    @test logjoint(model, VarNamedTuple()) ≈ logpdf(Normal(), 1.0) + logpdf(Normal(), 2.0)
+    @test isempty(rand(Xoshiro(1), condition(fix(two_local(), z1), z2)))
+end
+@testset "binding a local array by Boolean mask without a template" begin
+    @model function three_local()
+        x = zeros(3)
+        for i in 1:3
+            x[i] ~ Normal()
+        end
+    end
+    mask = @varname(x[[true, false, true]]) => [0.1, 0.2]
+    for op in (condition, fix)
+        @test keys(rand(op(three_local(), mask))) == [@varname(x[2])]
+    end
+    @test logjoint(condition(three_local(), mask), (; x=[0.0, 0.5, 0.0])) ≈
+        sum(logpdf.(Normal(), [0.1, 0.5, 0.2]))
+end
+
+@model history_child(y) = y ~ Normal()
+@model function history_model(x)
+    m ~ Normal()
+    for i in eachindex(x)
+        x[i] ~ Normal(m)
+    end
+    z = zeros(2)
+    for i in 1:2
+        z[i] ~ Normal(m)
+    end
+    r = (a=0.0, b=0.0)
+    r.a ~ Normal()
+    r.b ~ Normal(r.a)
+    a ~ to_submodel(history_child(1.0))
+    return nothing
+end
+@testset "random binding histories match a reference" begin
+    parents = [
+        @varname(x[1]) => @varname(m),
+        @varname(x[2]) => @varname(m),
+        @varname(z[1]) => @varname(m),
+        @varname(z[2]) => @varname(m),
+        @varname(r.b) => @varname(r.a),
+    ]
+    all_vns = [@varname(m); first.(parents); @varname(r.a); @varname(a.y)]
+    xdata = Dict(@varname(x[1]) => 1.0, @varname(x[2]) => 2.0)
+    parent = Dict(parents)
+    # Each address takes its value from a fixed binding, an observed binding or argument
+    # data that `decondition` has not removed, in that order; otherwise it is drawn.
+    argdata(vn) = vn == @varname(a.y) ? 1.0 : get(xdata, vn, nothing)
+    function role(ref, vn)
+        haskey(ref.fixed, vn) && return (:fixed, ref.fixed[vn])
+        haskey(ref.observed, vn) && return (:observed, ref.observed[vn])
+        data = vn in ref.removed ? nothing : argdata(vn)
+        return data === nothing ? (:latent, nothing) : (:observed, data)
+    end
+    # A parent binding cannot replace a child's own argument observation.
+    shadows_child(ref) = any(
+        d -> haskey(d, @varname(a.y)) && !(@varname(a.y) in ref.removed),
+        (ref.observed, ref.fixed),
+    )
+    function check(model, ref)
+        latent = Set(vn for vn in all_vns if role(ref, vn)[1] === :latent)
+        params = rand(StableRNG(0), model)
+        @test Set(keys(params)) == latent
+        value(vn) = vn in latent ? params[vn] : role(ref, vn)[2]
+        dist(vn) = haskey(parent, vn) ? Normal(value(parent[vn])) : Normal()
+        function lp(kind)
+            return sum(
+                vn -> role(ref, vn)[1] === kind ? logpdf(dist(vn), value(vn)) : 0.0, all_vns
+            )
+        end
+        @test logprior(model, params) ≈ lp(:latent)
+        @test loglikelihood(model, params) ≈ lp(:observed)
+        cond, fixd = conditioned(model), fixed(model)
+        for vn in all_vns
+            r, v = role(ref, vn)
+            own = vn != @varname(a.y) || haskey(ref.observed, vn)
+            @test haskey(cond, vn) == (r === :observed && own)
+            r === :observed && own && @test cond[vn] == v
+            @test haskey(fixd, vn) == (r === :fixed)
+        end
+    end
+    for seed in 1:6
+        rng = StableRNG(seed)
+        model = history_model([1.0, 2.0])
+        ref = (;
+            observed=Dict{VarName,Float64}(),
+            fixed=Dict{VarName,Float64}(),
+            removed=Set{VarName}(),
+        )
+        for step in 1:12
+            op = rand(rng, (:condition, :fix, :decondition, :unfix))
+            vn, v = rand(rng, all_vns), round(randn(rng); digits=2)
+            new = deepcopy(ref)
+            before = deepcopy((conditioned(model), fixed(model)))
+            if op in (:condition, :fix)
+                bind = op === :condition ? condition : fix
+                roles = (new.observed, new.fixed)
+                mine, other = op === :condition ? roles : reverse(roles)
+                # Cross-role overlap, and fixing argument data, throw at the call.
+                if haskey(other, vn) ||
+                    (op === :fix && haskey(xdata, vn) && !(vn in ref.removed))
+                    @test_throws ArgumentError bind(model, vn => v)
+                    continue
+                end
+                next = bind(model, vn => v)
+                mine[vn] = v
+            else
+                next = (op === :decondition ? decondition : unfix)(model, vn)
+                delete!(op === :decondition ? new.observed : new.fixed, vn)
+                removes = op === :decondition && argdata(vn) !== nothing
+                removes && push!(new.removed, vn)
+            end
+            @test (conditioned(model), fixed(model)) == before
+            if shadows_child(new)
+                @test_throws ArgumentError rand(next)
+                continue
+            end
+            model, ref = next, new
+            check(model, ref)
+        end
+    end
+end
+
 @model function first_of_two()
     x = Vector{Vector{Float64}}(undef, 2)
     return x[1] ~ MvNormal(zeros(2), I)
@@ -784,6 +1215,429 @@ end
     predicted(x) = DynamicPPL.predict(Xoshiro(1), first_of_two(), VarNamedTuple(; x)).params
     @test isempty(predicted(xs))
     @test isempty(predicted((xs[1],)))
+end
+
+@model function laws_demo(y, z)
+    a ~ Normal()
+    b ~ Normal(a)
+    c ~ Normal(b + z)
+    return y ~ Normal(c)
+end
+@model function laws_vector(y)
+    a ~ Normal()
+    b ~ Normal(a)
+    for i in eachindex(y)
+        y[i] ~ Normal(b)
+    end
+end
+@testset "model laws" begin
+    model = laws_demo(1.5, 0.1)
+    DynamicPPL.TestUtils.test_model_laws(
+        model, (a=0.3,), (b=-0.2,); arguments=(y=2.0,), covariate=@varname(z)
+    )
+    DynamicPPL.TestUtils.test_model_laws(
+        laws_vector([1.5, 2.5]), (a=0.3,), (b=-0.2,); arguments=(y=[2.0, 3.0],)
+    )
+end
+
+@model deconditioned_mv(x) = x ~ MvNormal(zeros(2), I)
+@model deconditioned_record(r) = r ~ product_distribution((a=Normal(), b=Normal()))
+@model record_local() = (r ~ product_distribution((a=Normal(), b=Normal())); r)
+@model mv_local() = x ~ MvNormal(zeros(2), I)
+@model normal_local() = x ~ Normal()
+@model independent_local() = x ~ independent_distribution(Normal())
+@model absent_entries(x=missing) = (
+    x = coalesce(x, zeros(2)); x[1] ~ Normal(); x[2] ~ Normal()
+)
+@testset "rebinding deconditioned arguments" begin
+    mv = decondition(deconditioned_mv(zeros(2)))
+    @test_throws "partly bound" condition(mv, @varname(x[1]) => 0.5)()
+    record = deconditioned_record((a=1.0, b=2.0))
+    @test_throws "partly bound" condition(decondition(record), @varname(r.a) => 3.0)()
+    rebound = condition(decondition(record, @varname(r.a)), @varname(r.a) => 3.0)
+    @test rebound() == (a=3.0, b=2.0)
+    @test loglikelihood(rebound, (;)) ≈ logpdf(Normal(), 3.0) + logpdf(Normal(), 2.0)
+    @test_throws "partly bound" fix(decondition(record), @varname(r.a) => 3.0)()
+    # A local record bound by all its fields is the whole record.
+    @test fix(record_local(), @varname(r.a) => 1.0, @varname(r.b) => 2.0)() ==
+        (a=1.0, b=2.0)
+    # A local bound in part, by field or by element, throws at its tilde-statement.
+    for bind in (condition, fix)
+        @test_throws "partly bound" bind(record_local(), @varname(r.a) => 1.0)()
+        @test_throws "partly bound" bind(mv_local(), @varname(x[1]) => 1.0)()
+    end
+    # An observed local bound by element may hold a batch of draws.
+    batch = (@varname(x[1]) => 1.0, @varname(x[2]) => 2.0)
+    for model in (normal_local(), independent_local())
+        @test loglikelihood(condition(model, batch...), (;)) ≈
+            loglikelihood(Normal(), [1.0, 2.0])
+    end
+    draws = [@varname(x[i, j]) => Float64(i + 2(j - 1)) for i in 1:2, j in 1:2]
+    @test loglikelihood(condition(mv_local(), draws...), (;)) ≈
+        loglikelihood(MvNormal(zeros(2), I), [1.0 3.0; 2.0 4.0])
+    other = condition(decondition(record, @varname(r.a)), @varname(r.b) => 3.0)
+    @test_throws "partly bound" other()
+    # A whole fixed value applies even where part of the argument is deconditioned.
+    partly = deconditioned_mv(Union{Missing,Float64}[1.0, missing])
+    @test fix(decondition(partly, @varname(x[1])); x=[5.0, 6.0])() == [5.0, 6.0]
+    # A binding within an absent argument never reads the argument.
+    absent = condition(absent_entries(), @varname(x[1]) => 5.0)
+    @test conditioned(absent)[@varname(x[1])] == 5.0
+    @test keys(rand(decondition(absent, @varname(x[1])))) ==
+        [@varname(x[1]), @varname(x[2])]
+    beyond = condition(absent_entries(), @varname(x[3]) => 1.0)
+    beyond = fix(
+        beyond, @varname(x[2]) => 2.0, AbstractPPL.@of(x = AbstractPPL.of(Array, 2))
+    )
+    @test_throws "`x[3]` lies beyond the argument `x`" beyond()
+    narrow = decondition(absent_entries(Float32[1, 2]), @varname(x[1]))
+    @test_throws "not exactly representable" condition(narrow, @varname(x[1]) => 0.1)
+end
+
+@model fixed_size() = x ~ MvNormal(zeros(2), I)
+@model fixed_arg(x) = x ~ MvNormal(zeros(2), I)
+@model fixed_kw(; x=missing) = x ~ MvNormal(zeros(2), I)
+@model fixed_elem(x) = (x[1] ~ MvNormal(zeros(2), I); x)
+@model fixed_uni() = x ~ Normal()
+@model fixed_matrix() = x ~ filldist(Normal(), 2, 2)
+@model fixed_outer() = a ~ to_submodel(fixed_size())
+@model fixed_cholesky() = x ~ LKJCholesky(2, 1.0)
+@testset "fixed values match the distribution's sample size" begin
+    for model in [
+        fix(fixed_size(); x=ones(3)),
+        fix(decondition(fixed_arg(zeros(2))); x=ones(3)),
+        fix(fixed_arg([missing, missing, missing]); x=ones(3)),
+        fix(fixed_kw(); x=ones(3)),
+        fix(fixed_elem(Any[missing]), @varname(x[1]) => ones(3)),
+        fix(fixed_uni(); x=ones(3)),
+        fix(fixed_matrix(); x=ones(4)),
+        fix(fixed_outer(), @varname(a.x) => ones(3)),
+    ]
+        @test_throws "but the distribution has sample size" model(Xoshiro(1))
+    end
+    @test fix(fixed_size(); x=ones(2))(Xoshiro(1)) == ones(2)
+    @test fix(fixed_matrix(); x=ones(2, 2))(Xoshiro(1)) == ones(2, 2)
+    cholesky_value = rand(Xoshiro(1), LKJCholesky(2, 1.0))
+    @test fix(fixed_cholesky(); x=cholesky_value)(Xoshiro(1)) isa Cholesky
+end
+
+struct CopyBox{T}
+    x::T
+end
+struct CopyAbstract
+    x::AbstractVector
+end
+mutable struct CopyMutable
+    x::Union{Missing,Float64}
+end
+@model function copy_field(c)
+    for i in eachindex(c.x)
+        c.x[i] ~ Normal()
+    end
+end
+@model copy_dict(d) = (d[:a] ~ Normal())
+@model function copy_tuple(t)
+    for i in eachindex(t[1])
+        t[1][i] ~ Normal()
+    end
+end
+@model function copy_keyword(; y=Union{Missing,Float64}[1.0, missing])
+    for i in eachindex(y)
+        y[i] ~ Normal()
+    end
+end
+@model copy_mutable(s) = (s.x ~ Normal(); a ~ Normal())
+@model copy_covariate(c, y) = (y ~ Normal(); c)
+@testset "draws go into a copy of each argument that can hold `missing`" begin
+    data() = Union{Missing,Float64}[1.0, missing]
+    # Below the top level, only an entry holding nothing but `missing` can be drawn.
+    inner() = Union{Missing,Float64}[missing]
+    for (model, argument) in [
+        (copy_field((x=inner(),)), m -> m.args.c),
+        (copy_tuple((inner(), 2.0)), m -> m.args.t),
+        (copy_field(CopyBox(inner())), m -> m.args.c.x),
+        (copy_field(CopyAbstract(inner())), m -> m.args.c.x),
+        (copy_keyword(), m -> m.defaults.y),
+        (copy_keyword(; y=data()), m -> m.defaults.y),
+        (copy_tuple(AbstractVector[inner()]), m -> m.args.t),
+    ]
+        before = deepcopy(argument(model))
+        model()
+        @test isequal(argument(model), before)
+        @test length(keys(rand(model))) == length(keys(rand(model))) == 1
+    end
+    # An entry holding both data and `missing` is rejected when the model is built.
+    @test_throws "inside its entry" copy_field((x=data(),))
+    @test_throws "inside its entry" copy_tuple((data(), 2.0))
+    @test_throws "is a dictionary holding `missing`" copy_dict(Dict(:a => missing))
+    @test copy_dict(Dict{Symbol,Any}(:a => 1.0))() == 1.0
+    # A `missing` field of a mutable struct stays latent across evaluations.
+    mutable_model = copy_mutable(CopyMutable(missing))
+    @test Set(keys(rand(mutable_model))) == Set([@varname(s.x), @varname(a)])
+    @test Set(keys(rand(mutable_model))) == Set([@varname(s.x), @varname(a)])
+    # Bound values are written into a copy too.
+    for y in ([1.0, 2.0], data())
+        before = copy(y)
+        bound = condition(copy_keyword(; y), @varname(y[2]) => 5.0)
+        @test loglikelihood(bound, (;)) ≈ logpdf(Normal(), 1.0) + logpdf(Normal(), 5.0)
+        @test isequal(y, before)
+    end
+    # A covariate is only read, so it is passed as given.
+    covariate = data()
+    @test copy_covariate(covariate, 1.0)() === covariate
+end
+
+@model function tilde_rebound(x)
+    x = collect(skipmissing(x))
+    m ~ Normal()
+    for i in eachindex(x)
+        x[i] ~ Normal(m)
+    end
+    return x
+end
+@model function tilde_reversed(x)
+    x = reverse(x)
+    for i in eachindex(x)
+        x[i] ~ Normal()
+    end
+end
+@model tilde_appended(x) = (x = vcat(x, 9.0); x[end] ~ Normal())
+@model tilde_bound_reshaped(x) = (x = reshape(x, 2, 2); x[1, 2] ~ Normal())
+@model tilde_nested_extended(x) = a ~ to_submodel(tilde_extended(x))
+@model function tilde_extended(x)
+    x = vcat(x, missing)
+    for i in eachindex(x)
+        x[i] ~ Normal()
+    end
+end
+@model function tilde_overwritten(x)
+    m ~ Normal()
+    x[2] = missing
+    return x[2] ~ Normal(m)
+end
+@model tilde_reshaped(x) = (x = reshape(x, 2, 2); x[CartesianIndex(1, 2)] ~ Normal())
+@model tilde_mixed(x) = x[CartesianIndex(1, 2), 1] ~ Normal()
+@model tilde_spanned(x) = (x = vcat(x, missing); x[1:3] ~ MvNormal(zeros(3), I))
+@model tilde_column(x) = (x = reshape(x, 2, 2); x[:, 1] ~ MvNormal(zeros(2), I))
+@model tilde_filled(x) = (x[2] = 0.5; x[1] ~ Normal(); x[2] ~ Normal())
+@model tilde_built(y...) = (y = (0.0, 0.0); y[1] ~ Normal(); y[2] ~ Normal())
+@testset "argument roles follow the value passed to the model" begin
+    @test_throws "holds `missing`" rand(tilde_reversed([missing, 1.0]))
+    # A fully observed argument's data is observed after a reshape.
+    @test loglikelihood(tilde_reshaped([1.0, 2.0, 3.0, 4.0]), (;)) ≈ logpdf(Normal(), 3.0)
+    @test loglikelihood(tilde_mixed(reshape(1.0:8.0, 2, 2, 2)), (;)) ≈ logpdf(Normal(), 3.0)
+    # An address beyond a fully observed argument throws.
+    @test_throws "`x[3]` lies beyond the argument `x`" rand(tilde_extended([1.0, 2.0]))
+    @test_throws "lies beyond" rand(tilde_spanned([1.0, 2.0]))
+    # An argument passed with `missing` entries must keep its shape.
+    for (f, x) in (
+        (tilde_extended, [1.0, missing]),
+        (tilde_rebound, [missing, 1.0, 2.0]),
+        (tilde_reshaped, [1.0, missing, 3.0, 4.0]),
+        (tilde_column, [1.0, missing, 3.0, 4.0]),
+    )
+        @test_throws "must keep its shape" rand(f(x))
+    end
+    # Every evaluation path checks it.
+    partly = Union{Missing,Float64}[1.0, missing]
+    for evaluate in (
+        rand,
+        m -> LogDensityFunction(m),
+        m -> DynamicPPL.init!!(m, VarInfo(), InitFromPrior(), UnlinkAll()),
+    )
+        @test_throws "must keep its shape" evaluate(tilde_extended(partly))
+        @test_throws "must keep its shape" evaluate(tilde_nested_extended(partly))
+    end
+    # A whole binding gives the argument its shape, and the error says so.
+    rebound = condition(
+        tilde_bound_reshaped([missing, 2.0]), @varname(x) => [1.0, 2.0, 3.0, 4.0]
+    )
+    @test_throws "as bound by" rand(rebound)
+    # A fixed entry is written into the body's value, which must keep its shape too.
+    fixed_end = fix(tilde_appended(fill(missing, 2)), @varname(x[2]) => 5.0)
+    @test_throws "must keep its shape" fixed_end()
+    # So must one whose observations are all removed one by one.
+    emptied = decondition(tilde_extended([1.0, missing]), @varname(x[1]))
+    @test_throws "must keep its shape" rand(emptied)
+    for removed in (
+        decondition(
+            condition(tilde_appended(partly), @varname(x[2]) => 5.0),
+            @varname(x[1]),
+            @varname(x[2]),
+        ),
+        decondition(tilde_appended([1.0, 2.0]), @varname(x)),
+    )
+        @test_throws "must keep its shape" rand(removed)
+    end
+    for remove in (decondition, unfix)
+        empty = tilde_appended(fill(missing, 2))
+        @test hash(remove(empty)) == hash(remove(empty))
+        @test remove(remove(empty)) == remove(empty)
+    end
+    @model reindexed(x) = (x = OffsetArray(x, 0:1); x[0] ~ Normal())
+    @test_throws "as passed" rand(decondition(reindexed([1.0, 2.0])))
+    @model wrapped(x) = (x[1] ~ Normal(); x[2] ~ Normal())
+    for wrap in (adjoint, transpose)
+        model = wrapped(wrap(Union{Missing,Float64}[missing, 1.0]))
+        @test keys(rand(model)) == [@varname(x[1, 1])]
+    end
+    observed = tilde_reversed([1.0, 2.0])
+    @test DynamicPPL.conditioned(decondition(observed)) == VarNamedTuple()
+    @test DynamicPPL.fixed(unfix(fixed_end)) == VarNamedTuple()
+    @test decondition(observed) == decondition(observed)
+    @test hash(decondition(observed)) == hash(decondition(observed))
+    # An absent argument is free, so the body may build it.
+    @test keys(rand(tilde_built())) == [@varname(y[1]), @varname(y[2])]
+    overwritten = tilde_overwritten(Union{Missing,Float64}[1.0, 2.0])
+    @test_throws "holds `missing`" rand(overwritten)
+    # An entry passed as `missing` is drawn over a value the body assigns.
+    @test keys(rand(tilde_filled(Union{Missing,Float64}[1.0, missing]))) == [@varname(x[2])]
+end
+
+@model doubled(y) = (y = 2 .* y; y ~ MvNormal(zeros(2), I))
+@model doubled_entries(y) = (y = 2 .* y; y[1] ~ Normal(); y[2] ~ Normal())
+@testset "argument bindings reach the body like passed data" begin
+    @test_throws "`y.parent` names no entry of the argument `y`" condition(
+        doubled_entries(view([1.0, missing], 1:2)), @varname(y.parent) => [9.0, 9.0]
+    )
+    for y in ([1.0, 2.0], missing)
+        whole = condition(doubled(y), @varname(y) => [3.0, 4.0])
+        @test loglikelihood(whole, (;)) ≈ logpdf(MvNormal(zeros(2), I), [6.0, 8.0])
+    end
+    of2 = AbstractPPL.@of(y = AbstractPPL.of(Array, 2))
+    partly = condition(doubled_entries(missing), @varname(y[1]) => 3.0, of2)
+    @test loglikelihood(partly, rand(partly)) ≈ logpdf(Normal(), 6.0)
+    # Its addresses are decided against the bound value, as against a passed one.
+    for bind in (condition, fix)
+        @test_throws "a bound argument must keep its shape" rand(
+            bind(tilde_extended(missing), @varname(x) => [1.0])
+        )
+        # A binding outside the argument throws as such an address does.
+        for y in ([missing, 2.0], (missing, 2.0))
+            @test_throws "`y[3]` lies beyond the argument `y`" bind(
+                doubled_entries(y), @varname(y[3]) => 1.0
+            )
+        end
+    end
+    # A template-backed observation that the body clears throws, as a passed one does.
+    ofx = AbstractPPL.@of(x = AbstractPPL.of(Array, 2))
+    cleared = condition(tilde_overwritten(missing), @varname(x[2]) => 5.0, ofx)
+    @test_throws "holds `missing`" rand(cleared)
+    filled = condition(doubled_entries([missing, 2.0]), @varname(y[1]) => 3.0)
+    @test loglikelihood(filled, (;)) ≈ logpdf(Normal(), 6.0) + logpdf(Normal(), 4.0)
+end
+
+@model binding_leaf(x=missing) = (x ~ Normal(); x)
+@model binding_mv(x) = x ~ MvNormal(zeros(2), I)
+@model function binding_alloc(x=missing, n=2)
+    x === missing && (x = Vector{Float64}(undef, n))
+    for i in 1:n
+        x[i] ~ Normal()
+    end
+    return x
+end
+@model binding_indexed(x) = x[1] ~ Normal()
+@model binding_seen(x) = (seen = copy(x); x[1] ~ Normal(); x[2] ~ Normal(); seen)
+@model binding_whole(x, dist) = x ~ dist
+@model binding_kwsplat(; kw...) = kw ~ product_distribution((a=Normal(), b=Normal()))
+@model binding_slice(x) = (x[1:2] ~ MvNormal(zeros(2), I); x)
+@model binding_rows(x) = (x[1] ~ MvNormal(zeros(1), I); x[2] ~ MvNormal(zeros(1), I))
+struct BindingFields
+    a::Any
+    b::Float64
+end
+@model binding_fields(x) = (x.a ~ Normal(); x.b ~ Normal())
+@model binding_blanked(x) = (x = [missing, x[2]]; x ~ MvNormal(zeros(2), I))
+@testset "binding validation" begin
+    template = AbstractPPL.@of(x = AbstractPPL.of(Array, 2))
+    # A partly bound `missing` argument stays `missing`; its tildes read the bindings.
+    @test fix(binding_alloc(), @varname(x[1]) => 5.0)()[1] == 5.0
+    allocated = condition(binding_alloc(), @varname(x[1]) => 5.0)
+    @test allocated()[1] == 5.0
+    @test keys(rand(allocated)) == [@varname(x[2])]
+    @test loglikelihood(allocated, rand(allocated)) ≈ logpdf(Normal(), 5.0)
+    # With a template, the body sees the bound values and `missing` elsewhere.
+    for bind in (condition, fix)
+        seen = bind(binding_seen(missing), @varname(x[2]) => 2.0, template)
+        @test isequal(seen(), [missing, 2.0])
+    end
+    @test_throws "partly bound" condition(binding_kwsplat(), @varname(kw.a) => 5.0)()
+    # A whole bound value that lacks the tilde's field does not bind it.
+    for bind in (condition, fix)
+        @test_throws "partly bound" bind(binding_fields(missing); x=(a=1.0,))()
+    end
+    @test_throws "partly bound" condition(binding_mv(missing), @varname(x[1]) => 5.0)()
+    @test_throws "partly bound" fix(binding_mv(missing), @varname(x[1]) => 5.0)()
+    @test_throws "has no storage" binding_indexed(missing)()
+    @test_throws "has no storage" DynamicPPL.setthreadsafe(binding_indexed(missing), true)()
+    prefixed = DynamicPPL.prefix(binding_leaf(), @varname(p))
+    @test_throws "not below model prefix p" condition(prefixed; x=1.0)
+    @test_throws "not below model prefix p" condition(prefixed, @varname(p) => 1.0)
+    observed = DynamicPPL.prefix(binding_leaf(1.0), @varname(p))
+    @test_throws "not below model prefix p" decondition(observed, @varname(x))
+    @test_throws "not below model prefix p" unfix(prefixed, @varname(x))
+    @test keys(rand(decondition(observed))) == [@varname(p.x)]
+    @test_throws "partly bound" binding_mv([1.0, missing])()
+    @test_throws "partly bound" binding_mv((1.0, missing))()
+    @test_throws "partly bound" binding_whole([missing, 1.0], Normal())()
+    # The value passed decides what is observed, not the body's value at the tilde.
+    @test_throws "holds `missing`" binding_blanked([1.0, 2.0])()
+    # An argument whose element type admits `missing` is observed once no entry is.
+    @test logjoint(binding_mv(Union{Missing,Float64}[1.0, 2.0]), (;)) ≈
+        logpdf(MvNormal(zeros(2), I), [1.0, 2.0])
+    filled = condition(binding_mv([1.0, missing]), @varname(x[2]) => 5.0)
+    @test loglikelihood(filled, (;)) ≈ logpdf(MvNormal(zeros(2), I), [1.0, 5.0])
+    @test_throws "partly bound" deconditioned_record((a=missing, b=1.0))()
+    @test_throws "partly bound" binding_kwsplat(; a=missing, b=1.0)()
+    # A non-empty value whose entries are all `missing` is latent, like `missing` itself.
+    allmissing = binding_mv([missing, missing])
+    @test keys(VarInfo(allmissing)) == [@varname(x)]
+    params = rand(allmissing)
+    @test logprior(allmissing, params) ≈ logpdf(MvNormal(zeros(2), I), params[@varname(x)])
+    @test loglikelihood(allmissing, params) == 0
+    @test_throws "partly bound" condition(allmissing, @varname(x[2]) => 5.0)()
+    data = [missing, missing, 1.0]
+    @test !any(ismissing, binding_slice(data)())
+    @test isequal(data, [missing, missing, 1.0])
+    record_dist = product_distribution((a=Normal(), b=MvNormal(zeros(1), I)))
+    allmissing_record = binding_whole((a=missing, b=[missing]), record_dist)
+    @test keys(rand(allmissing_record)) == [@varname(x)]
+    @test isempty(conditioned(allmissing_record))
+    @test keys(rand(binding_kwsplat(; a=missing, b=missing))) == [@varname(kw)]
+    @test isempty(rand(binding_whole(Union{Missing,Float64}[], MvNormal(zeros(0), I))))
+    # `conditioned` and `fix` agree with evaluation on which argument entries are data.
+    rows = binding_rows([Union{Missing,Float64}[missing], [1.0]])
+    @test keys(conditioned(rows)) == [@varname(x[2])]
+    @test isempty(rand(fix(rows, @varname(x[1]) => [2.0])))
+    @test keys(rand(binding_rows([[missing], [1.0]]))) == [@varname(x[1])]
+    @test keys(rand(binding_rows(([missing], [1.0])))) == [@varname(x[1])]
+    fields = binding_fields(BindingFields(missing, 1.0))
+    @test keys(conditioned(fields)) == [@varname(x.b)]
+    @test isempty(rand(fix(fields, @varname(x.a) => 0.5)))
+    @test keys(conditioned(binding_seen((missing, 1.0)))) == [@varname(x[2])]
+    @test keys(conditioned(binding_leaf(nothing))) == [@varname(x)]
+    @test_throws "argument observation" fix(binding_leaf(nothing); x=1.0)
+    empty_data = binding_whole(Union{Missing,Float64}[], MvNormal(zeros(0), I))
+    @test keys(conditioned(empty_data)) == [@varname(x)]
+    @test conditioned(binding_indexed(Vector{Vector{Float64}}(undef, 1))) isa VarNamedTuple
+    @test_throws "not a `VarInfo`" condition(binding_leaf(), VarInfo(binding_leaf()))
+    transformed = DynamicPPL.TransformedValue([0.5], DynamicPPL.Unlink())
+    @test_throws "not a `TransformedValue`" fix(binding_leaf(), transformed)
+    @test_throws "use `decondition`" condition(binding_leaf(); x=missing)
+    @test_throws "use `unfix`" fix(binding_leaf(), @varname(x) => [1.0, nothing])
+    # Typed argument storage must hold an element binding exactly.
+    @test_throws "not exactly representable" condition(
+        binding_seen(Float32[1, 2]), @varname(x[1]) => 0.1
+    )
+    # A present argument supplies the storage, so a template must have its size.
+    @test_throws "must have its size" condition(
+        binding_alloc([1.0, 2.0, 3.0]), @varname(x[1]) => 5.0, template
+    )
+    # Storage with an abstract integer element type holds any integer.
+    for T in (Integer, Signed)
+        bound = condition(decondition(binding_indexed(T[0, 0])), @varname(x[1]) => 2)
+        @test conditioned(bound)[@varname(x[1])] === 2
+    end
 end
 
 @info "Completed $(@__FILE__) in $(now() - __now__)."
