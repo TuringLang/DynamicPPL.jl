@@ -1155,12 +1155,7 @@ function _add_values(model, vnt, (vn, value)::Pair{<:VarName}, template)
     root_template = _binding_template(model, vn, template)
     root_template isa NoTemplate &&
         AbstractPPL.is_dynamic(AbstractPPL.getoptic(vn)) &&
-        throw(
-            ArgumentError(
-                "`$vn`: `begin` and `end` need the shape of the value they index; pass a " *
-                "template with `@of`, or name the positions instead",
-            ),
-        )
+        _throw_dynamic_index(vn)
     _check_binding_indices(root_template, AbstractPPL.getoptic(vn), vn)
     # An argument array sets the precision, as its markers may be the template.
     T = if arg isa AbstractArray
@@ -1193,9 +1188,22 @@ function _check_binding_indices(template, optic::AbstractPPL.Index, vn)
         )
     end
     optic.child isa AbstractPPL.Iden && return nothing
+    # A binding used as storage resolves `begin` and `end` only in the last index.
+    template isa VarNamedTuples.PartialArray &&
+        AbstractPPL.is_dynamic(AbstractPPL.ohead(optic)) &&
+        _throw_dynamic_index(vn)
     head = AbstractPPL.concretize_top_level(AbstractPPL.ohead(optic), template)
     child = VarNamedTuples.index_template(template, head)
     return _check_binding_indices(child, optic.child, vn)
+end
+
+@noinline function _throw_dynamic_index(vn)
+    throw(
+        ArgumentError(
+            "`$vn`: `begin` and `end` need the shape of the value they index; pass a " *
+            "template with `@of`, or name the positions instead",
+        ),
+    )
 end
 
 # Storage for the root of `vn`, in the order the docstring of `_make_condfix_values` gives.

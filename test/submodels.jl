@@ -298,6 +298,12 @@ end
         @test_throws "`a.x[3]` lies beyond the argument `x`" rand(
             decondition(tupled, @varname(a.x[3]))
         )
+        # A range binds one value per tuple entry, so its value must be an array.
+        pair = parent(child((missing, missing)))
+        @test condition(pair, @varname(a.x[1:2]) => [5.0, 6.0])() == (5.0, 6.0)
+        @test_throws "spans entries of a tuple argument" condition(
+            pair, @varname(a.x[1:2]) => (5.0, 6.0)
+        )()
         # A parent binds and removes a child's argument only by whole entries.
         @model function nested_child(x)
             for j in eachindex(x[1])
@@ -616,6 +622,15 @@ end
             @test_throws ArgumentError remove(schools(data), vn)
         end
         @test_throws "need the shape" condition(schools(data), @varname(a[end].α) => 0.5)
+        # Nor does a binding used as storage resolve them above another index.
+        of3 = @of(a = of(Array, 3))
+        bound = condition(schools(data), @varname(a[1].α) => 0.5, of3)
+        @test_throws "need the shape" condition(bound, @varname(a[end].α) => 1.0)
+        @test_throws "need the shape" decondition(bound, @varname(a[end].α))
+        @test conditioned(condition(bound, @varname(a[end].α) => 1.0, of3))[@varname(
+            a[3].α
+        )] == 1.0
+        @test isempty(conditioned(decondition(bound, @varname(a[begin].α), of3)))
         # A mask selects positions as it does for `condition`.
         latent_ys(model) = Set(filter(k -> occursin(".y", string(k)), keys(rand(model))))
         @test latent_ys(

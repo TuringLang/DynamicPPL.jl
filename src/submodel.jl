@@ -317,6 +317,15 @@ function _shaped(
 ) where {removal}
     for i in CartesianIndices(node.mask)
         node.mask[i] || continue
+        x = node.data[i]
+        # A value other than an array, bound to a range, is one block over its positions.
+        x isa VarNamedTuples.ArrayLikeBlock && throw(
+            ArgumentError(
+                "`$(absolute(AbstractPPL.append_optic(vn, AbstractPPL.Index(x.ix, x.kw))))` " *
+                "spans entries of a tuple argument; bind an array with one value per " *
+                "entry, or bind the entries one by one",
+            ),
+        )
         name = AbstractPPL.append_optic(vn, AbstractPPL.Index(Tuple(i), (;)))
         VarNamedTuples._tuple_index(AbstractPPL.getoptic(name), arg, absolute(name))
         checkbounds(Bool, keys(arg), i[1]) ||
