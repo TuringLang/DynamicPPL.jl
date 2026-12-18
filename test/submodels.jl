@@ -628,24 +628,17 @@ end
         @test_throws "1-dimensional indices" rand(
             decondition(grid(cells), @varname(a[3].y[1]))
         )
-        # A range that covers a child's own binding is checked as one that overlaps it.
         @model bound() = y ~ Normal()
-        @model function bound_column()
-            a = Matrix{Float64}(undef, 2, 1)
-            for i in 1:2
-                a[i, 1] ~ to_submodel(condition(bound(); y=3.0))
-            end
-        end
-        @test_throws "1-dimensional indices" rand(
-            decondition(bound_column(), @varname(a[1:2].y))
-        )
-        # An integer index of any type addresses a submodel.
         @model function bound_row(c)
             a = zeros(2)
             for i in 1:2
                 a[i] ~ to_submodel(c)
             end
         end
+        # A range over submodels removes each child's own binding.
+        released = decondition(bound_row(condition(bound(); y=3.0)), @varname(a[1:2].y))
+        @test keys(rand(released)) == [@varname(a[1].y), @varname(a[2].y)]
+        # An integer index of any type addresses a submodel.
         vn = @varname(a[Int32(1)].y)
         @test keys(rand(decondition(bound_row(condition(bound(); y=3.0)), vn))) ==
             [@varname(a[1].y)]

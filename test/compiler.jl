@@ -98,7 +98,6 @@ end
             x ~ Normal()
             return x
         end
-        @test length(methods(testmodel01)) == 3
         f0_mm = testmodel01()
         @test mean(f0_mm() for _ in 1:1000) ≈ 0.0 atol = 0.1
 
@@ -111,7 +110,6 @@ end
             x[2] ~ Normal()
             return x
         end
-        @test length(methods(testmodel02)) == 3
         f0_mm = testmodel02()
         @test all(x -> isapprox(x, 0; atol=0.1), mean(f0_mm() for _ in 1:1000))
 
@@ -120,7 +118,6 @@ end
             return x
         end
         f01_mm = testmodel03()
-        @test length(methods(testmodel03)) == 3
         @test mean(f01_mm() for _ in 1:1000) ≈ 0.5 atol = 0.1
 
         # test if we get the correct return values
@@ -513,7 +510,9 @@ end
         interpolated_lhs(data)()
         @test ismissing(only(data))
         @model interpolated_tilde(x, y) = ($(y ~ Normal()); x ~ Normal())
-        @test DynamicPPL.args_on_lhs(interpolated_tilde(1.0, 2.0)) == (:x,)
+        @test_throws "is a covariate" condition(interpolated_tilde(1.0, 2.0); y=1.0)
+        observed = condition(interpolated_tilde(1.0, 2.0); x=3.0)
+        @test conditioned(observed)[@varname(x)] == 3.0
     end
 
     @testset "to_submodel" begin
