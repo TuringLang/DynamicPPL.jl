@@ -123,9 +123,8 @@ haskey(d, @varname(x)), haskey(d, @varname(x[1:2]))
 
 ### What's the problem with this?
 
-One issue that a lack of constructiveness causes is when reading information back from a Chains object.
-MCMCChains.jl, for example, breaks up all variables into its constituent scalar components.
-Thus, even if you have a multivariate distribution
+One issue that a lack of constructiveness causes is when reading information back from a chain that stores each variable as its scalar components.
+For example, even if you have a multivariate distribution
 
 ```@example 1
 using LinearAlgebra
