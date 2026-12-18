@@ -63,11 +63,7 @@ rand(my_model())
 
 However, the constructor of `DynamicPPL.ParamsWithStats` calls `densify!!` on the parameter VNTs, so the values it passes on store `x` as a single array.
 
-!!! note
-    
-    MCMCChains also receives densified VNTs, but it splits them back into separate scalar-valued parameters, so the benefits of densification do not carry over to MCMCChains.
-
-Note that densification, and the resulting improvements in chain structure, is something that can only really be done with VNTs as a base data structure.
+Densification is something that can only really be done with VNTs as a base data structure.
 If we had plain old `OrderedDict`s mapping `x[1] => 1.0` and `x[2] => 2.0`, there would be no way to know that `x` *only* contained these two entries and nothing else.
 This goes back to our arguments about 'constructiveness' [in the VNT motivation page](@ref constructiveness).
 
