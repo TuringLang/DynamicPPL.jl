@@ -4,7 +4,7 @@ using Dates: now
 @info "Testing $(@__FILE__)..."
 __now__ = now()
 
-using AbstractMCMC: SamplingOutput
+using AbstractMCMC: AbstractMCMC, SamplingOutput
 using DynamicPPL
 using Distributions
 using LinearAlgebra
@@ -239,6 +239,14 @@ end
             @test_throws ErrorException f(m(), SamplingOutput(fill(VarNamedTuple(), 1, 1)))
         end
     end
+end
+@testset "Conversion to flat draws" begin
+    T = AbstractMCMC.ParamsWithStats{<:NamedTuple{(:values, :names)}}
+    flat = convert(T, ParamsWithStats(VarNamedTuple(; x=[1.0, 2.0]), (; ess=[0.5])))
+    @test flat.params == (values=[1.0, 2.0], names=[Symbol("x[1]"), Symbol("x[2]")])
+    @test flat.stats == (values=[0.5], names=[Symbol("ess[1]")])
+    @test convert(T, VarNamedTuple(; a=missing)).params.values isa AbstractVector{<:Real}
+    @test_throws ArgumentError convert(T, VarNamedTuple(; s="a"))
 end
 @testset "Prediction filtering preserves structured values" begin
     dist = product_distribution((; a=Normal(), b=Bernoulli(), c=MvNormal(zeros(2), 1)))

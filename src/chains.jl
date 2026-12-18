@@ -268,6 +268,31 @@ end
 _sampling_output_params(draw::ParamsWithStats) = draw.params
 _sampling_output_params(draw::VarNamedTuple) = draw
 
+function Base.convert(
+    ::Type{AbstractMCMC.ParamsWithStats{<:NamedTuple{(:values, :names)}}},
+    draw::Union{ParamsWithStats,VarNamedTuple},
+)
+    params = Iterators.flatten(
+        AbstractPPL.varname_and_value_leaves(vn, value) for
+        (vn, value) in pairs(_sampling_output_params(draw))
+    )
+    stats = draw isa ParamsWithStats ? draw.stats : (;)
+    if !all(stat -> stat isa Union{Real,Missing}, stats)
+        stats = flat_leaves(AbstractPPL.varname_and_value_leaves(stats))
+    end
+    return AbstractMCMC.ParamsWithStats(flat_leaves(params), stats)
+end
+
+function flat_leaves(leaves)
+    # A flat draw holds `missing` by omitting the name.
+    leaves = [leaf for leaf in leaves if !ismissing(last(leaf))]
+    # `Union{}[]` keeps an empty draw an `AbstractVector{<:Real}`, which `Any[]` is not.
+    values = isempty(leaves) ? Union{}[] : map(last, leaves)
+    eltype(values) <: Real ||
+        throw(ArgumentError("flat draws hold only real values, got $(eltype(values))"))
+    return (; values, names=Symbol[Symbol(vn) for (vn, _) in leaves])
+end
+
 """
     convert(::Type{T}, output::AbstractMCMC.SamplingOutput)
 

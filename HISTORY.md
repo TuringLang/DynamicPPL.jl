@@ -1,3 +1,9 @@
+# 0.42.15
+
+DynamicPPL draws now convert to AbstractMCMC 5.19's flat `ParamsWithStats` form, so MCMCChains 8.2's `Chains(output)` accepts a DynamicPPL `SamplingOutput`.
+MCMCChains 8 is now supported.
+See [#1568](https://github.com/TuringLang/DynamicPPL.jl/pull/1568).
+
 # 0.42.14
 
 Added `SamplingOutput` support for `pointwise_logdensities`, `pointwise_loglikelihoods`, and `pointwise_prior_logdensities`, plus conversion to `MCMCChains.Chains`. See [#1506](https://github.com/TuringLang/DynamicPPL.jl/pull/1506).
