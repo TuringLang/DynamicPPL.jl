@@ -380,7 +380,7 @@ end
 function model(mod, linenumbernode, expr, warn)
     modeldef = build_model_definition(expr)
 
-    # Generate main body
+    # Collect the tilde roots in this pass: a separate pass would expand user macros twice.
     modeldef[:body], lhs_roots = generate_mainbody(mod, modeldef[:body], warn, true)
 
     return build_output(modeldef, linenumbernode, lhs_roots)
