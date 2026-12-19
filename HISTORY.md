@@ -7,6 +7,9 @@ See [#1568](https://github.com/TuringLang/DynamicPPL.jl/pull/1568).
 `AbstractMCMC.from_samples(MCMCChains.Chains, draws)` now splits an array-valued statistic into one column per element, as `convert(MCMCChains.Chains, output)` already did, rather than storing `missing`.
 See [#1568](https://github.com/TuringLang/DynamicPPL.jl/pull/1568).
 
+`predict` and the `pointwise_*` functions keep the tag of an input `SamplingOutput`, so `summarystats(predict(model, chain))` works when `chain` is an MCMCChains `Chains2`.
+See [#1568](https://github.com/TuringLang/DynamicPPL.jl/pull/1568).
+
 # 0.42.14
 
 Added `SamplingOutput` support for `pointwise_logdensities`, `pointwise_loglikelihoods`, and `pointwise_prior_logdensities`, plus conversion to `MCMCChains.Chains`. See [#1506](https://github.com/TuringLang/DynamicPPL.jl/pull/1506).

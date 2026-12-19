@@ -348,8 +348,8 @@ for f in (:pointwise_logdensities, :pointwise_loglikelihoods, :pointwise_prior_l
             $($f)(model::Model, chain::AbstractMCMC.SamplingOutput; factorize=false)
 
         Evaluate `$($f)` at each draw and return a `SamplingOutput` of `VarNamedTuple`s.
-        Preserve iteration indices; omit sampling statistics and sampler states.
-        All model parameters must be supplied in each draw.
+        Keep the input's iteration indices and tag; omit sampling statistics and sampler
+        states. All model parameters must be supplied in each draw.
 
         $(_FACTORIZE_KWARG_DOC)
         """
@@ -361,7 +361,7 @@ for f in (:pointwise_logdensities, :pointwise_loglikelihoods, :pointwise_prior_l
             densities = map(chain.samples) do draw
                 $f(model, InitFromParams(_sampling_output_params(draw), nothing); factorize)
             end
-            return AbstractMCMC.SamplingOutput(densities; iterations=chain.iterations)
+            return AbstractMCMC.SamplingOutput(densities, chain)
         end
     end
 end
@@ -371,8 +371,8 @@ end
 
 Sample predictions using each draw's parameters, drawing absent variables from their priors.
 
-Return a `SamplingOutput` with the input's iteration indices and freshly evaluated log
-probabilities. Set `include_all=true` to retain parameters supplied by each input draw.
+Return a `SamplingOutput` with the input's iteration indices and tag, and freshly evaluated
+log probabilities. Set `include_all=true` to retain parameters supplied by each input draw.
 Sampling times and sampler states are not carried over to the predictions.
 """
 function predict(
@@ -419,7 +419,7 @@ function predict(
             ParamsWithStats(densify!!(predicted_params), prediction.stats)
         end
     end
-    return AbstractMCMC.SamplingOutput(predictions; iterations=chain.iterations)
+    return AbstractMCMC.SamplingOutput(predictions, chain)
 end
 function predict(
     model::Model,

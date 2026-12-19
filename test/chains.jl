@@ -11,6 +11,9 @@ using LinearAlgebra
 using Random: Xoshiro
 using Test
 
+struct Tag end
+const Tagged = SamplingOutput{<:Any,<:Any,<:Any,<:Any,<:Any,Tag}
+
 @testset "ParamsWithStats from VarInfo" begin
     @model function f(z)
         x ~ Normal()
@@ -220,7 +223,7 @@ end
     params = [VarNamedTuple(; x=[i / 10, j / 10]) for i in 1:2, j in 1:2]
     fs = (pointwise_logdensities, pointwise_loglikelihoods, pointwise_prior_logdensities)
     for draws in (params, map(p -> ParamsWithStats(p, (;)), params))
-        chain = SamplingOutput(draws; iterations=3:2:5, sampler_states=[:a, :b])
+        chain = SamplingOutput(draws; iterations=3:2:5, sampler_states=[:a, :b], tag=Tag)
         @test returned(m(), chain) == map(p -> p[@varname(x)] + ones(2), params)
         for T in (SamplingOutput, typeof(chain), DynamicPPL.AbstractChains)
             @test convert(T, chain) === chain
@@ -234,6 +237,7 @@ end
         for f in fs, factorize in (false, true)
             result = f(m(), chain; factorize)
             @test (size(result), result.iterations) == (size(chain), chain.iterations)
+            @test result isa Tagged
             @test result.samples ==
                 map(p -> f(m(), InitFromParams(p, nothing); factorize), params)
             @test_throws ErrorException f(m(), SamplingOutput(fill(VarNamedTuple(), 1, 1)))
@@ -258,8 +262,9 @@ end
         VarNamedTuple(), rand(Xoshiro(2), dist), @varname(y[1]), zeros(2)
     )
     for params in (VarNamedTuple(), partial)
-        chain = SamplingOutput(fill(params, 1, 1))
+        chain = SamplingOutput(fill(params, 1, 1); tag=Tag)
         full = predict(Xoshiro(1), m(), chain; include_all=true)
+        @test full isa Tagged
         filtered = predict(Xoshiro(1), m(), chain)[1, 1].params
         @test haskey(filtered, @varname(y[1])) == !haskey(params, @varname(y[1]))
         restored = densify!!(merge(params, filtered))
