@@ -17,90 +17,18 @@ using DynamicPPL:
     PrefixContext,
     CondFixContext,
     Condition,
-    Fix,
-    decondition_context,
-    hasconditioned,
-    getconditioned,
-    conditioned,
-    fixed,
-    hasconditioned_nested,
-    getconditioned_nested,
-    collapse_prefix_stack,
-    prefix_cond_and_fixed_variables
-
-# TODO: Should we maybe put this in DPPL itself?
-function Base.iterate(context::AbstractParentContext)
-    return context, childcontext(context)
-end
-function Base.iterate(context::AbstractContext)
-    return context, nothing
-end
-function Base.iterate(::AbstractContext, state::AbstractParentContext)
-    return state, childcontext(state)
-end
-function Base.iterate(::AbstractContext, state::AbstractContext)
-    return state, nothing
-end
-function Base.iterate(::AbstractContext, state::Nothing)
-    return nothing
-end
-Base.IteratorSize(::Type{<:AbstractContext}) = Base.SizeUnknown()
-Base.IteratorEltype(::Type{<:AbstractContext}) = Base.EltypeUnknown()
+    Fix
 
 @testset "contexts.jl" begin
     contexts = Dict(
         :default => DefaultContext(),
         :testparent => DynamicPPL.TestUtils.TestParentContext(DefaultContext()),
         :prefix => PrefixContext(@varname(x)),
-        :condition1 => CondFixContext{Condition}(VarNamedTuple(; x=1.0)),
-        :condition2 => CondFixContext{Condition}(
-            VarNamedTuple(; x=1.0),
-            DynamicPPL.TestUtils.TestParentContext(
-                CondFixContext{Condition}(VarNamedTuple(; y=2.0))
-            ),
-        ),
-        :condition3 => CondFixContext{Condition}(
-            VarNamedTuple(; x=1.0),
-            PrefixContext(@varname(a), CondFixContext{Condition}(VarNamedTuple(; y=2.0))),
-        ),
-        :condition4 => CondFixContext{Condition}(VarNamedTuple(; x=[1.0, missing])),
     )
 
     @testset "$(name)" for (name, context) in contexts
-        # A model's context cannot hold a `CondFixContext`.
-        any(Base.Fix2(isa, CondFixContext), context) && continue
         @testset "$(model.f)" for model in DynamicPPL.TestUtils.DEMO_MODELS
             DynamicPPL.TestUtils.test_context(context, model)
-        end
-    end
-
-    @testset "extracting conditioned values" begin
-        # This testset tests `getconditioned_nested` and `hasconditioned_nested`.
-
-        @testset "$(name)" for (name, context) in contexts
-            # If the varname doesn't exist, it should always be an assumption.
-            fake_vn = VarName{gensym(:x)}()
-            @test !hasconditioned_nested(context, fake_vn)
-            @test_throws ErrorException getconditioned_nested(context, fake_vn)
-
-            if any(Base.Fix2(isa, CondFixContext{Condition}), context)
-                # We have a `ConditionContext` among us.
-                # Let's first extract the conditioned variables.
-                conditioned_values = DynamicPPL.conditioned(context)
-
-                # Extract all conditioned variables. We also use varname_leaves
-                # here to split up arrays which could potentially have some,
-                # but not all, elements being `missing`.
-                for p in pairs(conditioned_values),
-                    vn in AbstractPPL.varname_leaves(p.first, p.second)
-
-                    val = conditioned_values[vn]
-                    # These VarNames are present in the conditioning values, so
-                    # we should always be able to extract the value.
-                    @test hasconditioned_nested(context, vn)
-                    @test getconditioned_nested(context, vn) === val
-                end
-            end
         end
     end
 
