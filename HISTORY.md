@@ -14,6 +14,9 @@ See [#1568](https://github.com/TuringLang/DynamicPPL.jl/pull/1568).
 `convert(T, output)` from a DynamicPPL `SamplingOutput` to a chain type `T` other than `MCMCChains.Chains` has been removed, including widening with `convert(SamplingOutput{Any}, output)`; use `AbstractMCMC.from_samples(T, output.samples)`.
 See [#1568](https://github.com/TuringLang/DynamicPPL.jl/pull/1568).
 
+With InferenceObjects loaded, `convert(InferenceData, output)` and `convert_to_inference_data(output)` convert a DynamicPPL `SamplingOutput` to an ArviZ `InferenceData`.
+See [#1569](https://github.com/TuringLang/DynamicPPL.jl/pull/1569).
+
 # 0.42.14
 
 Added `SamplingOutput` support for `pointwise_logdensities`, `pointwise_loglikelihoods`, and `pointwise_prior_logdensities`, plus conversion to `MCMCChains.Chains`. See [#1506](https://github.com/TuringLang/DynamicPPL.jl/pull/1506).
