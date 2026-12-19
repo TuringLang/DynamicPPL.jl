@@ -4,6 +4,9 @@ DynamicPPL draws now convert to AbstractMCMC 5.19's flat `ParamsWithStats` form,
 MCMCChains 8 is now supported.
 See [#1568](https://github.com/TuringLang/DynamicPPL.jl/pull/1568).
 
+`AbstractMCMC.from_samples(MCMCChains.Chains, draws)` now splits an array-valued statistic into one column per element, as `convert(MCMCChains.Chains, output)` already did, rather than storing `missing`.
+See [#1568](https://github.com/TuringLang/DynamicPPL.jl/pull/1568).
+
 # 0.42.14
 
 Added `SamplingOutput` support for `pointwise_logdensities`, `pointwise_loglikelihoods`, and `pointwise_prior_logdensities`, plus conversion to `MCMCChains.Chains`. See [#1506](https://github.com/TuringLang/DynamicPPL.jl/pull/1506).
