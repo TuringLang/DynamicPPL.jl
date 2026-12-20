@@ -269,7 +269,6 @@ include("contexts.jl")
 include("contexts/default.jl")
 include("contexts/init.jl")
 include("contexts/prefix.jl")
-include("contexts/conditionfix.jl")  # Must come after contexts/prefix.jl
 include("model.jl")
 include("bindings.jl")
 include("varname.jl")

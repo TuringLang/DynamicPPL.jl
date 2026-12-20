@@ -10,16 +10,7 @@ using Distributions
 using LinearAlgebra: I
 using Test
 
-# Useful test context types. Note we have to overload equality because otherwise two VNTs
-# with different masked entries can compare different under the default struct equality.
 struct MyLeafContext <: AbstractContext end
-struct MyParentContext{C<:AbstractContext} <: AbstractParentContext
-    child::C
-end
-Base.:(==)(c1::MyParentContext, c2::MyParentContext) = c1.child == c2.child
-Base.isequal(c1::MyParentContext, c2::MyParentContext) = isequal(c1.child, c2.child)
-DynamicPPL.childcontext(ctx::MyParentContext) = ctx.child
-DynamicPPL.setchildcontext(::MyParentContext, child) = MyParentContext(child)
 
 @testset "CondFixContext" begin
     @testset "external facing condition & fix API" begin
@@ -129,49 +120,14 @@ DynamicPPL.setchildcontext(::MyParentContext, child) = MyParentContext(child)
         end
     end
 
-    @testset "all_cf_values" begin
-        @testset "$ctx_type" for (ctx_type, ext_func) in [
-            (Condition, DynamicPPL.conditioned), (Fix, DynamicPPL.fixed)
-        ]
-            @testset "non-nested" begin
-                vnt = @vnt begin
-                    @template y = zeros(2)
-                    x := 1
-                    y[1] := 2
-                end
-                ctx = CondFixContext{ctx_type}(vnt)
-                all_vals = @inferred(DynamicPPL.all_cf_values(ctx_type, ctx))
-                @test all_vals == vnt
-                all_vals = @inferred(ext_func(ctx))
-                @test all_vals == vnt
-            end
-
-            @testset "nested" begin
-                inner_vnt = @vnt begin
-                    @template y = zeros(2)
-                    x := 1
-                    y[1] := 2
-                end
-                outer_vnt = VarNamedTuple(; a="a")
-                # We need to stick a MyParentContext to separate the two CondFixContexts,
-                # otherwise they'll be merged into one.
-                ctx = CondFixContext{ctx_type}(
-                    outer_vnt, MyParentContext(CondFixContext{ctx_type}(inner_vnt))
-                )
-                all_vals = @inferred(DynamicPPL.all_cf_values(ctx_type, ctx))
-                expected = @vnt begin
-                    @template y = zeros(2)
-                    x := 1
-                    y[1] := 2
-                    a := "a"
-                end
-                # The order of keys may differ, so compare as sets
-                @test Set(keys(all_vals)) == Set(keys(expected))
-                @test all_vals[@varname(x)] == expected[@varname(x)]
-                @test all_vals[@varname(y[1])] == expected[@varname(y[1])]
-                @test all_vals[@varname(a)] == expected[@varname(a)]
-            end
+    @testset "context lookups throw" begin
+        ctx = CondFixContext{Condition}(VarNamedTuple(; x=1.0))
+        for c in (DefaultContext(), ctx, PrefixContext(@varname(a), ctx))
+            @test_throws ArgumentError conditioned(c)
+            @test_throws ArgumentError fixed(c)
         end
+        @test_throws "use `conditioned(model)`" conditioned(DefaultContext())
+        @test_throws "use `fixed(model)`" fixed(DefaultContext())
     end
 
     @testset "Can fix immutable data safely" begin
@@ -264,66 +220,6 @@ DynamicPPL.setchildcontext(::MyParentContext, child) = MyParentContext(child)
         @model range_argument(x) = x[2:3] ~ MvNormal(zeros(2), I)
         partial = condition(range_argument(fill(missing, 3)), @varname(x[2]) => 1.0)
         @test_throws "partly bound" VarInfo(partial)
-    end
-end
-
-@testset "PrefixContext + CondFixContext interactions" begin
-    @testset "all_cf_values" begin
-        @testset "$ctx_type" for ctx_type in (Condition, Fix)
-            @testset "Prefix -> CondFix" begin
-                vals = VarNamedTuple(; c=1, d=2)
-                c1 = PrefixContext(@varname(a), CondFixContext{ctx_type}(vals))
-                c1_vals = DynamicPPL.all_cf_values(ctx_type, c1)
-                @test length(keys(c1_vals)) == 2
-                @test c1_vals[@varname(a.c)] == 1
-                @test c1_vals[@varname(a.d)] == 2
-            end
-
-            @testset "CondFix -> Prefix" begin
-                vals = VarNamedTuple(; c=1, d=2)
-                c2 = CondFixContext{ctx_type}(vals, PrefixContext(@varname(a)))
-                c2_vals = DynamicPPL.all_cf_values(ctx_type, c2)
-                @test length(keys(c2_vals)) == 2
-                @test c2_vals[@varname(c)] == 1
-                @test c2_vals[@varname(d)] == 2
-            end
-
-            @testset "Prefix -> CondFix -> Prefix -> CondFix" begin
-                c5 = PrefixContext(
-                    @varname(a),
-                    CondFixContext{ctx_type}(
-                        VarNamedTuple(; c=1),
-                        PrefixContext(
-                            @varname(b), CondFixContext{ctx_type}(VarNamedTuple(; d=2))
-                        ),
-                    ),
-                )
-                c5_vals = DynamicPPL.all_cf_values(ctx_type, c5)
-                @test length(keys(c5_vals)) == 2
-                @test c5_vals[@varname(a.c)] == 1
-                @test c5_vals[@varname(a.b.d)] == 2
-            end
-
-            @testset "Prefix -> CondFix -> Prefix -> FixCond" begin
-                inner_ctx_type = ctx_type === Condition ? Fix : Condition
-                # the inner FixCond is the opposite type from the outer CondFix
-                c6 = PrefixContext(
-                    @varname(a),
-                    CondFixContext{ctx_type}(
-                        VarNamedTuple(; c=1),
-                        PrefixContext(
-                            @varname(b),
-                            CondFixContext{inner_ctx_type}(VarNamedTuple(; d=2)),
-                        ),
-                    ),
-                )
-                @test only(keys(DynamicPPL.all_cf_values(ctx_type, c6))) == @varname(a.c)
-                @test DynamicPPL.all_cf_values(ctx_type, c6)[@varname(a.c)] == 1
-                @test only(keys(DynamicPPL.all_cf_values(inner_ctx_type, c6))) ==
-                    @varname(a.b.d)
-                @test DynamicPPL.all_cf_values(inner_ctx_type, c6)[@varname(a.b.d)] == 2
-            end
-        end
     end
 end
 

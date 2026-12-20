@@ -28,6 +28,10 @@ Base.getproperty(marker::FromArgument, ::Symbol) = marker
 VarNamedTuples._haskey_optic(::FromArgument, ::AbstractPPL.Index) = true
 VarNamedTuples._haskey_optic(::FromArgument, ::AbstractPPL.Property) = true
 
+abstract type ConditionOrFix end
+struct Condition <: ConditionOrFix end
+struct Fix <: ConditionOrFix end
+
 # A role's field in `values` and `spans`, and its field in `removals`.
 _role(::Type{Condition}) = (:conditioned, :deconditioned)
 _role(::Type{Fix}) = (:fixed, :unfixed)

@@ -103,10 +103,7 @@ A [`Model`](@ref) can be conditioned on a set of observations with [`AbstractPPL
 condition
 DynamicPPL.conditioned
 DynamicPPL.conditioned(::Model)
-DynamicPPL.conditioned(::AbstractContext)
 ```
-
-`conditioned(::AbstractContext)` and `fixed(::AbstractContext)` read a `CondFixContext` outside a model: a `Model` whose context holds one throws an `ArgumentError`.
 
 Similarly, one can specify with [`AbstractPPL.decondition`](@ref) that certain, or all, random variables are not observed.
 
@@ -133,7 +130,6 @@ The differences are more clearly spelled out in the docstring of [`DynamicPPL.fi
 DynamicPPL.fix
 DynamicPPL.fixed
 DynamicPPL.fixed(::Model)
-DynamicPPL.fixed(::AbstractContext)
 ```
 
 The difference between [`DynamicPPL.fix`](@ref) and [`DynamicPPL.condition`](@ref) is described in the docstring of [`DynamicPPL.fix`](@ref) above.
