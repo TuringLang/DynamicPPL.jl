@@ -7,7 +7,7 @@ const NO_BINDINGS = (;
     # What `condition` and `fix` bound, and `FromArgument` markers for argument observations.
     values=(; conditioned=VarNamedTuple(), fixed=VarNamedTuple()),
     # `true` at each indexed address bound. `values` stores a range position by position,
-    # yet rule 3 treats it as one binding.
+    # yet rule 3 of the `conditioned` docstring treats it as one binding.
     spans=(; conditioned=VarNamedTuple(), fixed=VarNamedTuple()),
     # `true` at each address that `decondition` or `unfix` removed, or `AllAddresses()` once
     # every name was removed. Kept as removals, not deleted from `values`: argument data stays
@@ -58,6 +58,7 @@ function _unprefixed(model::Model, vn::VarName)
     return AbstractPPL.unprefix(vn, own_prefix)
 end
 
+# The value at `vn`, indexing into a value stored above it; `_path_node` stops at that value.
 function _node_at(values::VarNamedTuple, vn::VarName)
     return overlaps(values, vn) ? VarNamedTuples._getindex_optic(values, vn) : nothing
 end
@@ -368,11 +369,11 @@ end
 # Generated: Julia 1.10 and 1.12 do not inline a recursive method, so each level allocates.
 @generated _as_fields(value::Union{NamedTuple,VarNamedTuple}) =
     _as_fields_expr(:value, value)
-# A record bound field by field is stored as a namespace; the tilde needs the record.
-_bound_value(value) = value
-_bound_value(value::VarNamedTuple) = map(_bound_value, NamedTuple(value))
-_bound_value(value::AbstractArray{<:Number}) = value
-_bound_value(value::AbstractArray) = map(_bound_value, value)
+# Turns a namespace stored field by field back into the record the tilde needs.
+_from_fields(value) = value
+_from_fields(value::VarNamedTuple) = map(_from_fields, NamedTuple(value))
+_from_fields(value::AbstractArray{<:Number}) = value
+_from_fields(value::AbstractArray) = map(_from_fields, value)
 # Vector masks as the positions they select, which storage built without a template can look
 # up. Storage without a template rejects the `CartesianIndex` positions of an N-d mask.
 function _by_position(vn::VarName{sym}) where {sym}
@@ -448,8 +449,8 @@ function _add_values(model, acc, (vn, value)::Pair{<:VarName}, template, role)
         _throw_dynamic_index(vn)
     _check_binding_indices(root_template, vn_optic, vn)
     values = templated_setindex!!(acc.values, value, vn, root_template)
-    # Storage blocks the positions that a non-array value at a range of an argument passed
-    # absent covers, as it does for a parent's binding; the check is the same.
+    # The range-shape check above skips an argument passed absent, so a non-array value at a
+    # range is stored as a block; `_check_entries` rejects it, as it does a parent's binding.
     if _isabsent(arg) &&
         optic isa AbstractPPL.Index &&
         !(removal || value isa AbstractArray)
@@ -540,6 +541,7 @@ function _binding_template(model::Model, vn::VarName, template::NamedTuple, arg)
     return SkipTemplate{optic_skip_length(AbstractPPL.getoptic(own_prefix)) + 1}(arg)
 end
 
+# True even for `x[]`, which has no indices for `_has_index(Returns(true), optic)` to test.
 _has_index(::AbstractPPL.Iden) = false
 _has_index(::AbstractPPL.Index) = true
 _has_index(optic::AbstractPPL.Property) = _has_index(optic.child)
@@ -668,6 +670,7 @@ end
 end
 _fill_markers(x::AbstractArray) = fill!(similar(x, FromArgument, axes(x)), FromArgument())
 
+# Visits arguments last first, which decides the error thrown when several are invalid.
 function _map_arguments(f, model::Model, values::VarNamedTuple)
     return _map_arguments(f, model, values, Val(args_on_lhs(model)))
 end
@@ -785,7 +788,8 @@ function _cut_at(cut::VarNamedTuples.PartialTuple, i)
     return cut.data[i].isset ? cut.data[i].value : nothing
 end
 _cut_at(cut::VarNamedTuple, k::Symbol) = get(cut.data, k, nothing)
-# Only entries with markers read the argument, which may lack those bound explicitly.
+# `node` with each marker replaced by the argument's value there. Only entries with markers
+# read the argument, which may lack those bound explicitly.
 _resolve(node, arg) = node
 _resolve(::FromArgument, arg) = arg
 function _resolve(pa::VarNamedTuples.PartialArray, arg)
@@ -949,8 +953,8 @@ _check_fixed_tilde_size(value, dist, vn) = value
 # A local bound by element or field has no extent of its own; `dist` says what it must hold.
 function _bound_value(model::Model, values::VarNamedTuple, vn::VarName, dist)
     _in_part(_path_node(values, AbstractPPL.varname_to_optic(vn)), dist) &&
-        throw(_partly_bound(prefix(model.context, vn)))
-    return _bound_value(values[vn])
+        _throw_partly_bound(model, vn)
+    return _from_fields(values[vn])
 end
 _in_part(node, dist) = false
 # An observation may be a batch of draws along trailing dimensions; `fix` takes one draw.
@@ -980,7 +984,7 @@ function _isbound(values::VarNamedTuple, model::Model, vn::VarName)
         return _isbound_argument(values, model, vn)
     end
     haskey(values, vn) && return true
-    overlaps(values, vn) && throw(_partly_bound(prefix(model.context, vn)))
+    overlaps(values, vn) && _throw_partly_bound(model, vn)
     return false
 end
 # A fully observed argument has one marker matching every address, so the body's data is
@@ -1007,16 +1011,17 @@ function _covers_fields(node::VarNamedTuple, arg)
         haskey(node.data, k) && _covers_fields(node.data[k], getproperty(arg, k))
     end
 end
-function _partly_bound(vn::VarName)
-    return ArgumentError(
-        "`$vn` is partly bound: one tilde-statement cannot mix bound and latent positions"
+@noinline function _throw_partly_bound(model::Model, vn::VarName)
+    throw(
+        ArgumentError(
+            "`$(prefix(model.context, vn))` is partly bound: one tilde-statement cannot mix bound and latent positions",
+        ),
     )
 end
 @noinline function _check_argument(model::Model, vn::VarName, value)
     _check_shape(model, vn, value)
     (; conditioned, fixed) = model.bindings.values
-    (overlaps(conditioned, vn) || overlaps(fixed, vn)) &&
-        throw(_partly_bound(prefix(model.context, vn)))
+    (overlaps(conditioned, vn) || overlaps(fixed, vn)) && _throw_partly_bound(model, vn)
     return nothing
 end
 # The body may reshape an argument only if it holds only data or only `missing` and nothing in
@@ -1035,7 +1040,7 @@ function _check_shape(model::Model, vn::VarName, value)
         _extent(f) === nothing &&
         !_iswhole(c) &&
         !_iswhole(f) &&
-        _check_extent(_as_record(arg), model, vn, value, true, free)
+        _check_extent(_as_record(arg), model, vn, value; passed=true, free)
     return nothing
 end
 # A struct is shaped by its field names, as a `NamedTuple` is; names known only at run time
@@ -1056,7 +1061,7 @@ function _extent(node::VarNamedTuples.PartialArray)
 end
 _extent(node::VarNamedTuples.PartialTuple) = node.data
 function _check_extent(
-    node, model::Model, vn::VarName, value, passed=false, free=passed; appended=false
+    node, model::Model, vn::VarName, value; passed=false, free=passed, appended=false
 )
     extent = _extent(node)
     extent === nothing && return nothing
@@ -1177,7 +1182,9 @@ end
     sym = AbstractPPL.getsym(vn)
     node = _node_at(model.bindings.values.conditioned, VarName{sym}())
     if node isa FromArgument
-        _check_extent(arguments(model)[sym], model, vn, NoTemplate(), true; appended=true)
+        _check_extent(
+            arguments(model)[sym], model, vn, NoTemplate(); passed=true, appended=true
+        )
     else
         _check_extent(node, model, vn, whole)
     end
