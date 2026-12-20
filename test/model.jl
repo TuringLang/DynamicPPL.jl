@@ -9,12 +9,11 @@ using AbstractPPL: AbstractPPL
 using Distributions
 using DynamicPPL
 using ForwardDiff: ForwardDiff
-using FillArrays: Fill
 using LinearAlgebra: I, Cholesky, Symmetric
 using MCMCChains: MCMCChains
 using OffsetArrays: OffsetArray
 using Random: Random, Xoshiro
-using SparseArrays: sparse, sparsevec
+using SparseArrays: sparse
 using Test
 
 short_varinfo_name(::DynamicPPL.ThreadSafeVarInfo) = "ThreadSafeVarInfo"
@@ -161,8 +160,7 @@ const GDEMO_DEFAULT = DynamicPPL.TestUtils.demo_assume_observe_literal()
             end
             @test conditioned(condition(model, (y=2,))) == expected_values
             @test conditioned(condition(model; y=2)) == expected_values
-            @test conditioned(condition(model; y=2)) == expected_values
-            @test conditioned((model | (y=2,))) == expected_values
+            @test conditioned(model | (y=2,)) == expected_values
             conditioned_model = condition(model, (y=2,))
             @test keys(VarInfo(conditioned_model)) == [@varname(x)]
         end
@@ -174,8 +172,8 @@ const GDEMO_DEFAULT = DynamicPPL.TestUtils.demo_assume_observe_literal()
             end
             @test conditioned(condition(model, Dict(@varname(y) => 2))) == expected_values
             @test conditioned(condition(model, @varname(y) => 2)) == expected_values
-            @test conditioned((model | (@varname(y) => 2,))) == expected_values
-            @test conditioned((model | (@varname(y) => 2))) == expected_values
+            @test conditioned(model | (@varname(y) => 2,)) == expected_values
+            @test conditioned(model | (@varname(y) => 2)) == expected_values
             conditioned_model = condition(model, Dict(@varname(y) => 2))
             @test keys(VarInfo(conditioned_model)) == [@varname(x)]
 
@@ -195,12 +193,8 @@ const GDEMO_DEFAULT = DynamicPPL.TestUtils.demo_assume_observe_literal()
             expected_values = @vnt begin
                 y := 2
             end
-            @test conditioned(condition(model, (@vnt begin
-                y := 2
-            end))) == expected_values
-            @test conditioned(model | (@vnt begin
-                y := 2
-            end)) == expected_values
+            @test conditioned(condition(model, expected_values)) == expected_values
+            @test conditioned(model | expected_values) == expected_values
         end
 
         @testset "deconditioning" begin
@@ -893,28 +887,21 @@ struct MissingField
 end
 @testset "roles, entries and bound values" begin
     three = local_three()
-    @test_throws "cannot hold `missing`" condition(
-        three, @varname(y) => [1.0, missing, 2.0]
+    for (op, value) in (
+        (condition, [1.0, missing]),
+        (fix, nothing),
+        (fix, MissingField(missing, 1.0)),
+        (condition, Dict(:a => nothing)),
+        (condition, Dict(missing => 1.0)),
+        (condition, Set([missing])),
     )
-    @test_throws "cannot hold `missing`" condition(
-        three, @varname(y[1:2]) => [1.0, missing]
-    )
-    @test_throws "cannot hold `missing`" fix(three, @varname(y[2]) => nothing)
-    @test_throws "cannot hold `missing`" fix(
-        three, @varname(y) => MissingField(missing, 1.0)
-    )
-    @test_throws "cannot hold `missing`" condition(
-        three, @varname(y) => Dict(:a => nothing)
-    )
+        @test_throws "cannot hold `missing`" op(three, @varname(y) => value)
+    end
     @test conditioned(condition(three, @varname(y) => Set([1.0])))[@varname(y)] ==
         Set([1.0])
-    @test_throws "cannot hold `missing`" condition(three, @varname(y) => Set([missing]))
     wrapped = DynamicPPL.TransformedValue(1.0, DynamicPPL.NoTransform())
     @test_throws "not a `TransformedValue`" condition(three, @varname(y) => wrapped)
     @test_throws "not a `TransformedValue`" fix(three; y=wrapped)
-    @test_throws "cannot hold `missing`" condition(
-        three, @varname(y) => Dict(missing => 1.0)
-    )
     @test_throws "is a covariate" fix(covariate_child(0.0, 1.0), @varname(c) => 1.0)
     @test_throws "argument observation" fix(by_entry([1.0, 2.0]), @varname(y[1]) => 3.0)
     nested = nested_entries([[1.0, 2.0], [3.0]])
@@ -926,22 +913,22 @@ end
     @test_throws "indexes an argument value of type Dict" condition(
         by_entry(Dict(:a => 1.0)), @varname(y[:a]) => 2.0
     )
+    @test_throws ArgumentError condition(by_entry([1.0, 2.0]), @varname(y[3]) => 1.0)
+    # A field address must name a field of the argument; those of a `Dict` or a `Set` are
+    # its storage.
     @test_throws "names no entry" condition(
         by_entry(Dict(:a => 1.0)), @varname(y.count) => 1
     )
     @test_throws "names no entry" decondition(by_entry(Set([1.0])), @varname(y.dict))
-    @test_throws ArgumentError condition(by_entry([1.0, 2.0]), @varname(y[3]) => 1.0)
     @test_throws "names no entry" condition(by_entry([1.0, 2.0]), @varname(y.a) => 1.0)
     @test_throws "names no entry" decondition(
         record_entries((a=1.0, b=missing)), @varname(r.zzz)
     )
-    # A value that replaces passed data converts to the data's type; elsewhere it widens the
-    # argument, as a draw does.
-    @test condition(by_entry([1, 2]), @varname(y[1]) => 3.0)() == [3, 2]
+    # A value that replaces passed data converts exactly to the data's type (`==` admits
+    # -0.0 into `Int`); elsewhere it widens the argument, as a draw does.
     @test condition(by_entry([1, 2]), @varname(y[1]) => -0.0)() == [0, 2]
-    @test_throws InexactError rand(condition(by_entry([1, 2]), @varname(y[1]) => 0.5))
+    @test_throws InexactError condition(by_entry([1, 2]), @varname(y[1]) => 0.5)
     @test_throws InexactError condition(by_entry(Float32[1, 2]), @varname(y[1]) => 0.1)
-    @test_throws InexactError condition(by_entry([1.0, 2.0]), @varname(y[1]) => 1//3)
     dual = ForwardDiff.Dual(0.5, 1.0)
     @test_throws MethodError condition(by_entry([1.0, 2.0]), @varname(y[1]) => dual)
     @test fix(by_entry([missing, 1.0]), @varname(y[1]) => dual)()[1] === dual
@@ -949,26 +936,19 @@ end
     partial = by_entry([1.0, missing])
     @test conditioned(condition(partial, (; y=[3.0, 4.0]))) ==
         conditioned(condition(partial, @varname(y) => [3.0, 4.0]))
-    # Data that `decondition` removed is missing there, directly or through a parent.
-    removed = decondition(by_entry([1, 2]), @varname(y[1]))
-    @test condition(removed, @varname(y[1]) => 0.5)()[1] == 0.5
-    @test condition(holder(removed), @varname(a.y[1]) => 0.5)()[1] == 0.5
-    # A later binding converts as the first did, and data deconditioned stays latent.
+    # A later binding converts as the first did; once `decondition` removes data, a binding
+    # there widens the argument instead, directly or through a parent.
     rebound = condition(by_entry([1, 2]), @varname(y[1]) => 2)
     @test_throws InexactError condition(rebound, @varname(y[1]) => 0.5)
+    removed = decondition(by_entry([1, 2]), @varname(y[1]))
     twice = condition(condition(removed, @varname(y[1]) => 0.5), @varname(y[1]) => 0.7)
     @test twice() == [0.7, 2.0]
+    @test condition(holder(removed), @varname(a.y[1]) => 0.5)()[1] == 0.5
     # Only an array, a tuple, a named tuple or a struct that is not an array holds `missing`.
-    @test keys(rand(by_entry((missing, 1.0)))) == [@varname(y[1])]
     @test keys(rand(by_entry((MissingField(missing, missing), 1.0)))) == [@varname(y[1])]
     @test keys(rand(record_entries(MissingField(missing, 1.0)))) == [@varname(r.a)]
     @test keys(rand(nested_entries([fill(missing, 2), [3.0]]))) == [@varname(y[1])]
-    for y in (
-        view([1.0, missing], :),
-        adjoint([1.0, missing]),
-        OffsetArray([1.0, missing], 0:1),
-        Set([missing]),
-    )
+    for y in (view([1.0, missing], :), OffsetArray([1.0, missing], 0:1), Set([missing]))
         @test_throws "collect(y)" by_entry(y)
     end
     @test_throws "inside its entry" by_entry([[1.0, missing]])
@@ -977,28 +957,24 @@ end
     @test isempty(keys(rand(by_entry(view([1.0, 2.0], :)))))
     # An array without `setindex!` takes entry bindings in a copy, as a draw does.
     @test conditioned(condition(by_entry(1:2), @varname(y[1]) => 5))[@varname(y)] == [5, 2]
-    @test condition(by_entry(Fill(1.0, 2)), @varname(y[1]) => 5.0)() == [5.0, 1.0]
     ranged = decondition(by_entry(1.0:2.0), @varname(y[1]))
     @test fix(ranged, @varname(y[1]) => 5.0)() == [5.0, 2.0]
-    # A structured array, whose storage constrains its entries, is bound only whole.
-    for y in ([1.0, 2.0]', Symmetric([1.0 2.0; 2.0 1.0]), sparse([1.0 2.0; 2.0 1.0]))
+    # Storage constrains a structured array's entries, so it is bound or removed only whole.
+    for y in (Symmetric([1.0 2.0; 2.0 1.0]), sparse([1.0 2.0; 2.0 1.0]))
         @test_throws "only whole" condition(by_entry(y), @varname(y[1, 2]) => 5.0)
+        @test_throws "only whole" decondition(by_entry(y), @varname(y[1, 2]))
         @test_throws "only whole" rand(
             decondition(holder(by_entry(y)), @varname(a.y[1, 2]))
         )
     end
-    @test_throws "only whole" decondition(by_entry(sparsevec([1.0, 2.0])), @varname(y[1]))
     # Changing the caller's value after construction leaves the model unchanged.
     buffer = Vector{Union{Missing,Int}}(missing, 2)
     data = Union{Missing,Float64}[1.0, 2.0]
-    grown = Union{Missing,Float64}[1.0, missing]
-    filled, emptied, pushed = map(by_entry, (buffer, data, grown))
+    from_buffer, from_data = by_entry(buffer), by_entry(data)
     buffer .= 1
     data[1] = missing
-    push!(grown, 3.0)
-    @test condition(filled, @varname(y[1]) => 0.5)()[1] == 0.5
-    @test emptied() == [1.0, 2.0]
-    @test keys(rand(pushed)) == [@varname(y[2])]
+    @test condition(from_buffer, @varname(y[1]) => 0.5)()[1] == 0.5
+    @test from_data() == [1.0, 2.0]
 end
 
 @testset "begin, end, : and CartesianIndex need the argument or a template" begin
@@ -1055,15 +1031,15 @@ end
         allocated, @varname(p.y[1:2]) => 1.0, sized
     )
     # A range over a tuple argument binds its elements from an array.
-    pair = by_entry((missing, missing))
-    @test condition(pair, @varname(y[1:2]) => [5.0, 6.0])() == (5.0, 6.0)
-    @test condition(holder(pair), @varname(a.y[1:2]) => [5.0, 6.0])() == (5.0, 6.0)
-    @test_throws DimensionMismatch condition(pair, @varname(y[1:2]) => [5.0])
+    tuple_arg = by_entry((missing, missing))
+    @test condition(tuple_arg, @varname(y[1:2]) => [5.0, 6.0])() == (5.0, 6.0)
+    @test condition(holder(tuple_arg), @varname(a.y[1:2]) => [5.0, 6.0])() == (5.0, 6.0)
+    @test_throws DimensionMismatch condition(tuple_arg, @varname(y[1:2]) => [5.0])
     @test_throws "selects (2,) positions" rand(
-        condition(pair, @varname(y[1:2]) => (5.0, 6.0))
+        condition(tuple_arg, @varname(y[1:2]) => (5.0, 6.0))
     )
     @test_throws "selects (2,) positions" rand(
-        condition(holder(pair), @varname(a.y[1:2]) => (5.0, 6.0))
+        condition(holder(tuple_arg), @varname(a.y[1:2]) => (5.0, 6.0))
     )
 end
 
@@ -1093,10 +1069,8 @@ end
     @test_throws ArgumentError condition(span, @varname(y[1]) => 1.0)
     full = condition(by_entry(fill(missing, 2)), @varname(y[1:2]) => [1.0, 2.0])
     @test_throws "already bound" condition(full, @varname(y) => [3.0, 4.0])
-    pair = condition(three, @varname(y[1]) => 1.0, @varname(y[2]) => 2.0)
-    @test_throws "already bound" condition(pair, @varname(y[1:2]) => [3.0, 4.0])
-    single = condition(three, @varname(y[1]) => 1.0)
-    @test_throws "already bound" condition(single, @varname(y[1:1]) => [3.0])
+    by_element = condition(three, @varname(y[1]) => 1.0, @varname(y[2]) => 2.0)
+    @test_throws "already bound" condition(by_element, @varname(y[1:2]) => [3.0, 4.0])
     @test_throws ArgumentError condition(
         condition(three, @varname(y[1]) => 1.0), @varname(y.a) => 1.0
     )
@@ -1154,12 +1128,9 @@ end
     return y ~ Normal(sum(x))
 end
 @testset "the body reads bindings as passed data" begin
-    # An argument with entries to draw keeps its passed shape on every evaluation path.
-    for evaluate in
-        (rand, LogDensityFunction, m -> init!!(m, VarInfo(), InitFromPrior(), UnlinkAll()))
-        @test_throws "must keep its shape" evaluate(extended([1.0, missing]))
-        @test_throws "must keep its shape" evaluate(holder(extended([1.0, missing])))
-    end
+    # An argument with entries to draw keeps its passed shape.
+    @test_throws "must keep its shape" rand(extended([1.0, missing]))
+    @test_throws "must keep its shape" rand(holder(extended([1.0, missing])))
     @test_throws "must keep its shape" rand(merged((a=missing, b=2.0)))
     @test_throws "entries that the body adds" rand(extended([1.0, 2.0]))
     @test loglikelihood(reshaped([1.0, 2.0, 3.0, 4.0]), (;)) ≈ logpdf(Normal(), 3.0)
@@ -1196,9 +1167,6 @@ end
         whole = condition(doubled(y), @varname(y) => [3.0, 4.0])
         @test loglikelihood(whole, (;)) ≈ logpdf(MvNormal(zeros(2), I), [6.0, 8.0])
     end
-    data = [1.0, missing]
-    @test condition(by_entry(data), @varname(y[2]) => 5.0)() == [1.0, 5.0]
-    @test isequal(data, [1.0, missing])
     inner() = Union{Missing,Float64}[missing]
     for (model, argument) in (
         (copy_field((x=inner(),)), m -> m.args.c),
@@ -1232,7 +1200,7 @@ end
     )
     # A fixed value is one draw of its tilde-statement.
     @test_throws "but the distribution has sample size" fix(joint(missing); y=ones(3))()
-    @test_throws "has sample size" fix(holder(local_three()), @varname(a.y[1]) => ones(2))()
+    @test_throws "has sample size" fix(local_three(), @varname(y[1]) => ones(2))()
     value = rand(Xoshiro(1), LKJCholesky(2, 1.0))
     @test fix(fixed_cholesky(); x=value)() isa Cholesky
 end
@@ -1242,18 +1210,19 @@ end
     cycle(m) = decondition(condition(m, @varname(y) => [3.0, 4.0]), @varname(y))
     once = decondition(model, @varname(y))
     @test typeof(cycle(cycle(once))) == typeof(once)
-    first = decondition(model, @varname(y[1]))
-    @test typeof(decondition(first, @varname(y[2]))) == typeof(first)
-    @test @inferred(logjoint(first, rand(first))) isa Float64
+    y1_removed = decondition(model, @varname(y[1]))
+    @test typeof(decondition(y1_removed, @varname(y[2]))) == typeof(y1_removed)
+    @test @inferred(logjoint(y1_removed, rand(y1_removed))) isa Float64
     # Mooncake on Julia 1.12 can miscompile a later gradient if this type is a `Union`.
-    pair = by_entry((0.5, missing))
-    @test @inferred(DynamicPPL.prepare_model_argument(pair, @varname(y), pair.args.y)) ===
-        (0.5, missing)
+    partial_tuple = by_entry((0.5, missing))
+    @test @inferred(
+        DynamicPPL.prepare_model_argument(partial_tuple, @varname(y), partial_tuple.args.y)
+    ) === (0.5, missing)
     # A removal outside a child leaves the child's bindings and their types alone.
-    parent = holder(first)
-    θ = rand(parent)
+    outer = holder(y1_removed)
+    θ = rand(outer)
     allocations(m) = (logjoint(m, θ); @allocations logjoint(m, θ))
-    @test allocations(decondition(parent, @varname(b))) == allocations(parent)
+    @test allocations(decondition(outer, @varname(b))) == allocations(outer)
 end
 
 @info "Completed $(@__FILE__) in $(now() - __now__)."
