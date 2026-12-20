@@ -1022,6 +1022,19 @@ end
         @test logjoint(model, (;)) == logpdf(Normal(), 1.0)
     end
 
+    @testset "tilde writes at a range widen by the value's element type" begin
+        @model function columns()
+            x = zeros(2, 2)
+            x[:, 1] ~ MvNormal(zeros(2), I)
+            x[:, 2] ~ MvNormal(x[:, 1], I)
+            return x
+        end
+        ldf = LogDensityFunction(columns())
+        logdensity = Base.Fix1(DynamicPPL.LogDensityProblems.logdensity, ldf)
+        a, b = [0.5, -1.0], [0.25, 2.0]
+        @test ForwardDiff.gradient(logdensity, [a; b]) ≈ [b - 2a; a - b]
+    end
+
     @testset "convert_model_argument" begin
         tdual = ForwardDiff.Dual{Nothing,Float64,0}
         # no-op

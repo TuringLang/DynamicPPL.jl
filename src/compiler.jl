@@ -460,6 +460,15 @@ function _set_optic!!(object, value, optic::AbstractPPL.Index)
             object[ix...] = value
             return object
         end
+        # BangBang (to 0.4.9) widens by an array's type, not its eltype, at a range: widen
+        # here and leave the write to `setindex!!`, which `SubsamplingShape` extends.
+        if !(ix isa Tuple{Vararg{Union{Integer,CartesianIndex}}}) &&
+            value isa AbstractArray &&
+            eltype(object) <: Union{Missing,Number} &&
+            BangBang.implements(setindex!, typeof(object))
+            T = promote_type(eltype(object), eltype(value))
+            T <: eltype(object) || (object = copy!(similar(object, T), object))
+        end
     end
     # Widening converts retained elements unchecked, which can round them.
     return BangBang.setindex!!(object, value, ix...)
