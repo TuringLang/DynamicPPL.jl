@@ -798,28 +798,22 @@ end
         res = f_splat_test_2(1)()
         @test res == (1, (), 1, Int, NamedTuple())
 
-        # A keyword splat on the left of `~` is observed when keywords are passed.
-        @model splat_lhs(; kw...) = kw ~ product_distribution((y=Normal(),))
-        @test logjoint(splat_lhs(; y=2.0), (;)) ≈ logpdf(Normal(), 2.0)
-        @test collect(keys(rand(splat_lhs()))) == [@varname(kw)]
         # An unused keyword splat is a covariate.
         @test_throws "covariate" condition(f_splat_test_1(1; z=2), @varname(kwargs) => 1)
 
-        # A positional splat on the left of `~` is observed too, and binds by element.
+        # A positional splat on the left of `~` binds by element.
         @model function splat_pos(xs...)
             for i in eachindex(xs)
                 xs[i] ~ Normal()
             end
             return xs
         end
-        @test splat_pos(10.0, 20.0)() == (10.0, 20.0)
-        @test logjoint(splat_pos(10.0, 20.0), (;)) ≈
-            logpdf(Normal(), 10.0) + logpdf(Normal(), 20.0)
         @test isempty(keys(rand(splat_pos())))
         @test Set(keys(rand(decondition(splat_pos(10.0, 20.0), @varname(xs))))) ==
             Set([@varname(xs[1]), @varname(xs[2])])
         @test condition(splat_pos(1.0, 2.0), @varname(xs[1]) => 5.0)() == (5.0, 2.0)
-        # Splats alongside other, default and keyword arguments.
+        # Splats on the left of `~` are observed when passed, alongside other, default and
+        # keyword arguments; an empty keyword splat is latent.
         @model function splat_mixed(a, b=2.0, xs::Real...; k=1.0, kw...)
             a ~ Normal(b)
             for i in eachindex(xs)
