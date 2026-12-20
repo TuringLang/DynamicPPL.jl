@@ -108,7 +108,7 @@ Values passed to a splat on the left of `~` are observed: for `@model f(; kw...)
 
 A submodel's left-hand side cannot be a model argument: `x ~ to_submodel(child())` → `w ~ to_submodel(child()); x = w`. Nor can it be bound whole: `condition(m, @varname(x) => 3.0)` throws when the model runs, where the value was ignored. `tilde_observe!!` no longer has a method for a `Submodel`.
 
-`Model{Threaded,missings}` is removed; its `missings` parameter becomes `args_on_lhs`, the arguments on the left of `~`. Construct models with `Model{Threaded}(f, args, defaults[, context]; args_on_lhs)`; the keyword has no default, and `Model{Threaded}(f, args[, context]; kwargs...)` is removed. `contextual_isassumption`, `contextual_isfixed` and `inmissings` are removed. See [direct construction](docs/src/conditionfix.md#direct-construction-and-context-access).
+`Model{Threaded,missings}` is removed; its `missings` parameter becomes `args_on_lhs`, the arguments on the left of `~`. Construct models with `Model{Threaded}(f, args, defaults[, context]; args_on_lhs)`; the keyword has no default, and `Model{Threaded}(f, args[, context]; kwargs...)` is removed. `contextual_isassumption`, `contextual_isfixed`, `inmissings` and `inargnames` are removed. See [direct construction](docs/src/conditionfix.md#direct-construction-and-context-access).
 
 `TestUtils.test_context`, `TestUtils.TestParentContext`, `TestUtils.test_leaf_context` and `TestUtils.test_parent_context` are removed; define equivalent test helpers locally.
 

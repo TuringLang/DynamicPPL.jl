@@ -366,7 +366,7 @@ end
 
 # An argument passed absent takes storage for its entry bindings from the body's value `root`.
 function _check_binding_storage(model::Model, vn::VarName, root)
-    _isabsent(root) && inargnames(vn, model) || return nothing
+    _isabsent(root) && _isargument(model, vn) || return nothing
     (; conditioned, fixed) = model.bindings.values
     overlaps(conditioned, vn) || overlaps(fixed, vn) || return nothing
     absolute = k -> prefix(model.context, k)
@@ -480,7 +480,7 @@ function generate_tilde(left, right)
 
     # The body's value of an argument at the root of `left`; a local may be undefined here.
     root = if left isa Symbol
-        :($(DynamicPPL.inargnames)($vn, __model__) ? $left : nothing)
+        :($(DynamicPPL._isargument)(__model__, $vn) ? $left : nothing)
     else
         template
     end

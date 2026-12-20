@@ -189,14 +189,14 @@ call made from the same method at every level.
 function inherit_bindings(
     f::F, parent::Model, right, vn::VarName, template, root, vi
 ) where {F}
-    inargnames(vn, parent) && _check_argument(parent, vn, root)
+    _isargument(parent, vn) && _check_argument(parent, vn, root)
     return f(parent.context, right, vn, template, vi)
 end
 # Inlined: as a call it costs each child about 15 ns more.
 @inline function inherit_bindings(
     f::F, parent::Model, submodel::Submodel{M,AutoPrefix}, vn::VarName, template, _, vi
 ) where {F,M<:Model,AutoPrefix}
-    inargnames(vn, parent) && throw(
+    _isargument(parent, vn) && throw(
         ArgumentError(
             "`$(prefix(parent.context, vn))`: submodel LHS cannot be an argument"
         ),
