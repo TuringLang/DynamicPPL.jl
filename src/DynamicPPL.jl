@@ -24,6 +24,7 @@ using SpecialFunctions: SpecialFunctions
 using DocStringExtensions
 
 using Random: Random
+using SparseArrays: SparseArrays
 
 # For extending
 import AbstractPPL: predict, hasvalue, getvalue
@@ -259,7 +260,8 @@ using .VarNamedTuples:
     NoTemplate,
     SkipTemplate,
     @vnt,
-    skeleton
+    skeleton,
+    overlaps
 
 include("transformed_values.jl")
 include("abstractppl.jl")
@@ -269,6 +271,7 @@ include("contexts/init.jl")
 include("contexts/prefix.jl")
 include("contexts/conditionfix.jl")  # Must come after contexts/prefix.jl
 include("model.jl")
+include("bindings.jl")
 include("varname.jl")
 include("distribution_wrappers.jl")
 include("distributions.jl")

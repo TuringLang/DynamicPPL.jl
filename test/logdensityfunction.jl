@@ -129,6 +129,21 @@ end
         LogDensityProblems.logdensity(ldf_yx, vector_yx)
 end
 
+@model function missing_in_record(r)
+    for i in eachindex(r.a)
+        r.a[i] ~ Normal()
+    end
+end
+@model missing_covariate(c) = m ~ Normal(sum(skipmissing(c)))
+@testset "LogDensityFunction: ForwardDiff draws into a copied record" begin
+    model = missing_in_record((a=Union{Missing,Float64}[missing],))
+    ldf = LogDensityFunction(model; adtype=AutoForwardDiff())
+    @test LogDensityProblems.logdensity_and_gradient(ldf, [0.5])[2] ≈ [-0.5]
+    covariate_model = missing_covariate(Union{Missing,Float64}[1.0, missing])
+    ldf = LogDensityFunction(covariate_model; adtype=AutoForwardDiff())
+    @test LogDensityProblems.logdensity_and_gradient(ldf, [0.5])[2] ≈ [0.5]
+end
+
 @testset "LogDensityFunction: accessor functions" begin
     @model f() = x ~ Normal()
     ldf = LogDensityFunction(f(), getlogprior, UnlinkAll())
@@ -524,6 +539,40 @@ end
         end
     end
 
+    @testset "argument removals through submodels" begin
+        @model function entries(y)
+            for i in eachindex(y)
+                y[i] ~ Normal()
+            end
+        end
+        @model function parent(child)
+            m ~ Normal()
+            return a ~ to_submodel(child)
+        end
+        @model grandparent(child) = b ~ to_submodel(child)
+        child = entries(Union{Missing,Float64}[1.0, missing])
+        for model in (
+            unfix(parent(entries([1.0, 2.0]))),
+            unfix(parent(child)),
+            unfix(parent(fix(child, @varname(y[2]) => 1.0))),
+            decondition(parent(child)),
+            unfix(fix(parent(entries(fill(missing, 2))), @varname(a.y[2]) => 1.0)),
+            unfix(
+                fix(
+                    grandparent(parent(entries(fill(missing, 2)))),
+                    @varname(b.a.y[2]) => 1.0,
+                ),
+            ),
+            unfix(
+                grandparent(fix(parent(entries(fill(missing, 2))), @varname(a.y[2]) => 1.0))
+            ),
+        )
+            ldf = LogDensityFunction(model, getlogjoint_internal, UnlinkAll())
+            @test @inferred(LogDensityProblems.logdensity(ldf, rand(Xoshiro(1), ldf))) isa
+                Float64
+        end
+    end
+
     # See https://github.com/TuringLang/DynamicPPL.jl/pull/1427.
     @testset "nested to_submodel return values" begin
         @testset "$(nameof(model.f))" for model in (
@@ -566,9 +615,23 @@ end
         mid ~ to_submodel(inner)
         return (m=mid.m, s=mid.s)
     end
+    @model submodel_conditioned(inner, s) = params ~ to_submodel(inner | (; s))
+    @model function submodel_record()
+        x = (a=(b=0.0, c=0.0),)
+        x.a.b ~ Normal()
+        return x.a.c ~ Normal()
+    end
+    @model submodel_nested(inner, s) = params ~ to_submodel(inner | (x=(a=(b=s,),),))
+    @model function submodel_fixed(inner)
+        m ~ Normal()
+        return outer ~ to_submodel(fix(inner, @varname(params.m) => m))
+    end
     @testset for model in (
         f(),
         submodel_inner() | (; s=0.0),
+        submodel_conditioned(submodel_inner(), 1.0),
+        submodel_nested(submodel_record(), 1.0),
+        submodel_fixed(submodel_conditioned(submodel_inner(), 1.0)),
         submodel_outer(submodel_inner()),
         submodel_outer(submodel_middle(submodel_inner())),
     )
@@ -622,6 +685,54 @@ end
             )
             @test logp == logp_view
             @test grad == grad_view
+        end
+    end
+
+    @testset "argument bindings and `missing` entries" begin
+        @model child(x) = (x[1] ~ Normal(); x[2] ~ Normal())
+        @model function body_condition(inner, v)
+            m ~ Normal()
+            return a ~ to_submodel(condition(inner, @varname(x[1]) => v))
+        end
+        @model built(x) = a ~ to_submodel(child(x))
+        @model function body_fix(inner)
+            m ~ Normal()
+            return a ~ to_submodel(fix(inner, @varname(x[1]) => m))
+        end
+        @model function observe_whole(x)
+            m ~ Normal()
+            return x ~ MvNormal(fill(m, 2), I)
+        end
+        @model function tuple_entries(y)
+            m ~ Normal()
+            for i in eachindex(y)
+                y[i] ~ Normal(m)
+            end
+        end
+        @model function chunks(y)
+            m ~ Normal()
+            for i in 1:2:length(y)
+                y[i:(i + 1)] ~ MvNormal(fill(m, 2), I)
+            end
+        end
+        inner = decondition(child(zeros(2)))
+        # `body_condition` writes an `Int` and a `Float64` into `Float64` storage.
+        @testset "$(model.f)" for (model, x) in (
+            (body_condition(inner, 1), [0.3, -0.2]),
+            (body_condition(inner, 1.0), [0.3, -0.2]),
+            (body_condition(child([missing, 2.0]), 1.0), [0.3]),
+            (body_fix(child([missing, 2.0])), [0.3]),
+            (built(Union{Missing,Float64}[missing, 2.0]), [0.3]),
+            (observe_whole(Union{Missing,Float64}[1.0, 2.0]), [0.3]),
+            (tuple_entries((1.0, missing, 3.0)), [0.3, 0.7]),
+            # Draws at a range of `Float64` data widen it to hold AD numbers.
+            (decondition(chunks([0.1, 0.2, 0.3, 0.4]), @varname(y[1:2])), [0.3, 0.7, -0.2]),
+        )
+            ref = run_ad(model, ref_adtype; params=x, test=NoTest())
+            expected = WithExpectedResult(ref.value_actual, ref.grad_actual)
+            @testset "$adtype" for adtype in test_adtypes
+                @test run_ad(model, adtype; params=x, test=expected) isa Any
+            end
         end
     end
 

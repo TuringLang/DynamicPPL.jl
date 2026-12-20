@@ -392,6 +392,20 @@ function _setindex_optic!!(
     end
     return VarNamedTuple(merge(vnt.data, NamedTuple{(S,)}((sub_value,))))
 end
+function _setindex_optic!!(
+    ::VarNamedTuple, value, ::AbstractPPL.Index, template, permissions=AllowAll()
+)
+    return _throw_field_and_index()
+end
+function _setindex_optic!!(
+    ::Union{PartialArray,PartialTuple},
+    value,
+    ::AbstractPPL.Property,
+    template,
+    permissions=AllowAll(),
+)
+    return _throw_field_and_index()
+end
 
 """
     make_leaf(value, optic, template)

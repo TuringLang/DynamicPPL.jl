@@ -11,16 +11,5 @@ Possibly existing indices of `varname` are neglected.
     return s in argnames || s in defaultnames
 end
 
-"""
-    inmissings(varname::VarName, model::Model)
-
-Statically check whether the variable of name `varname` is a statically declared unobserved variable
-of the `model`.
-
-Possibly existing indices of `varname` are neglected.
-"""
-@generated function inmissings(
-    ::VarName{s}, ::Model{_F,_a,_T,missings}
-) where {s,missings,_F,_a,_T}
-    return s in missings
-end
+# An argument that holds no observation: `missing`, or an empty positional or keyword splat.
+_isabsent(x) = x === missing || x === () || x === (;)

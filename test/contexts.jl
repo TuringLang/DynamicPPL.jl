@@ -14,7 +14,6 @@ using DynamicPPL:
     setchildcontext,
     AbstractContext,
     AbstractParentContext,
-    contextual_isassumption,
     PrefixContext,
     CondFixContext,
     Condition,
@@ -68,19 +67,19 @@ Base.IteratorEltype(::Type{<:AbstractContext}) = Base.EltypeUnknown()
     )
 
     @testset "$(name)" for (name, context) in contexts
+        # A model's context cannot hold a `CondFixContext`.
+        any(Base.Fix2(isa, CondFixContext), context) && continue
         @testset "$(model.f)" for model in DynamicPPL.TestUtils.DEMO_MODELS
             DynamicPPL.TestUtils.test_context(context, model)
         end
     end
 
     @testset "extracting conditioned values" begin
-        # This testset tests `contextual_isassumption`, `getconditioned_nested`, and
-        # `hasconditioned_nested`.
+        # This testset tests `getconditioned_nested` and `hasconditioned_nested`.
 
         @testset "$(name)" for (name, context) in contexts
             # If the varname doesn't exist, it should always be an assumption.
             fake_vn = VarName{gensym(:x)}()
-            @test contextual_isassumption(context, fake_vn)
             @test !hasconditioned_nested(context, fake_vn)
             @test_throws ErrorException getconditioned_nested(context, fake_vn)
 
@@ -100,13 +99,6 @@ Base.IteratorEltype(::Type{<:AbstractContext}) = Base.EltypeUnknown()
                     # we should always be able to extract the value.
                     @test hasconditioned_nested(context, vn)
                     @test getconditioned_nested(context, vn) === val
-                    # However, the return value of contextual_isassumption depends on
-                    # whether the value is missing or not.
-                    if ismissing(val)
-                        @test contextual_isassumption(context, vn)
-                    else
-                        @test !contextual_isassumption(context, vn)
-                    end
                 end
             end
         end

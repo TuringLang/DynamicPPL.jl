@@ -98,7 +98,6 @@ end
             x ~ Normal()
             return x
         end
-        @test length(methods(testmodel01)) == 4
         f0_mm = testmodel01()
         @test mean(f0_mm() for _ in 1:1000) ≈ 0.0 atol = 0.1
 
@@ -111,7 +110,6 @@ end
             x[2] ~ Normal()
             return x
         end
-        @test length(methods(testmodel02)) == 4
         f0_mm = testmodel02()
         @test all(x -> isapprox(x, 0; atol=0.1), mean(f0_mm() for _ in 1:1000))
 
@@ -120,7 +118,6 @@ end
             return x
         end
         f01_mm = testmodel03()
-        @test length(methods(testmodel03)) == 4
         @test mean(f01_mm() for _ in 1:1000) ≈ 0.5 atol = 0.1
 
         # test if we get the correct return values
@@ -223,7 +220,7 @@ end
             x[1] ~ Bernoulli(0.5)
             return x
         end
-        @test_throws MethodError testmodel_missing2(missing)()
+        @test_throws "has no storage" testmodel_missing2(missing)()
 
         # Test use of internal names
         @model function testmodel_missing3(x)
@@ -505,6 +502,17 @@ end
             return $(@mymodel2(y ~ Uniform()))
         end
         @test demo2()() == 42
+    end
+
+    @testset "tilde roots come from the generated body" begin
+        @model interpolated_lhs(x) = ($x[1] ~ Normal(); x)
+        data = Union{Missing,Float64}[missing]
+        interpolated_lhs(data)()
+        @test ismissing(only(data))
+        @model interpolated_tilde(x, y) = ($(y ~ Normal()); x ~ Normal())
+        @test_throws "is a covariate" condition(interpolated_tilde(1.0, 2.0); y=1.0)
+        observed = condition(interpolated_tilde(1.0, 2.0); x=3.0)
+        @test conditioned(observed)[@varname(x)] == 3.0
     end
 
     @testset "to_submodel" begin
@@ -789,6 +797,42 @@ end
         # Empty `args...` and empty `kwargs...`.
         res = f_splat_test_2(1)()
         @test res == (1, (), 1, Int, NamedTuple())
+
+        # A keyword splat on the left of `~` is observed when keywords are passed.
+        @model splat_lhs(; kw...) = kw ~ product_distribution((y=Normal(),))
+        @test logjoint(splat_lhs(; y=2.0), (;)) ≈ logpdf(Normal(), 2.0)
+        @test collect(keys(rand(splat_lhs()))) == [@varname(kw)]
+        # An unused keyword splat is a covariate.
+        @test_throws "covariate" condition(f_splat_test_1(1; z=2), @varname(kwargs) => 1)
+
+        # A positional splat on the left of `~` is observed too, and binds by element.
+        @model function splat_pos(xs...)
+            for i in eachindex(xs)
+                xs[i] ~ Normal()
+            end
+            return xs
+        end
+        @test splat_pos(10.0, 20.0)() == (10.0, 20.0)
+        @test logjoint(splat_pos(10.0, 20.0), (;)) ≈
+            logpdf(Normal(), 10.0) + logpdf(Normal(), 20.0)
+        @test isempty(keys(rand(splat_pos())))
+        @test Set(keys(rand(decondition(splat_pos(10.0, 20.0), @varname(xs))))) ==
+            Set([@varname(xs[1]), @varname(xs[2])])
+        @test condition(splat_pos(1.0, 2.0), @varname(xs[1]) => 5.0)() == (5.0, 2.0)
+        # Splats alongside other, default and keyword arguments.
+        @model function splat_mixed(a, b=2.0, xs::Real...; k=1.0, kw...)
+            a ~ Normal(b)
+            for i in eachindex(xs)
+                xs[i] ~ Normal(k)
+            end
+            kw ~ product_distribution((u=Normal(),))
+            return (a, b, xs, k, kw)
+        end
+        mixed = splat_mixed(1.0, 3.0, 4.0; k=2.0, u=7.0)
+        @test mixed() == (1.0, 3.0, (4.0,), 2.0, (u=7.0,))
+        @test logjoint(mixed, (;)) ≈
+            logpdf(Normal(3.0), 1.0) + logpdf(Normal(2.0), 4.0) + logpdf(Normal(), 7.0)
+        @test collect(keys(rand(splat_mixed(1.0)))) == [@varname(kw)]
     end
 
     @testset "issue #537: model with logging" begin
@@ -993,12 +1037,18 @@ end
             x[X=2] ~ Normal()
             return x
         end
+        @model function dim_vectors()
+            x = DD.DimArray([zeros(2), zeros(2)], DD.X([:a, :b]))
+            x[DD.At(:a)] ~ MvNormal(zeros(2), I)
+            return x
+        end
         @test alias_offset()(Random.Xoshiro(1)) isa Vector{Float64}
         @test alias_zero_dim()(Random.Xoshiro(1)) isa Vector{Float64}
         @test rand(Random.Xoshiro(1), zero_dim())[@varname(x[])] ==
             rand(Random.Xoshiro(1), Normal())
         @test dim_keyword()(Random.Xoshiro(1)) isa DD.DimArray
         @test setthreadsafe(dim_keyword(), true)(Random.Xoshiro(1)) isa DD.DimArray
+        @test eltype(dim_vectors()(Random.Xoshiro(1))) == Vector{Float64}
     end
 
     @testset "tilde writes copy read-only arrays" begin

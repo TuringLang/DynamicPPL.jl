@@ -69,20 +69,21 @@ something throws, it throws `ArgumentError` unless it names another exception.
     is not `missing`, an array or a `Tuple`, throws. Local variables take any address. In an
     argument on the left of `~`, `missing` may be the whole argument, an entry, or the only
     content of an entry, as in `[fill(missing, 2), [3.0]]`; only an `Array`, `Tuple`,
-    `NamedTuple` or struct that is neither an `AbstractArray` nor an `AbstractDict` may hold
-    `missing` entries, and any other `missing`, as in `[[1.0, missing]]` or
+    `NamedTuple` or struct that is not an `AbstractArray`, `AbstractDict` or `AbstractSet`
+    may hold `missing` entries, and any other `missing`, as in `[[1.0, missing]]` or
     `view([1.0, missing], :)`, throws when the model is constructed. Integers, ranges,
-    integer vectors, Boolean masks and fields need no size; `begin`, `end`, `:` and
+    integer vectors, Boolean vectors and fields need no size; `begin`, `end`, `:` and
     `CartesianIndex` take their size from the argument they index or from an `@of` template
     passed last, never from an existing binding, and throw without one. A template gives a
     size only, never storage; one whose size differs from the argument's throws when part of
-    the argument is bound or removed. A value bound at a range, integer vector, mask or `:`
-    of an argument must be an array that `setindex!` accepts there; another array throws
-    `DimensionMismatch`.
+    the argument is bound or removed. A value bound at a range, integer vector, Boolean
+    vector or `:` of an argument must be an array that `setindex!` accepts there; another
+    array throws `DimensionMismatch`.
  3. Bindings. Repeated or overlapping addresses in one call throw, in a removal too. A later
     call's binding replaces an earlier one in the same role at the same address, as if the
     earlier had not been made, where two addresses are the same if they select the same
-    positions, both as one element or both as an array, however written; any other overlap
+    positions, both as one element or both as an array, however written, except that the
+    whole argument `y` is never the same address as a range over it; any other overlap
     between bindings throws. A removal that reaches part of a bound value throws. A range
     over a `Tuple` argument binds each element separately, so each can be removed alone.
     Removing an accepted address that holds nothing changes nothing. A pair binds its value
@@ -169,26 +170,9 @@ it is an `ArgumentError` unless the law says otherwise.
     `vn`, and otherwise where `condition(c, vn => v)` throws, with the same exception;
     likewise `fix`.
 
-Provisional: this interface may change when it moves to AbstractPPL. DynamicPPL's `Model`
-does not yet follow these rules in full. For example, it holds the caller's argument rather
-than a copy and decides roles at each tilde-statement from the value there, so changes to
-the caller's array or assignments in the body change roles. It also writes a value fixed at
-an entry of an argument array into the caller's array when the model is evaluated, if the
-array can store the value and cannot hold `missing`. It accepts `missing` at any depth of an
-argument, bindings at any address inside one, and bound values containing `missing` or
-`nothing`. A `NamedTuple` input binds each top-level key whole. It takes no template and no
-size from an argument: in a binding, `begin`, `end` or `:` throws even where the argument
-has a size, and in a removal, `begin` or `end` is ignored. It merges repeated and
-overlapping bindings made in one call, and overlapping indexed bindings made across calls,
-such as `x[1]` after `x[1:2]`, and removes part of a value bound at a range. It keeps, but
-does not apply, bindings of a covariate or of relative names on a prefixed model, and
-`condition` bindings of argument entries, observing the passed value there, even `missing`.
-A tilde-statement whose variable is partly bound or partly `missing` observes or fixes it
-whole: with only `v[1] => 0.5` fixed, `v ~ MvNormal(zeros(2), I)` sets `v` to `[0.5]`. Nor
-does it yet satisfy X1, X2, A1–A6 or U1; D1 for a conditioned argument entry; C2, F2 and R1
-for an address inside a bound value; S1 for a submodel's own bindings, which the parent's
-`decondition` and `unfix` leave in place; or S2 for argument entries and for a submodel's
-own bindings, which the parent's `condition` and `fix` replace.
+`DynamicPPL.TestUtils.test_model_laws` checks a model against these laws.
+
+Provisional: this interface may change when it moves to AbstractPPL.
 """
 function conditioned end
 
