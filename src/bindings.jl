@@ -19,7 +19,7 @@ const NO_BINDINGS = (;
 # and models that remove every name compare and hash alike.
 struct AllAddresses end
 
-# The fields that hold a role: its values, spans and removals.
+# A role's field in `values` and `spans`, and its field in `removals`.
 _role(::Type{Condition}) = (:conditioned, :deconditioned)
 _role(::Type{Fix}) = (:fixed, :unfixed)
 function _role_bindings(model::Model, ::Type{CF}) where {CF}
@@ -231,11 +231,11 @@ _unblock(pt::VarNamedTuples.PartialTuple) = VarNamedTuples._map_slots(_unblock, 
 _merge_removals(::AllAddresses, ::Union{VarNamedTuple,AllAddresses}) = AllAddresses()
 _merge_removals(::VarNamedTuple, ::AllAddresses) = AllAddresses()
 function _merge_removals(old::VarNamedTuple, new::VarNamedTuple)
-    return VarNamedTuples._merge(old, new, _merge_masks)
+    # A removal is `true`, in its template's eltype, and covers every address below it.
+    return VarNamedTuples._merge(
+        old, new, (o, n) -> o isa Real || n isa Real || merge(o, n)
+    )
 end
-# A removal holds `true` (converted to its template's eltype) at its address, which covers
-# every address below it.
-_merge_masks(old, new) = old isa Real || new isa Real || merge(old, new)
 
 # Remove the values that `removed` covers. A value it reaches in part throws rather than
 # split: blocks, records or values of unknown extent can hold more or less than it removes.
@@ -325,11 +325,11 @@ function _add_values(model, acc, (vn, value)::Pair{<:VarName}, template, role)
     _check_within(model, vn; removal)
     removal || _check_value(role, vn, value)
     vn = _by_position(vn)
+    vn_optic = AbstractPPL.getoptic(vn)
     # An integer or `CartesianIndex` array of any dimension can name a position twice; a
     # Boolean mask cannot.
     repeats = _has_index(
-        i -> i isa AbstractArray && !(i isa AbstractArray{Bool}) && !allunique(i),
-        AbstractPPL.getoptic(vn),
+        i -> i isa AbstractArray && !(i isa AbstractArray{Bool}) && !allunique(i), vn_optic
     )
     (repeats || overlaps(acc.values, vn)) && _throw_repeated(vn)
     name = _unprefixed(model, vn)
@@ -367,7 +367,7 @@ function _add_values(model, acc, (vn, value)::Pair{<:VarName}, template, role)
     end
     # An argument array holds its fields by position, as its markers do, so that `x.a` and
     # `x[1]` of a `ComponentVector` reach the same entries.
-    _has_index(AbstractPPL.getoptic(vn)) ||
+    _has_index(vn_optic) ||
         arg isa AbstractArray ||
         return (; values=setindex!!(acc.values, value, vn), acc.spans)
     path = AbstractPPL.Property{AbstractPPL.getsym(name)}(optic)
@@ -376,14 +376,11 @@ function _add_values(model, acc, (vn, value)::Pair{<:VarName}, template, role)
         _indexes_record(model.bindings.values.fixed, path)
     ) &&
         _throw_binding(vn, " indexes a value bound field by field; name its fields instead")
-    root_template = _binding_template(model, vn, template)
+    root_template = _binding_template(model, vn, template, arg)
     root_template isa NoTemplate &&
-        (
-            AbstractPPL.is_dynamic(AbstractPPL.getoptic(vn)) ||
-            _has_index(i -> i isa Colon, AbstractPPL.getoptic(vn))
-        ) &&
+        (AbstractPPL.is_dynamic(vn_optic) || _has_index(i -> i isa Colon, vn_optic)) &&
         _throw_dynamic_index(vn)
-    _check_binding_indices(root_template, AbstractPPL.getoptic(vn), vn)
+    _check_binding_indices(root_template, vn_optic, vn)
     values = templated_setindex!!(acc.values, value, vn, root_template)
     # Storage blocks the positions that a non-array value at a range of an argument passed
     # absent covers, as it does for a parent's binding; the check is the same.
@@ -465,12 +462,11 @@ end
     )
 end
 
-# Storage for the root of `vn`: the template passed with the bindings, else the argument.
-function _binding_template(model::Model, vn::VarName, template::NamedTuple)
+# Storage for the root of `vn`: the template passed with the bindings, else `arg`.
+function _binding_template(model::Model, vn::VarName, template::NamedTuple, arg)
     # A template unlike the body's `x` can leave a binding unused without error, since
     # tilde-statements see entries such as `x[i]`, never `x` itself.
     haskey(template, AbstractPPL.getsym(vn)) && return template[AbstractPPL.getsym(vn)]
-    arg = get(arguments(model), AbstractPPL.getsym(_unprefixed(model, vn)), nothing)
     arg isa Union{AbstractArray,Tuple,NamedTuple} && !_isabsent(arg) || return NoTemplate()
     own_prefix = last(extract_prefixes(model.context))
     own_prefix === nothing && return arg
@@ -501,14 +497,15 @@ _check_within(value, optic, at::VarName, absolute, removal) = nothing
 function _check_within(value, optic::AbstractPPL.Index, at::VarName, absolute, removal)
     _check_entry(optic, at, absolute)
     _isabsent(value) && return nothing
+    entry = AbstractPPL.append_optic(at, optic)
     value isa Union{AbstractArray,Tuple} || _throw_binding(
-        absolute(AbstractPPL.append_optic(at, AbstractPPL.ohead(optic))),
+        absolute(entry),
         " indexes an argument value of type $(typeof(value)); bind or remove it whole",
     )
     _check_entry_storage(value, absolute(at))
-    _beyond(value, AbstractPPL.append_optic(at, optic)) || return nothing
+    _beyond(value, entry) || return nothing
     positions = value isa Tuple ? keys(value) : value
-    head = AbstractPPL.concretize_top_level(AbstractPPL.ohead(optic), positions)
+    head = AbstractPPL.concretize_top_level(optic, positions)
     return _throw_beyond(value, AbstractPPL.append_optic(at, head), at, absolute; removal)
 end
 function _check_within(
@@ -574,7 +571,7 @@ Base.getproperty(marker::FromArgument, ::Symbol) = marker
 VarNamedTuples._haskey_optic(::FromArgument, ::AbstractPPL.Index) = true
 VarNamedTuples._haskey_optic(::FromArgument, ::AbstractPPL.Property) = true
 
-# Mark `x` at `vn`, less its entries that `_allmissing` holds for.
+# Mark `x` at `vn`, except its entries that are wholly `missing`.
 function _set_observed!!(vnt, x, vn)
     _anymissing(x) || return templated_setindex!!(vnt, FromArgument(), vn, x)
     _check_missing_containers(x, vn)
@@ -594,13 +591,14 @@ function _set_observed!!(vnt, x, vn)
     end
     return vnt
 end
-# Addresses reach the entries of these by position or field, as the tilde-statement and
+# Only an `Array` or a value that is not an array, dictionary or set may hold `missing`, at
+# any depth: addresses reach its entries by position or field, as the tilde-statement and
 # `VarNamedTuple` do; other arrays, dictionaries and sets may index differently.
-_may_hold_missing(x) = x isa Array || !(x isa Union{AbstractArray,AbstractDict,AbstractSet})
-# Every container that holds `missing`, at any depth, must be one of these.
 function _check_missing_containers(x, vn)
     x === missing && return nothing
-    _may_hold_missing(x) || _throw_missing_container(vn, x)
+    x isa Array ||
+        !(x isa Union{AbstractArray,AbstractDict,AbstractSet}) ||
+        _throw_missing_container(vn, x)
     for (k, e) in _entries(x)
         _anymissing(e) &&
             _check_missing_containers(e, AbstractPPL.append_optic(vn, _child_optic(k)))
@@ -831,10 +829,9 @@ body gives it storage. A `value` other than the model's own argument is already 
 is written into.
 """
 function prepare_model_argument(model::Model, name::VarName, value)
-    # Argument bindings enter the body like passed data, so code before a tilde-statement sees
-    # body transforms of them; a conditioned tilde-statement observes the transformed value, a
-    # fixed one restores the bound value.
-    # Other left-hand-side variables are bound by `condition` and `fix` at their tilde.
+    # Argument bindings enter the body as passed data, which code before the tilde-statement
+    # may change: a conditioned tilde observes the changed value, a fixed one restores the
+    # bound value. Other variables are bound at their tilde-statement.
     (; values) = model.bindings
     conditioned, fixed = _node_at(values.conditioned, name), _node_at(values.fixed, name)
     # `fix` rejects any position under a marker.
@@ -1058,9 +1055,9 @@ function _check_extent(
     # may change shape; testing that scans it.
     passed && (_isabsent(node) || free && _allmissing(node)) && return nothing
     sym = AbstractPPL.getsym(vn)
-    reshaped && _throw_reshaped(extent, value, model, sym, !passed && extent === node)
-    name = VarName{sym}(AbstractPPL.concretize_top_level(AbstractPPL.getoptic(vn), extent))
     bound = !passed && extent === node
+    reshaped && _throw_reshaped(extent, value, model, sym, bound)
+    name = VarName{sym}(AbstractPPL.concretize_top_level(AbstractPPL.getoptic(vn), extent))
     absolute = k -> prefix(model.context, k)
     return _throw_beyond(extent, name, VarName{sym}(), absolute; bound, appended)
 end
