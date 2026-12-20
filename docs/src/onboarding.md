@@ -123,8 +123,9 @@ arrays of arrays, and mutable structs.
 
 ### Test contexts with nested models
 
-Contexts change model evaluation without rewriting the model body. `condition`,
-`fix`, `decondition`, `unfix`, `to_submodel`, and prefixes all interact.
+Bindings and contexts change model evaluation without rewriting the model body.
+`condition`, `fix`, `decondition`, `unfix`, `to_submodel`, and prefixes all
+interact.
 
 Prefer `condition`, `fix`, and `to_submodel` over hardcoded special cases. Use
 the same `VarName` semantics as the tilde pipeline. Add nested-submodel tests

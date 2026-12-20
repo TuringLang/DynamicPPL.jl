@@ -106,6 +106,8 @@ DynamicPPL.conditioned(::Model)
 DynamicPPL.conditioned(::AbstractContext)
 ```
 
+`conditioned(::AbstractContext)` and `fixed(::AbstractContext)` read a `CondFixContext` outside a model: a `Model` whose context holds one throws an `ArgumentError`.
+
 Similarly, one can specify with [`AbstractPPL.decondition`](@ref) that certain, or all, random variables are not observed.
 
 ```@docs
@@ -268,6 +270,12 @@ And in the case where the model includes constrained variables, it can also be u
 ```@docs
 DynamicPPL.TestUtils.logprior_true_with_logabsdet_jacobian
 DynamicPPL.TestUtils.logjoint_true_with_logabsdet_jacobian
+```
+
+The laws that `condition`, `fix` and their inverses obey, listed under [`DynamicPPL.conditioned`](@ref), can be checked on any model:
+
+```@docs
+DynamicPPL.TestUtils.test_model_laws
 ```
 
 Finally, the following methods can also be of use:
@@ -507,7 +515,7 @@ tilde_observe!!
 ```
 
 **Parent contexts**: These essentially act as 'modifiers' for leaf contexts.
-For example, `PrefixContext` adds a prefix to all variable names during evaluation, while `CondFixContext` marks certain variables as being either conditioned or fixed.
+For example, `PrefixContext` adds a prefix to all variable names during evaluation.
 
 To implement a parent context, you have to subtype `DynamicPPL.AbstractParentContext`, and implement the `childcontext` and `setchildcontext` methods.
 If needed, you can also implement `tilde_assume!!` and `tilde_observe!!` for your context.

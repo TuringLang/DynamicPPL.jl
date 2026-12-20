@@ -50,6 +50,14 @@ Fixed `VarNamedTuple` world-age errors when loading without a valid precompiled 
 
 Fixed model argument evaluation world-age errors when loading without a valid precompiled cache.
 
+`condition`, `fix`, `decondition` and `unfix` accept an `@of`/`of` template as the last positional argument, which sizes indexed addresses: `condition(m, @varname(y[end]) => 1.0, @of(y = of(Array, 3)))`. `begin`, `end`, `:` and `CartesianIndex` take their size from a template or the model argument of that name, never from an existing binding. A template gives no storage: an argument passed as `missing` stays `missing` until the body allocates it, and a tilde-statement that finds no storage throws. See [binding inputs and templates](docs/src/conditionfix.md#binding-inputs-and-templates).
+
+`DynamicPPL.TestUtils.test_model_laws` checks a model against the laws of `condition`, `fix` and their inverses, which the `conditioned` docstring lists.
+
+`check_model` no longer reports an argument that is also conditioned.
+
+A multivariate tilde-statement over a partly `missing` argument, such as `y ~ MvNormal(...)` with `y = [1.0, missing]`, throws an `ArgumentError` instead of a `MethodError`. An argument whose entries are all `missing` is drawn jointly, as `y = missing` is. See [missing data at a glance](docs/src/conditionfix.md#missing-data-at-a-glance).
+
 Thread-safe tilde assignments now throw an `ArgumentError` if any container is replaced, including same-type immutable values: `(a = zero(T),)` → `Vector{T}(undef, n)`. Allocate mutable storage with `::Type{T}=Float64`; use `Vector{Union{Missing,Real}}` for imputation under AD. See [#1521](https://github.com/TuringLang/DynamicPPL.jl/pull/1521).
 
 `VarNamedTuple` membership resolves `begin` and `end` against the stored array when it has a template. See [#1490](https://github.com/TuringLang/DynamicPPL.jl/pull/1490).
@@ -69,6 +77,38 @@ Added `evaluate!!(model, context, vi)` to evaluate with an explicit leaf context
 ## Breaking changes
 
 `keys`, `haskey`, `length`, `values`, `isempty` and `is_transformed(vi)` on a `VarInfo` without a `VectorValueAccumulator` now throw an `ArgumentError` instead of reporting no variables. Record values with `VarInfo(VectorValueAccumulator(), DynamicPPL.default_accumulators()...)` in place of `VarInfo()`.
+
+Conditioned and fixed values live on `Model`, not in a `CondFixContext`. `conditioned(model.context)` and `fixed(model.context)` no longer return a model's bindings; use `conditioned(model)` and `fixed(model)`. A model whose context holds a `CondFixContext` throws; use `condition` and `fix` instead. `contextualize` keeps a model's bindings but no longer copies them from another model's context; replay them with `fix(condition(new, conditioned(old)), fixed(old))`. See [migration from 0.42](docs/src/conditionfix.md#migration-from-042).
+
+`conditioned(model)` includes argument observations: for `@model f(y) = y ~ Normal()`, `conditioned(f(1.0))` holds `y = 1.0`, where it was empty.
+
+`condition`, `fix`, `decondition` and `unfix` act on model arguments, whole or by entry; previously `condition` and `decondition` of an argument were ignored. Before the body runs, entry bindings are written into a copy of the argument and a whole binding replaces it: after `fix(f(missing); x=0.0)`, `ismissing(x)` is `false`. A bound value is stored as a draw there would be, and at an index of array data must also convert exactly to the element type, so `0.5` into `Int` or `0.1` into `Float32` data throws `InexactError`; a whole value is neither copied nor converted. See [bindings of arguments](docs/src/conditionfix.md#bindings-of-arguments).
+
+Whether an argument entry is observed is decided at construction from the value passed. An entry passed with data that the body sets to `missing` throws; an entry passed as `missing` is drawn even if the body assigns it. An argument that can hold `missing` is copied when the model is built, so later changes to the caller's array do not change its roles. See [missing data at a glance](docs/src/conditionfix.md#missing-data-at-a-glance).
+
+A body may reshape, extend or shorten an argument, or add or drop a field of one, only if nothing in it is bound or removed and it holds only data or only `missing`, or if it was passed as `missing` and is not bound whole; otherwise it throws. Pass the extended argument instead, as in `model(vcat(y, fill(missing, n)))`. A few cases stay unchecked because checking them would slow valid models; see [common questions](docs/src/conditionfix.md#common-questions).
+
+Only an `Array`, a `Tuple`, a `NamedTuple` or a struct that is not an array, a dictionary or a set may hold `missing` in an argument. A view, `SVector`, `OffsetArray`, `Fill` or other container holding `missing` throws when the model is built; pass `collect(y)`. `missing` may appear only at an argument's top level, as an entry or the only content of one: a nested container mixing data and `missing`, such as `[[missing, 2.0]]`, throws; pass it as its own argument. See [common questions](docs/src/conditionfix.md#common-questions).
+
+`condition`, `fix`, `decondition` and `unfix` address an argument only whole or by an entry, one index or field of it (`y[3]`, `y[2:3]`, `y.a`). An address below an entry (`y[1][2]`), an index into a scalar argument or a positional index outside the argument throws an `ArgumentError`, as does binding or removing a property that names no entry (`y.zzz`). A value bound at a range of an argument must be an array that `setindex!` accepts there, such as `fill(v, 2)` at `y[1:2]`; over a tuple argument, a range binds each element separately. An argument array that cannot hold an arbitrary value at each entry, such as a row vector, a `Symmetric` or `Diagonal` matrix or a sparse array, can be bound only whole; pass `collect(y)` to bind or remove its entries. See [bindings of arguments](docs/src/conditionfix.md#bindings-of-arguments).
+
+A `NamedTuple` or `VarNamedTuple` input names leaves: `(x = (a = (b = 1.0,),),)` binds `x.a.b` rather than `x`, so `conditioned` lists `x.a.b` and `decondition` can remove it alone. A key that names a model argument binds the argument whole, and a pair binds its value whole at its address. Through a parent, bind a child's record argument passed as `missing` with a pair, such as `@varname(s.r) => (a=1.0, b=2.0)`. See [binding inputs and templates](docs/src/conditionfix.md#binding-inputs-and-templates).
+
+`condition` and `fix` throw for a value containing `missing` or `nothing`; use `decondition` or `unfix` to make a variable latent. Binding a covariate, an argument never on the left of `~`, throws, directly or through a parent, including a parent variable passed to an unprefixed submodel under the name of the child's covariate. On a prefixed model, a relative name, previously ignored, now throws; use the absolute name, such as `@varname(p.y)`.
+
+Each address is bound once. A binding that overlaps one in the other role, including an argument observation, throws; previously the fixed value was used. A binding inside, around or across an earlier one, such as `x[1]` after `x[1:2]`, `x[1:2]` after `x[1]` and `x[2]`, or `x.a` after `x[1]`, throws, as does an address given twice in one call. `decondition` first: `fix(decondition(f(data), @varname(x)); x=w)`. See [roles and overlaps](docs/src/conditionfix.md#roles-and-overlaps).
+
+`decondition` and `unfix` remove a bound value only whole: removing `x[1]` after binding `x` or `x[1:2]` throws. Argument data can still be made latent by entry, but `condition` at an entry of argument data replaces the data with a bound value, which can then be removed only whole. Removals take the address forms and templates that `condition` and `fix` accept. See [removing bindings](docs/src/conditionfix.md#removing-bindings).
+
+`decondition` and `unfix` reach submodels, including those built in the body. A parent binding over a child's own binding or argument observation throws; `decondition` it first. Through a parent, a template whose size differs from the child's argument throws. See [submodels](docs/src/conditionfix.md#submodels).
+
+A fixed value is one draw: it must have the distribution's sample size, `size(dist)`, so `x ~ Normal()` fixed to `ones(3)` throws.
+
+Values passed to a splat on the left of `~` are observed: for `@model f(; kw...) = kw ~ D`, `f(; y=2.0)` observes `kw`. Call `f()`, or `decondition` the model, to draw it. `model.args` and `model.defaults` hold a splat under its name, such as `model.args.xs`. See [migration from 0.42](docs/src/conditionfix.md#migration-from-042).
+
+A submodel's left-hand side cannot be a model argument: `x ~ to_submodel(child())` → `w ~ to_submodel(child()); x = w`. Nor can it be bound whole: `condition(m, @varname(x) => 3.0)` throws when the model runs, where the value was ignored. `tilde_observe!!` no longer has a method for a `Submodel`.
+
+`Model{Threaded,missings}` is removed; its `missings` parameter becomes `args_on_lhs`, the arguments on the left of `~`. Construct models with `Model{Threaded}(f, args, defaults[, context]; args_on_lhs)`; the keyword has no default, and `Model{Threaded}(f, args[, context]; kwargs...)` is removed. `contextual_isassumption`, `contextual_isfixed` and `inmissings` are removed. See [direct construction](docs/src/conditionfix.md#direct-construction-and-context-access).
 
 `VarNamedTuple` lookups and model evaluation throw `ArgumentError` for indices with a different number of dimensions, indices using `begin`, `end` or `:`, or Boolean masks of a different shape, in values set by index without a template; previously these could return the wrong element or be treated as missing. Supply a template or the whole array, or pass the `VarNamedTuple` itself rather than a `Dict` of its pairs ([#1544](https://github.com/TuringLang/DynamicPPL.jl/pull/1544)).
 

@@ -353,6 +353,13 @@ end
         @test_throws ArgumentError independent_problem(
             externally_conditioned_argument_model, 2
         )
+        @model function beside_argument(y)
+            μ ~ Normal()
+            y ~ Normal(μ)
+            return x ~ independent_distribution(Normal(μ))
+        end
+        beside = condition(beside_argument(0.5), @varname(x) => data)
+        @test_throws "observed `y`" independent_problem(beside, 2)
 
         @model function subindexed_observation()
             μ ~ Normal()

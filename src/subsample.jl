@@ -29,6 +29,14 @@ struct IndexedIndependentDistribution{
     end
 end
 
+# Its extent is that of the value it observes.
+function _in_part(
+    ::VarNamedTuples.PartialArray{<:Any,<:Any,<:VarNamedTuples.GrowableArray},
+    ::AbstractIndependentDistribution,
+)
+    return false
+end
+
 """
     independent_distribution(dist::Distribution)
     independent_distribution(make_distribution, n::Integer)
@@ -633,35 +641,23 @@ function _strict_independent_ldf(
     )
 end
 
-_unprefix_observation(::AbstractContext, observation::VarName) = observation
-function _unprefix_observation(context::PrefixContext, observation::VarName)
-    unprefixed = try
-        AbstractPPL.unprefix(observation, context.vn_prefix)
-    catch e
-        e isa ArgumentError || rethrow()
-        observation
-    end
-    return _unprefix_observation(childcontext(context), unprefixed)
-end
-function _unprefix_observation(context::AbstractParentContext, observation::VarName)
-    return _unprefix_observation(childcontext(context), observation)
-end
-
 function _conditioned_independent_observation(model::Model)
-    values = conditioned(model)
+    # Beside a conditioned variable, an argument observation is reported by name when evaluated.
+    values = _without_markers(model, model.bindings.values.conditioned)
+    isempty(values) && (values = model.bindings.values.conditioned)
     length(values) == 1 || throw(
         ArgumentError(
             "the model must have exactly one fully conditioned variable; found $(collect(keys(values)))",
         ),
     )
-    observation = only(keys(values))
-    unprefixed_observation = _unprefix_observation(model.context, observation)
-    inargnames(unprefixed_observation, model) && throw(
+    name = only(keys(values))
+    observation = prefix(model.context, name)
+    inargnames(name, model) && throw(
         ArgumentError(
             "the independent observation `$observation` must be supplied through `condition`, not as a model argument",
         ),
     )
-    data = values[observation]
+    data = values[name]
     data isa AbstractArray{<:Real} || throw(
         ArgumentError(
             "the independent observation `$observation` must be fully conditioned on an array of real numbers; got $(typeof(data))",

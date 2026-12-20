@@ -295,7 +295,9 @@ end
 Update all accumulators of `vi` by calling `func` on them and replacing them with the return
 values.
 """
-function map_accumulators!!(func, vi::AbstractVarInfo)
+function map_accumulators!!(func::F, vi::AbstractVarInfo) where {F}
+    # Must specialise on `func`: Mooncake otherwise gives closures of different types one
+    # rule and adds their incompatible tangents.
     return setaccs!!(vi, map(func, getaccs(vi)))
 end
 

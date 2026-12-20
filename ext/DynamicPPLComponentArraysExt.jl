@@ -7,6 +7,8 @@ using DynamicPPL.VarNamedTuples:
     _setindex_optic!!,
     _getindex_optic,
     _haskey_optic,
+    _overlaps,
+    _covers,
     make_leaf
 using ComponentArrays: ComponentArrays, ComponentVector
 using AbstractPPL
@@ -33,9 +35,15 @@ function _resolve_indices(optic::AbstractPPL.AbstractOptic, indices)
     return optic(ComponentArrays.getdata(indices))
 end
 
+DynamicPPL._fieldnames(x::ComponentVector) = propertynames(x)
+
 function DynamicPPL.VarNamedTuples.make_leaf(
     value, optic::AbstractPPL.Property{S}, template::ComponentVector
 ) where {S}
+    # A name the vector lacks is kept as a field, which a removal then leaves alone.
+    S in propertynames(template) || return invoke(
+        make_leaf, Tuple{Any,AbstractPPL.Property{S},Any}, value, optic, template
+    )
     return make_leaf(value, _property_to_index(template, optic), template)
 end
 
@@ -57,14 +65,18 @@ function DynamicPPL.VarNamedTuples._getindex_optic(
     return _getindex_optic(pa, index_optic, orig_vn)
 end
 
-function DynamicPPL.VarNamedTuples._haskey_optic(
-    pa::PartialArray{<:Any,<:Any,<:ComponentVector}, optic::AbstractPPL.Property{S}
-) where {S}
-    indices = ComponentVector(
-        LinearIndices(ComponentArrays.getdata(pa.data)), ComponentArrays.getaxes(pa.data)
+# A field the vector lacks matches nothing; others are the positions they name.
+for f in (:_haskey_optic, :_overlaps, :_covers)
+    @eval function DynamicPPL.VarNamedTuples.$f(
+        pa::PartialArray{<:Any,<:Any,<:ComponentVector}, optic::AbstractPPL.Property
     )
-    AbstractPPL.canview(optic, indices) || return false
-    return _haskey_optic(pa, _property_to_index(pa.data, optic))
+        indices = ComponentVector(
+            LinearIndices(ComponentArrays.getdata(pa.data)),
+            ComponentArrays.getaxes(pa.data),
+        )
+        AbstractPPL.canview(optic, indices) || return false
+        return $f(pa, _property_to_index(pa.data, optic))
+    end
 end
 
 end
