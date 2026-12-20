@@ -19,16 +19,37 @@ using DynamicPPL:
     Condition,
     Fix
 
+struct TestParentContext{C<:AbstractContext} <: AbstractParentContext
+    child::C
+end
+DynamicPPL.childcontext(ctx::TestParentContext) = ctx.child
+DynamicPPL.setchildcontext(::TestParentContext, child) = TestParentContext(child)
+
 @testset "contexts.jl" begin
     contexts = Dict(
         :default => DefaultContext(),
-        :testparent => DynamicPPL.TestUtils.TestParentContext(DefaultContext()),
+        :testparent => TestParentContext(DefaultContext()),
         :prefix => PrefixContext(@varname(x)),
     )
 
     @testset "$(name)" for (name, context) in contexts
+        if context isa AbstractParentContext
+            leaf = InitContext(InitFromPrior(), UnlinkAll())
+            @test leafcontext(setleafcontext(context, leaf)) === leaf
+            child = TestParentContext(DefaultContext())
+            @test childcontext(setchildcontext(context, child)) === child
+            replaced = setchildcontext(context, leaf)
+            @test childcontext(replaced) === leafcontext(replaced) === leaf
+        end
         @testset "$(model.f)" for model in DynamicPPL.TestUtils.DEMO_MODELS
-            DynamicPPL.TestUtils.test_context(context, model)
+            prepared = contextualize(model, context)
+            _, vi = init!!(
+                prepared,
+                VarInfo(VectorValueAccumulator(), DynamicPPL.default_accumulators()...),
+            )
+            @test vi isa VarInfo
+            _, vi = DynamicPPL.evaluate_nowarn!!(prepared, vi)
+            @test vi isa VarInfo
         end
     end
 

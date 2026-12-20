@@ -110,6 +110,8 @@ A submodel's left-hand side cannot be a model argument: `x ~ to_submodel(child()
 
 `Model{Threaded,missings}` is removed; its `missings` parameter becomes `args_on_lhs`, the arguments on the left of `~`. Construct models with `Model{Threaded}(f, args, defaults[, context]; args_on_lhs)`; the keyword has no default, and `Model{Threaded}(f, args[, context]; kwargs...)` is removed. `contextual_isassumption`, `contextual_isfixed` and `inmissings` are removed. See [direct construction](docs/src/conditionfix.md#direct-construction-and-context-access).
 
+`TestUtils.test_context`, `TestUtils.TestParentContext`, `TestUtils.test_leaf_context` and `TestUtils.test_parent_context` are removed; define equivalent test helpers locally.
+
 `VarNamedTuple` lookups and model evaluation throw `ArgumentError` for indices with a different number of dimensions, indices using `begin`, `end` or `:`, or Boolean masks of a different shape, in values set by index without a template; previously these could return the wrong element or be treated as missing. Supply a template or the whole array, or pass the `VarNamedTuple` itself rather than a `Dict` of its pairs ([#1544](https://github.com/TuringLang/DynamicPPL.jl/pull/1544)).
 
 `marginalize` and the `DynamicPPLMarginalLogDensitiesExt` extension are removed in DynamicPPL 0.43. Users requiring the existing Turing/MLD integration can remain on DynamicPPL 0.42.x with a compatible Turing release—for example, Turing 0.49.0—and MarginalLogDensities 0.4.3–0.4.x. See the [0.42 marginalisation documentation](https://turinglang.org/DynamicPPL.jl/v0.42/api/#Marginalisation).
