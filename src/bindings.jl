@@ -19,6 +19,15 @@ const NO_BINDINGS = (;
 # and models that remove every name compare and hash alike.
 struct AllAddresses end
 
+# Marks an argument entry that a tilde-statement observes, as a value in `values.conditioned`;
+# the tilde reads the argument's value there, as the body holds it.
+struct FromArgument end
+# A marker stands for each entry below it, as a stored value does in `values[vn]` and `haskey`.
+Base.getindex(marker::FromArgument, ::Any...; kwargs...) = marker
+Base.getproperty(marker::FromArgument, ::Symbol) = marker
+VarNamedTuples._haskey_optic(::FromArgument, ::AbstractPPL.Index) = true
+VarNamedTuples._haskey_optic(::FromArgument, ::AbstractPPL.Property) = true
+
 # A role's field in `values` and `spans`, and its field in `removals`.
 _role(::Type{Condition}) = (:conditioned, :deconditioned)
 _role(::Type{Fix}) = (:fixed, :unfixed)
@@ -36,6 +45,42 @@ function _with_role(model::Model, ::Type{CF}, values, spans, removed) where {CF}
         removals=merge(old.removals, NamedTuple{(removal,)}((removed,))),
     )
     return _rebuild(model; bindings)
+end
+
+arguments(model::Model) = merge(model.args, model.defaults)
+
+# `vn` relative to the model's prefix, below which every binding and removal lies.
+function _unprefixed(model::Model, vn::VarName)
+    own_prefix = last(extract_prefixes(model.context))
+    own_prefix === nothing && return vn
+    vn != own_prefix && subsumes(own_prefix, vn) ||
+        throw(ArgumentError("`$vn`: address is not below model prefix $own_prefix"))
+    return AbstractPPL.unprefix(vn, own_prefix)
+end
+
+function _node_at(values::VarNamedTuple, vn::VarName)
+    return overlaps(values, vn) ? VarNamedTuples._getindex_optic(values, vn) : nothing
+end
+# The node at `optic`, decided by type along record fields and positions; an empty node is
+# still returned. A leaf, any node but a partial one, is the node of every address below it.
+_path_node(x, ::AbstractPPL.AbstractOptic) = x
+_path_node(::VarNamedTuples._PartialNode, ::AbstractPPL.AbstractOptic) = nothing
+_path_node(x::VarNamedTuples._PartialNode, ::AbstractPPL.Iden) = x
+function _path_node(vnt::VarNamedTuple, optic::AbstractPPL.Property{S}) where {S}
+    return haskey(vnt.data, S) ? _path_node(vnt.data[S], optic.child) : nothing
+end
+function _path_node(
+    node::Union{VarNamedTuples.PartialArray,VarNamedTuples.PartialTuple},
+    optic::AbstractPPL.Index,
+)
+    head = AbstractPPL.Index(optic.ix, optic.kw, AbstractPPL.Iden())
+    VarNamedTuples._overlaps(node, head) || return nothing
+    return _path_node(VarNamedTuples._getindex_optic(node, head, nothing), optic.child)
+end
+# The node of the argument at the root of `vn`, kept when every observation in it is removed,
+# so that it keeps the passed positions.
+function _argument_node(values::VarNamedTuple, vn::VarName)
+    return get(values.data, AbstractPPL.getsym(vn), nothing)
 end
 
 function _bind(::Type{CF}, model::Model, values...) where {CF<:ConditionOrFix}
@@ -111,34 +156,6 @@ end
         ),
     )
 end
-
-# A `NamedTuple` input binds its leaves, as `(s=(a=0.3,),)` binds `s.a`; at a top-level
-# key that is an argument, it binds the argument's value.
-_bind_fields(::Model, value, vn) = value
-function _bind_fields(model::Model, value::Union{NamedTuple,VarNamedTuple}, vn)
-    own_prefix = last(extract_prefixes(model.context))
-    if vn !== nothing &&
-        (own_prefix === nothing || vn != own_prefix && subsumes(own_prefix, vn))
-        name = own_prefix === nothing ? vn : AbstractPPL.unprefix(vn, own_prefix)
-        return inargnames(name, model) ? value : _as_fields(value)
-    end
-    data = value isa VarNamedTuple ? value.data : value
-    names = keys(data)
-    fields = ntuple(Val(length(names))) do i
-        _bind_fields(model, data[i], _prefixed(VarName{names[i]}(), vn))
-    end
-    return VarNamedTuple(NamedTuple{names}(fields))
-end
-_as_fields(value) = value
-function _as_fields_expr(ex, T::Type)
-    T <: VarNamedTuple && return _as_fields_expr(:($ex.data), fieldtype(T, :data))
-    T <: NamedTuple || return ex
-    fields = map((k, F) -> _as_fields_expr(:($ex.$k), F), fieldnames(T), fieldtypes(T))
-    return :(VarNamedTuple(NamedTuple{$(fieldnames(T))}(($(fields...),))))
-end
-# Generated: Julia 1.10 and 1.12 do not inline a recursive method, so each level allocates.
-@generated _as_fields(value::Union{NamedTuple,VarNamedTuple}) =
-    _as_fields_expr(:value, value)
 
 function _check_binding(::Type{CF}, model::Model, new::VarNamedTuple) where {CF}
     other = CF === Fix ? model.bindings.values.conditioned : model.bindings.values.fixed
@@ -249,6 +266,23 @@ function _remove(values::VarNamedTuple, removed::VarNamedTuple, absolute)
     end
     return kept
 end
+# Whether `cut` reaches nothing in `node` that the walk over every entry below must remove,
+# such as an argument's markers, which `_cut_markers` removes where `cut` reaches them in part.
+_apart(node, cut) = false
+_apart(::FromArgument, ::VarNamedTuples._PartialNode) = true
+_apart(::VarNamedTuples.PartialArray{FromArgument}, ::VarNamedTuples.PartialArray) = true
+function _apart(node::VarNamedTuple, cut::VarNamedTuple)
+    return all(
+        k -> !haskey(node.data, k) || _apart(node.data[k], cut.data[k]), keys(cut.data)
+    )
+end
+function _apart(node::VarNamedTuples.PartialArray, cut::VarNamedTuples.PartialArray)
+    ndims(node) == ndims(cut) || return false
+    return all(CartesianIndices(node.mask)) do i
+        c = node.mask[i] ? _cut_at(cut, i) : nothing
+        c === nothing || _apart(node.data[i], c)
+    end
+end
 # `values` itself when nothing is dropped: models compare their bindings by identity. `keys`
 # allocates a vector of abstract names, so it is built only when something is dropped.
 function _without(values::VarNamedTuple, drop)
@@ -307,6 +341,38 @@ end
 function _add_values(model, acc, (sym, value)::Pair{Symbol}, template, role)
     return _add_values(model, acc, VarName{sym}() => value, template, role)
 end
+# A `NamedTuple` input binds its leaves, as `(s=(a=0.3,),)` binds `s.a`; at a top-level
+# key that is an argument, it binds the argument's value.
+_bind_fields(::Model, value, vn) = value
+function _bind_fields(model::Model, value::Union{NamedTuple,VarNamedTuple}, vn)
+    own_prefix = last(extract_prefixes(model.context))
+    if vn !== nothing &&
+        (own_prefix === nothing || vn != own_prefix && subsumes(own_prefix, vn))
+        name = own_prefix === nothing ? vn : AbstractPPL.unprefix(vn, own_prefix)
+        return inargnames(name, model) ? value : _as_fields(value)
+    end
+    data = value isa VarNamedTuple ? value.data : value
+    names = keys(data)
+    fields = ntuple(Val(length(names))) do i
+        _bind_fields(model, data[i], _prefixed(VarName{names[i]}(), vn))
+    end
+    return VarNamedTuple(NamedTuple{names}(fields))
+end
+_as_fields(value) = value
+function _as_fields_expr(ex, T::Type)
+    T <: VarNamedTuple && return _as_fields_expr(:($ex.data), fieldtype(T, :data))
+    T <: NamedTuple || return ex
+    fields = map((k, F) -> _as_fields_expr(:($ex.$k), F), fieldnames(T), fieldtypes(T))
+    return :(VarNamedTuple(NamedTuple{$(fieldnames(T))}(($(fields...),))))
+end
+# Generated: Julia 1.10 and 1.12 do not inline a recursive method, so each level allocates.
+@generated _as_fields(value::Union{NamedTuple,VarNamedTuple}) =
+    _as_fields_expr(:value, value)
+# A record bound field by field is stored as a namespace; the tilde needs the record.
+_bound_value(value) = value
+_bound_value(value::VarNamedTuple) = map(_bound_value, NamedTuple(value))
+_bound_value(value::AbstractArray{<:Number}) = value
+_bound_value(value::AbstractArray) = map(_bound_value, value)
 # Vector masks as the positions they select, which storage built without a template can look
 # up. Storage without a template rejects the `CartesianIndex` positions of an N-d mask.
 function _by_position(vn::VarName{sym}) where {sym}
@@ -549,27 +615,7 @@ end
     )
 end
 
-# ── Arguments ─────────────────────────────────────────────────────────────────
-
-arguments(model::Model) = merge(model.args, model.defaults)
-
-# `vn` relative to the model's prefix, below which every binding and removal lies.
-function _unprefixed(model::Model, vn::VarName)
-    own_prefix = last(extract_prefixes(model.context))
-    own_prefix === nothing && return vn
-    vn != own_prefix && subsumes(own_prefix, vn) ||
-        throw(ArgumentError("`$vn`: address is not below model prefix $own_prefix"))
-    return AbstractPPL.unprefix(vn, own_prefix)
-end
-
-# Marks an argument entry that a tilde-statement observes, as a value in `values.conditioned`;
-# the tilde reads the argument's value there, as the body holds it.
-struct FromArgument end
-# A marker stands for each entry below it, as a stored value does in `values[vn]` and `haskey`.
-Base.getindex(marker::FromArgument, ::Any...; kwargs...) = marker
-Base.getproperty(marker::FromArgument, ::Symbol) = marker
-VarNamedTuples._haskey_optic(::FromArgument, ::AbstractPPL.Index) = true
-VarNamedTuples._haskey_optic(::FromArgument, ::AbstractPPL.Property) = true
+# ── Argument observations ─────────────────────────────────────────────────────
 
 # Mark `x` at `vn`, except its entries that are wholly `missing`.
 function _set_observed!!(vnt, x, vn)
@@ -664,22 +710,6 @@ function _marked(pa::VarNamedTuples.PartialArray)
 end
 _marked(pt::VarNamedTuples.PartialTuple) = any(s -> s.isset && _marked(s.value), pt.data)
 _marked(vnt::VarNamedTuple) = any(_marked, values(vnt.data))
-# The node at `optic`, decided by type along record fields and positions; an empty node is
-# still returned. A leaf, any node but a partial one, is the node of every address below it.
-_path_node(x, ::AbstractPPL.AbstractOptic) = x
-_path_node(::VarNamedTuples._PartialNode, ::AbstractPPL.AbstractOptic) = nothing
-_path_node(x::VarNamedTuples._PartialNode, ::AbstractPPL.Iden) = x
-function _path_node(vnt::VarNamedTuple, optic::AbstractPPL.Property{S}) where {S}
-    return haskey(vnt.data, S) ? _path_node(vnt.data[S], optic.child) : nothing
-end
-function _path_node(
-    node::Union{VarNamedTuples.PartialArray,VarNamedTuples.PartialTuple},
-    optic::AbstractPPL.Index,
-)
-    head = AbstractPPL.Index(optic.ix, optic.kw, AbstractPPL.Iden())
-    VarNamedTuples._overlaps(node, head) || return nothing
-    return _path_node(VarNamedTuples._getindex_optic(node, head, nothing), optic.child)
-end
 # `node` with its markers that `cut` covers removed, or `nothing` for a marker it covers, and
 # those it reaches in part split. Stored values stay for `_remove` and `merge`, and an emptied
 # array or tuple stays, keeping its type.
@@ -755,23 +785,6 @@ function _cut_at(cut::VarNamedTuples.PartialTuple, i)
     return cut.data[i].isset ? cut.data[i].value : nothing
 end
 _cut_at(cut::VarNamedTuple, k::Symbol) = get(cut.data, k, nothing)
-# Whether `cut` reaches nothing in `node` that the walk over every entry below must remove,
-# such as an argument's markers, which `_cut_markers` removes where `cut` reaches them in part.
-_apart(node, cut) = false
-_apart(::FromArgument, ::VarNamedTuples._PartialNode) = true
-_apart(::VarNamedTuples.PartialArray{FromArgument}, ::VarNamedTuples.PartialArray) = true
-function _apart(node::VarNamedTuple, cut::VarNamedTuple)
-    return all(
-        k -> !haskey(node.data, k) || _apart(node.data[k], cut.data[k]), keys(cut.data)
-    )
-end
-function _apart(node::VarNamedTuples.PartialArray, cut::VarNamedTuples.PartialArray)
-    ndims(node) == ndims(cut) || return false
-    return all(CartesianIndices(node.mask)) do i
-        c = node.mask[i] ? _cut_at(cut, i) : nothing
-        c === nothing || _apart(node.data[i], c)
-    end
-end
 # Only entries with markers read the argument, which may lack those bound explicitly.
 _resolve(node, arg) = node
 _resolve(::FromArgument, arg) = arg
@@ -801,6 +814,21 @@ function _anymissing(x, ::Type{M}=Missing) where {M}
     return _missing_in_type(typeof(x), M) !== false &&
            any(e -> _anymissing(e, M), _contents(x))
 end
+# A non-empty container whose entries are all `missing` is `missing` as a whole. The type
+# check avoids reading arrays that cannot hold `missing`, whose entries may be unassigned.
+function _allmissing(x)
+    x === missing && return true
+    _missing_in_type(typeof(x)) === false && return false
+    names = _fieldnames(x)
+    return !isempty(names) && all(k -> _allmissing(getproperty(x, k)), names)
+end
+_allmissing(x::Base.Pairs) = _allmissing(values(x))
+function _allmissing(x::Union{AbstractArray,Tuple,NamedTuple})
+    return _missing_in_type(typeof(x)) !== false && !isempty(x) && all(_allmissing, x)
+end
+# Take `T` from the signature: on Julia 1.12+, Mooncake (to 0.5.75) mistypes a `PiNode` in
+# an inlined `nonmissingtype(eltype(x))` and aborts. Remove once Mooncake fixes that.
+_nonmissing_type(::AbstractArray{T}) where {T} = nonmissingtype(T)
 # A dictionary holds its keys and values and a set its elements, not its storage fields.
 _contents(x::AbstractDict) = Iterators.flatten((keys(x), values(x)))
 _contents(x::AbstractSet) = x
@@ -859,9 +887,6 @@ function _holds_bindings(model::Model, vn::VarName)
            _iswhole(_node_at(fixed, VarName{sym}()))
 end
 
-function _node_at(values::VarNamedTuple, vn::VarName)
-    return overlaps(values, vn) ? VarNamedTuples._getindex_optic(values, vn) : nothing
-end
 # Only a plain bound value replaces the argument. Any node, even one for which `haskey`
 # holds, writes its positions into a copy, so the argument keeps the rest.
 _iswhole(node) = true
@@ -897,30 +922,6 @@ function _write_bound(dest, node::VarNamedTuple)
     return dest
 end
 
-function _check_fixed_tilde_size(value::Union{Real,AbstractArray}, dist::Distribution, vn)
-    expected = size(dist)
-    size(value) == expected || throw(
-        ArgumentError(
-            "Fixed value at `$vn` has size $(size(value)), but the distribution has sample size $expected.",
-        ),
-    )
-    return value
-end
-_check_fixed_tilde_size(value, dist, vn) = value
-
-# A non-empty container whose entries are all `missing` is `missing` as a whole. The type
-# check avoids reading arrays that cannot hold `missing`, whose entries may be unassigned.
-function _allmissing(x)
-    x === missing && return true
-    _missing_in_type(typeof(x)) === false && return false
-    names = _fieldnames(x)
-    return !isempty(names) && all(k -> _allmissing(getproperty(x, k)), names)
-end
-_allmissing(x::Base.Pairs) = _allmissing(values(x))
-function _allmissing(x::Union{AbstractArray,Tuple,NamedTuple})
-    return _missing_in_type(typeof(x)) !== false && !isempty(x) && all(_allmissing, x)
-end
-
 # `vn` is the name at the tilde-statement, by which bindings are keyed.
 function hasconditioned(model::Model, vn::VarName)
     return _isbound(model.bindings.values.conditioned, model, vn)
@@ -935,6 +936,16 @@ function getfixed(model::Model, vn::VarName, dist, value)
     inargnames(vn, model) && _check_shape(model, vn, value)
     return _check_fixed_tilde_size(_bound_value(model, fixed, vn, dist), dist, vn)
 end
+function _check_fixed_tilde_size(value::Union{Real,AbstractArray}, dist::Distribution, vn)
+    expected = size(dist)
+    size(value) == expected || throw(
+        ArgumentError(
+            "Fixed value at `$vn` has size $(size(value)), but the distribution has sample size $expected.",
+        ),
+    )
+    return value
+end
+_check_fixed_tilde_size(value, dist, vn) = value
 # A local bound by element or field has no extent of its own; `dist` says what it must hold.
 function _bound_value(model::Model, values::VarNamedTuple, vn::VarName, dist)
     _in_part(_path_node(values, AbstractPPL.varname_to_optic(vn)), dist) &&
@@ -990,6 +1001,17 @@ end
     node isa VarNamedTuple && !_isabsent(arg) || return false
     return _covers_fields(node, AbstractPPL.getoptic(vn)(arg))
 end
+_covers_fields(node, arg) = VarNamedTuples._covers(node, AbstractPPL.Iden())
+function _covers_fields(node::VarNamedTuple, arg)
+    return all(propertynames(arg)) do k
+        haskey(node.data, k) && _covers_fields(node.data[k], getproperty(arg, k))
+    end
+end
+function _partly_bound(vn::VarName)
+    return ArgumentError(
+        "`$vn` is partly bound: one tilde-statement cannot mix bound and latent positions"
+    )
+end
 @noinline function _check_argument(model::Model, vn::VarName, value)
     _check_shape(model, vn, value)
     (; conditioned, fixed) = model.bindings.values
@@ -1025,11 +1047,6 @@ function _as_record(x)
 end
 _as_record(x::VarNamedTuples._PartialNode) = x
 _as_record(x::Base.Pairs) = values(x)
-# The node of the argument at the root of `vn`, kept when every observation in it is removed,
-# so that it keeps the passed positions.
-function _argument_node(values::VarNamedTuple, vn::VarName)
-    return get(values.data, AbstractPPL.getsym(vn), nothing)
-end
 # The positions or fields that an argument's observations or bindings span; storage is
 # growable only where no array was passed, so it has none.
 _extent(node) = nothing
@@ -1124,23 +1141,6 @@ end
         ArgumentError("`$(absolute(name))` lies beyond the $what, which has $extent; $tail")
     )
 end
-_covers_fields(node, arg) = VarNamedTuples._covers(node, AbstractPPL.Iden())
-function _covers_fields(node::VarNamedTuple, arg)
-    return all(propertynames(arg)) do k
-        haskey(node.data, k) && _covers_fields(node.data[k], getproperty(arg, k))
-    end
-end
-function _partly_bound(vn::VarName)
-    return ArgumentError(
-        "`$vn` is partly bound: one tilde-statement cannot mix bound and latent positions"
-    )
-end
-
-# A record bound field by field is stored as a namespace; the tilde needs the record.
-_bound_value(value) = value
-_bound_value(value::VarNamedTuple) = map(_bound_value, NamedTuple(value))
-_bound_value(value::AbstractArray{<:Number}) = value
-_bound_value(value::AbstractArray) = map(_bound_value, value)
 
 # The value passed to the model decides what is observed, so `missing` here is the body's.
 function _observed_argument(value, model::Model, vn::VarName, whole)
@@ -1187,7 +1187,3 @@ end
         ),
     )
 end
-
-# Take `T` from the signature: on Julia 1.12+, Mooncake (to 0.5.75) mistypes a `PiNode` in
-# an inlined `nonmissingtype(eltype(x))` and aborts. Remove once Mooncake fixes that.
-_nonmissing_type(::AbstractArray{T}) where {T} = nonmissingtype(T)
