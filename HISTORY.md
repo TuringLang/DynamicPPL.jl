@@ -28,6 +28,8 @@ Tilde statements with keyword indices, such as `x[X=2] ~ Normal()` on a `DimArra
 
 Tilde statements on FillArrays arrays and ranges, such as `x = Fill(0.0, 2); x[1] ~ Normal()` or the same on `1.0:2.0`, now rebind `x` to a modified copy; they previously threw.
 
+Tilde statements on a slice of a numeric array, such as `x[:, 1] ~ MvNormal(zeros(2), I)` with `x = zeros(2, 2)`, no longer widen the array to `Any` under ForwardDiff, where a later `MvNormal(x[:, 1], I)` threw a `MethodError`.
+
 `hash` now agrees with `isequal` for transformed values, transform strategies, `ParamsWithStats`, `VarNamedTuple` and log-probability accumulators, so `Set` and `Dict` no longer keep equal copies as separate keys ([#1543](https://github.com/TuringLang/DynamicPPL.jl/pull/1543)).
 
 `@template` in `@vnt` and `templated_setindex!!` accept `AbstractPPL.of` type templates, such as `of(Array, 3)`, as well as concrete storage ([#1550](https://github.com/TuringLang/DynamicPPL.jl/pull/1550)).
