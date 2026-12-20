@@ -294,35 +294,6 @@ function flat_leaves(leaves)
 end
 
 """
-    convert(::Type{T}, output::AbstractMCMC.SamplingOutput)
-
-Convert structured `SamplingOutput` draws to an `AbstractMCMC.AbstractChains` type using
-`AbstractMCMC.from_samples`. Unsupported metadata is intentionally omitted.
-Chain packages can overload this method, or support metadata by extending
-`from_samples` to accept `iterations`, `sampling_stats`, and `sampler_states` and forward
-those fields from their overload.
-
-```julia
-AbstractMCMC.from_samples(::Type{T}, draws; iterations, sampling_stats, sampler_states) where {T} =
-    Chain(draws; iterations, sampling_stats, sampler_states) # package-specific constructor
-Base.convert(::Type{T}, o::AbstractMCMC.SamplingOutput) where {T<:AbstractMCMC.AbstractChains} =
-    AbstractMCMC.from_samples(T, o.samples; iterations=o.iterations,
-                              sampling_stats=o.sampling_stats, sampler_states=o.sampler_states)
-```
-"""
-function Base.convert(
-    ::Type{T}, output::AbstractMCMC.SamplingOutput{<:Union{ParamsWithStats,VarNamedTuple}}
-) where {T<:AbstractChains}
-    output isa T && return output
-    metadata = (; output.iterations, output.sampling_stats, output.sampler_states)
-    signature = Tuple{Type{T},typeof(output.samples)}
-    supported = filter(keys(metadata)) do key
-        hasmethod(AbstractMCMC.from_samples, signature, (key,))
-    end
-    return AbstractMCMC.from_samples(T, output.samples; NamedTuple{supported}(metadata)...)
-end
-
-"""
     returned(model::Model, chain::AbstractMCMC.SamplingOutput)
 
 Return a matrix of model return values evaluated at each draw's parameters.

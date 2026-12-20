@@ -214,7 +214,7 @@ end
     @test isempty(offending)
 end
 
-@testset "SamplingOutput evaluation and conversion" begin
+@testset "SamplingOutput evaluation" begin
     @model function m(y=ones(2))
         x ~ MvNormal(zeros(2), I)
         y ~ MvNormal(x, I)
@@ -225,12 +225,6 @@ end
     for draws in (params, map(p -> ParamsWithStats(p, (;)), params))
         chain = SamplingOutput(draws; iterations=3:2:5, sampler_states=[:a, :b], tag=Tag)
         @test returned(m(), chain) == map(p -> p[@varname(x)] + ones(2), params)
-        for T in (SamplingOutput, typeof(chain), DynamicPPL.AbstractChains)
-            @test convert(T, chain) === chain
-        end
-        widened = convert(SamplingOutput{Any}, chain)
-        @test (widened.iterations, widened.sampler_states) ==
-            (chain.iterations, chain.sampler_states)
         for f in (logjoint, logprior, loglikelihood)
             @test f(m(), chain) ≈ map(p -> f(m(), p), params)
         end

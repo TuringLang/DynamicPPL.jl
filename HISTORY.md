@@ -10,6 +10,9 @@ See [#1568](https://github.com/TuringLang/DynamicPPL.jl/pull/1568).
 `predict` and the `pointwise_*` functions keep the tag of an input `SamplingOutput`, so `summarystats(predict(model, chain))` works when `chain` is an MCMCChains `Chains2`.
 See [#1568](https://github.com/TuringLang/DynamicPPL.jl/pull/1568).
 
+`convert(T, output)` from a DynamicPPL `SamplingOutput` to a chain type `T` other than `MCMCChains.Chains` has been removed; use `AbstractMCMC.from_samples(T, output.samples)`.
+See [#1568](https://github.com/TuringLang/DynamicPPL.jl/pull/1568).
+
 # 0.42.14
 
 Added `SamplingOutput` support for `pointwise_logdensities`, `pointwise_loglikelihoods`, and `pointwise_prior_logdensities`, plus conversion to `MCMCChains.Chains`. See [#1506](https://github.com/TuringLang/DynamicPPL.jl/pull/1506).
