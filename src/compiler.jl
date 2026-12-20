@@ -365,7 +365,7 @@ function generate_tilde_literal(left, right)
 end
 
 # An argument passed absent takes storage for its entry bindings from the body's value `root`.
-function _check_storage(model::Model, vn::VarName, root)
+function _check_binding_storage(model::Model, vn::VarName, root)
     _isabsent(root) && inargnames(vn, model) || return nothing
     (; conditioned, fixed) = model.bindings.values
     overlaps(conditioned, vn) || overlaps(fixed, vn) || return nothing
@@ -487,7 +487,7 @@ function generate_tilde(left, right)
     return quote
         $dist = $right
         $vn = $(make_varname_expression(left))
-        $(DynamicPPL._check_storage)(__model__, $vn, $root)
+        $(DynamicPPL._check_binding_storage)(__model__, $vn, $root)
         # A fixed variable never reaches the assumption checks, which can reject its removals.
         if !($dist isa $(DynamicPPL.Submodel)) && $(DynamicPPL.hasfixed)(__model__, $vn)
             # $left may not be a simple varname, it might be x.a or x[1], in which case we
@@ -595,6 +595,7 @@ function generate_tilde_assume(left, right, vn, root)
     @gensym c r v t i
     return quote
         $value, __varinfo__ = $(DynamicPPL.inherit_bindings)(
+            # Not `tilde_assume!!` itself; see `inherit_bindings`.
             ($c, $r, $v, $t, $i) -> $(DynamicPPL.tilde_assume!!)($c, $r, $v, $t, $i),
             __model__,
             $(DynamicPPL.check_tilde_rhs)($right),
@@ -693,14 +694,18 @@ hasmissing(::Type{>:Missing}) = true
 hasmissing(::Type{<:AbstractArray{TA}}) where {TA} = hasmissing(TA)
 hasmissing(::Type{Union{}}) = false # issue #368
 
+# Types and values nested deeper than this, or cyclic, count as holding `missing`, which
+# costs only a copy.
+const MISSING_SEARCH_DEPTH = 8
+
 # Whether values of type `T` may hold `missing` or an `M` anywhere inside, or `nothing` if a
 # non-concrete element or field type leaves it to the values. A model copies its own
-# arguments when it is evaluated; a deep or cyclic type counts as holding `missing`.
+# arguments when it is evaluated.
 function _missing_in_type(T, depth, M)
     (hasmissing(T) || T >: M) && return true
     T <: Union{Type,Model,Number} && return false
     isconcretetype(T) || return nothing
-    depth > 8 && return true
+    depth > MISSING_SEARCH_DEPTH && return true
     T <: AbstractArray && return _missing_in_type(eltype(T), depth + 1, M)
     decided = map(F -> _missing_in_type(F, depth + 1, M), fieldtypes(T))
     true in decided && return true
@@ -711,12 +716,11 @@ end
 end
 
 # Whether `x` may hold `missing` anywhere inside, so that draws must go into a copy of it.
-# Only values whose type leaves it open are inspected; a deep structure counts as holding
-# `missing`, which costs only a copy.
+# Only values whose type leaves it open are inspected.
 function holdsmissing(x, depth=0)
     decided = _missing_in_type(typeof(x))
     decided === nothing || return decided
-    depth > 8 && return true
+    depth > MISSING_SEARCH_DEPTH && return true
     x isa AbstractArray &&
         return any(i -> isassigned(x, i) && holdsmissing(x[i], depth + 1), eachindex(x))
     n = fieldcount(typeof(x))
