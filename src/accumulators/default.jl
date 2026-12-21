@@ -178,6 +178,40 @@ function accumulate_observe!!(acc::LogLikelihoodAccumulator, right, left, vn, te
     return acclogp(acc, Distributions.loglikelihood(right, left))
 end
 
+"""
+    LogJointInternalAccumulator{T<:Real} <: LogProbAccumulator{T}
+
+An accumulator that tracks the combined internal log joint probability
+(`logprior + loglikelihood - logjac`) in a single scalar during model execution.
+
+Used by [`LogDensityFunction`](@ref) when `getlogdensity === getlogjoint_internal`,
+avoiding maintaining separate prior, Jacobian, and likelihood accumulators when only
+their combined sum is needed.
+
+# Fields
+$(TYPEDFIELDS)
+"""
+struct LogJointInternalAccumulator{T<:Real} <: LogProbAccumulator{T}
+    "the scalar internal log joint probability value"
+    logp::T
+end
+
+logp(acc::LogJointInternalAccumulator) = acc.logp
+
+accumulator_name(::Type{<:LogJointInternalAccumulator}) = :LogJointInternal
+
+function accumulate_assume!!(
+    acc::LogJointInternalAccumulator, val, tval, logjac, vn, right, template
+)
+    return acclogp(acc, logpdf(right, val) - logjac)
+end
+function accumulate_observe!!(acc::LogJointInternalAccumulator, right, left, vn, template)
+    # Note that it's important to use the loglikelihood function here, not logpdf, because
+    # they handle vectors differently:
+    # https://github.com/JuliaStats/Distributions.jl/issues/1972
+    return acclogp(acc, Distributions.loglikelihood(right, left))
+end
+
 function default_accumulators(::Type{FloatT}=LogProbType) where {FloatT}
     return AccumulatorTuple(
         LogPriorAccumulator{FloatT}(),

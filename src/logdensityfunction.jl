@@ -5,6 +5,7 @@ using DynamicPPL:
     InitFromVector,
     AbstractInitStrategy,
     LogJacobianAccumulator,
+    LogJointInternalAccumulator,
     LogLikelihoodAccumulator,
     LogPriorAccumulator,
     Model,
@@ -400,7 +401,9 @@ Determine which accumulators are needed for fast evaluation with the given
 `getlogdensity` callable.
 """
 ldf_accs(::Any) = default_accumulators()
-ldf_accs(::typeof(getlogjoint_internal)) = default_accumulators()
+function ldf_accs(::typeof(getlogjoint_internal))
+    return AccumulatorTuple((LogJointInternalAccumulator(),))
+end
 function ldf_accs(::typeof(getlogjoint))
     return AccumulatorTuple((LogPriorAccumulator(), LogLikelihoodAccumulator()))
 end

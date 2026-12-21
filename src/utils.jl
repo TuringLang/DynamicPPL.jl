@@ -158,6 +158,9 @@ macro addlogprob!(ex)
             if hasacc(vi, Val(:LogLikelihood))
                 $(esc(:(__varinfo__))) = accloglikelihood!!($(esc(:(__varinfo__))), val)
             end
+            if hasacc(vi, Val(:LogJointInternal))
+                $(esc(:(__varinfo__))) = acclogjoint_internal!!($(esc(:(__varinfo__))), val)
+            end
         elseif val isa NamedTuple
             $(esc(:(__varinfo__))) = acclogp!!(
                 $(esc(:(__varinfo__))), val; ignore_missing_accumulator=true

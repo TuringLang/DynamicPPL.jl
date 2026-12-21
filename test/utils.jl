@@ -52,6 +52,24 @@ end
         @test getlogjoint(varinfo) == lp_after == 42
         @test getloglikelihood(varinfo) == 42
         @test iszero(getlogprior(varinfo))
+
+        # `@addlogprob!` also updates `LogJointInternalAccumulator` (used by `LogDensityFunction`).
+        @model function addlp_num()
+            x ~ Normal()
+            @addlogprob! -2.5 * x^2
+        end
+        @model function addlp_nt()
+            x ~ Normal()
+            @addlogprob! (; logprior=-x^2, loglikelihood=-3.0 * x)
+        end
+        for m in (addlp_num(), addlp_nt())
+            ldf_single = LogDensityFunction(m, getlogjoint_internal, LinkAll())
+            ldf_three = LogDensityFunction(
+                m, getlogjoint_internal, LinkAll(), DynamicPPL.default_accumulators()
+            )
+            @test DynamicPPL.LogDensityProblems.logdensity(ldf_single, [0.7]) ≈
+                DynamicPPL.LogDensityProblems.logdensity(ldf_three, [0.7])
+        end
     end
 
     @testset "transformations" begin

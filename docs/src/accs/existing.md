@@ -8,6 +8,7 @@ DynamicPPL provides a number of built-in accumulators which can be used as-is; t
 LogPriorAccumulator
 LogLikelihoodAccumulator
 LogJacobianAccumulator
+LogJointInternalAccumulator
 ```
 
 There are various convenience functions in DynamicPPL to combine the outputs from these accumulators:
