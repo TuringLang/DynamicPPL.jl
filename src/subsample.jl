@@ -278,6 +278,19 @@ accumulator_name(::Type{<:IndependentLogPriorAccumulator}) = :LogPrior
 function reset(acc::IndependentLogPriorAccumulator{T,V,Evaluate}) where {T,V,Evaluate}
     return IndependentLogPriorAccumulator{T,V,Evaluate}(zero(T), acc.observation, false)
 end
+function _promote_logprob_acc(
+    acc::IndependentLogPriorAccumulator{T,V,Evaluate}, ::Type{P}
+) where {T<:Real,V<:VarName,Evaluate,P<:Real}
+    (T === NoLogProb || !isconcretetype(P)) && return acc
+    TP = promote_type(T, P)
+    return if TP === T
+        acc
+    else
+        IndependentLogPriorAccumulator{TP,V,Evaluate}(
+            convert(TP, acc.logp), acc.observation, acc.seen_observation
+        )
+    end
+end
 function accumulate_assume!!(
     acc::IndependentLogPriorAccumulator{T,V,Evaluate},
     value,
@@ -333,6 +346,19 @@ logp(acc::IndependentLogJacobianAccumulator) = acc.logjac
 accumulator_name(::Type{<:IndependentLogJacobianAccumulator}) = :LogJacobian
 function reset(acc::IndependentLogJacobianAccumulator{T}) where {T}
     return IndependentLogJacobianAccumulator(zero(T), acc.observation, false)
+end
+function _promote_logprob_acc(
+    acc::IndependentLogJacobianAccumulator{T,V}, ::Type{P}
+) where {T<:Real,V<:VarName,P<:Real}
+    (T === NoLogProb || !isconcretetype(P)) && return acc
+    TP = promote_type(T, P)
+    return if TP === T
+        acc
+    else
+        IndependentLogJacobianAccumulator{TP,V}(
+            convert(TP, acc.logjac), acc.observation, acc.seen_observation
+        )
+    end
 end
 function accumulate_assume!!(
     acc::IndependentLogJacobianAccumulator, value, tvalue, logjac, vn, dist, template
@@ -391,6 +417,25 @@ function reset(
         acc.indices,
         0,
     )
+end
+function _promote_logprob_acc(
+    acc::IndependentLogLikelihoodAccumulator{T,V,S,I,Evaluate}, ::Type{P}
+) where {T<:Real,V<:VarName,S<:Real,I,Evaluate,P<:Real}
+    (T === NoLogProb || !isconcretetype(P)) && return acc
+    TP = promote_type(T, P)
+    return if TP === T
+        acc
+    else
+        IndependentLogLikelihoodAccumulator{TP,V,S,I,Evaluate}(
+            convert(TP, acc.logp),
+            acc.observation,
+            acc.scale,
+            acc.expected_nobs,
+            acc.population_size,
+            acc.indices,
+            acc.count,
+        )
+    end
 end
 
 function accumulate_assume!!(

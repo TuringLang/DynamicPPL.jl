@@ -836,4 +836,66 @@ end
     @test result isa AbstractPPL.Evaluators.VectorEvaluator
 end
 
+struct _CustomMultiFieldLogProbAcc{T<:Real} <: DynamicPPL.LogProbAccumulator{T}
+    logp::T
+    tag::Symbol
+end
+DynamicPPL.logp(acc::_CustomMultiFieldLogProbAcc) = acc.logp
+DynamicPPL.accumulator_name(::Type{<:_CustomMultiFieldLogProbAcc}) = :CustomMultiField
+
+@testset "LogDensityFunction: pre-promoting LogProbAccumulators under AD" begin
+    @model function loop_obs(y)
+        μ ~ Normal(0, 1)
+        for i in eachindex(y)
+            y[i] ~ Normal(μ, 1)
+        end
+    end
+    y = [1.0, -0.5, 0.25, 0.75]
+    m = loop_obs(y)
+    ldf = LogDensityFunction(m, getlogjoint_internal, LinkAll(); adtype=AutoForwardDiff())
+    lp, g = @inferred LogDensityProblems.logdensity_and_gradient(ldf, [0.3])
+    @test lp ≈ logpdf(Normal(0, 1), 0.3) + sum(logpdf.(Normal(0.3, 1), y))
+    @test g ≈ [-0.3 + sum(y .- 0.3)]
+
+    # Direct checks on `_promote_logprob_acc`: concrete promotion, NoLogProb preservation,
+    # abstract parameter eltype fallback, multi-field subsampling accumulators, and
+    # non-LogProbAccumulator / custom multi-field subtype passthrough.
+    D = ForwardDiff.Dual{Nothing,Float64,2}
+    @test DynamicPPL._promote_logprob_acc(LogPriorAccumulator(0.0), Float64) ===
+        LogPriorAccumulator(0.0)
+    @test DynamicPPL._promote_logprob_acc(LogPriorAccumulator(0.0), D) ===
+        LogPriorAccumulator(zero(D))
+    @test DynamicPPL._promote_logprob_acc(
+        LogPriorAccumulator(DynamicPPL.NoLogProb()), D
+    ) === LogPriorAccumulator(DynamicPPL.NoLogProb())
+    @test DynamicPPL._promote_logprob_acc(LogPriorAccumulator(0.0), Real) ===
+        LogPriorAccumulator(0.0)
+    raw_acc = RawValueAccumulator(false)
+    @test DynamicPPL._promote_logprob_acc(raw_acc, D) === raw_acc
+    custom_acc = _CustomMultiFieldLogProbAcc(0.0, :custom)
+    @test DynamicPPL._promote_logprob_acc(custom_acc, D) === custom_acc
+
+    # Multi-field subsampling accumulators preserve all metadata fields when promoted.
+    obs = @varname(y)
+    ip = DynamicPPL.IndependentLogPriorAccumulator(obs, Val(true))
+    ij = DynamicPPL.IndependentLogJacobianAccumulator(obs)
+    il = DynamicPPL.IndependentLogLikelihoodAccumulator(obs, 2.0, 2, 4, 1:2, Val(true))
+    @test DynamicPPL._promote_logprob_acc(ip, Float64) === ip
+    @test DynamicPPL._promote_logprob_acc(ij, Float64) === ij
+    @test DynamicPPL._promote_logprob_acc(il, Float64) === il
+    @test DynamicPPL._promote_logprob_acc(ip, D) ===
+        DynamicPPL.IndependentLogPriorAccumulator{D,typeof(obs),true}(zero(D), obs, false)
+    @test DynamicPPL._promote_logprob_acc(ij, D) ===
+        DynamicPPL.IndependentLogJacobianAccumulator{D,typeof(obs)}(zero(D), obs, false)
+    @test DynamicPPL._promote_logprob_acc(il, D) ===
+        DynamicPPL.IndependentLogLikelihoodAccumulator{
+        D,typeof(obs),Float64,UnitRange{Int},true
+    }(
+        zero(D), obs, 2.0, 2, 4, 1:2, 0
+    )
+
+    # Abstract-eltype input vector (`Real[...]`) still evaluates cleanly.
+    @test LogDensityProblems.logdensity(ldf, Real[0.3]) ≈ lp
+end
+
 end

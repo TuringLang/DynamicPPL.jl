@@ -433,7 +433,10 @@ function logdensity_internal(
     accs::AccumulatorTuple,
 )
     init_strategy = InitFromVector(params, varname_ranges, transform_strategy)
-    _, vi = DynamicPPL.init!!(model, VarInfo(accs), init_strategy, transform_strategy)
+    promoted_accs = map(Base.Fix2(_promote_logprob_acc, eltype(params)), accs)
+    _, vi = DynamicPPL.init!!(
+        model, VarInfo(promoted_accs), init_strategy, transform_strategy
+    )
     return getlogdensity(vi)
 end
 
