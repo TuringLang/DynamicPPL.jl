@@ -1,6 +1,7 @@
 module DynamicPPLInferenceObjectsExt
 
-using DynamicPPL: AbstractMCMC, ParamsWithStats, VarNamedTuple, _sampling_output_params
+using DynamicPPL:
+    AbstractMCMC, ParamsWithStats, VarNamedTuple, _sampling_output_params, densify!!
 using InferenceObjects: InferenceObjects
 
 const Draws = AbstractMCMC.SamplingOutput{<:Union{ParamsWithStats,VarNamedTuple}}
@@ -73,7 +74,7 @@ function InferenceObjects.convert_to_inference_data(
     )
 end
 
-_params(draw) = NamedTuple(_variables(_sampling_output_params(draw)))
+_params(draw) = NamedTuple(_variables(densify!!(_sampling_output_params(draw))))
 
 function _stats(draw::ParamsWithStats)
     stats = [get(STAT_NAMES, k, k) => _checked(k, v) for (k, v) in pairs(draw.stats)]

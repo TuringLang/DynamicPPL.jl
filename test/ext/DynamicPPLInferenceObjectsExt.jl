@@ -46,6 +46,21 @@ using AbstractMCMC: AbstractMCMC, SamplingOutput, SamplingStats
         @test isequal(padded.sample_stats[:n_steps], [NaN; 2.0; 3.0;;])
     end
 
+    @testset "indexed observations" begin
+        @model function indexed(y)
+            x ~ Normal()
+            for i in eachindex(y)
+                y[i] ~ Normal(x, 1)
+            end
+        end
+        y = [0.5, -0.5]
+        indexed_output = SamplingOutput([VarNamedTuple(; x=0.25);;])
+        ll = pointwise_loglikelihoods(indexed(y), indexed_output; factorize=true)
+        idata = convert_to_inference_data(indexed_output; log_likelihood=ll)
+        @test Array(idata.log_likelihood[:y]) ≈
+            reshape(logpdf.(Normal(0.25, 1), y), 1, 1, 2)
+    end
+
     @testset "unsupported draws throw" begin
         convert_draws(draws) = convert_to_inference_data(SamplingOutput(draws))
         @model function partial()
