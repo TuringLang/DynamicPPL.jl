@@ -6,6 +6,9 @@ See [#1574](https://github.com/TuringLang/DynamicPPL.jl/issues/1574).
 Converting a DynamicPPL `SamplingOutput` to `InferenceData` keeps `diverging` boolean when the first draw has no sampler statistics, as with `HMC`, and pads array-valued statistics such as a slice sampler's `num_proposals` with `NaN` rather than throwing.
 See [#1575](https://github.com/TuringLang/DynamicPPL.jl/issues/1575).
 
+`convert_to_inference_data(output; prior)` now accepts a prior `SamplingOutput` with a different number of draws or chains from the posterior, and `convert_to_inference_data(prior; group=:prior)` converts a prior run on its own.
+See [#1576](https://github.com/TuringLang/DynamicPPL.jl/issues/1576).
+
 # 0.42.15
 
 DynamicPPL draws now convert to AbstractMCMC 5.19's flat `ParamsWithStats` form, so MCMCChains 8.2's `Chains(output)` accepts a DynamicPPL `SamplingOutput`.
