@@ -31,6 +31,10 @@ If every chain has sampling statistics, each group's `attrs` record per-chain ve
 `start_time` and `stop_time` (Unix seconds); sampler states are omitted.
 Real scalar statistics absent from some draws become `NaN` there.
 
+Values must be real scalars or dense real arrays after expanding nested submodel fields, so
+arrays of submodels, `LKJCholesky` values and unfactorised log-likelihoods of sliced
+observations (`Y[:, i] ~ MvNormal(...)`; pass `factorize=true`) are unsupported.
+
 Throw an `ArgumentError` if a value or statistic is not a real number or real array
 (`missing` included), if an array is only partly assigned (`x[1] ~ …` without `x[2]`), if
 the variables or array statistics differ between draws, or if renaming makes two
@@ -39,10 +43,15 @@ statistics collide. Throw a `DimensionMismatch` if a variable changes shape betw
 Keywords whose value is another `SamplingOutput` with the same iterations and chains, such
 as `log_likelihood=pointwise_loglikelihoods(model, output; factorize=true)` or
 `posterior_predictive=predict(model, output)`, are converted the same way, using only
-their parameters. Remaining keywords are forwarded to `InferenceObjects.from_namedtuple`.
+their parameters. Pass `attrs` as a `Dict` or another `AbstractDict`. Remaining keywords
+are forwarded to `InferenceObjects.from_namedtuple`.
 """
 function InferenceObjects.convert_to_inference_data(
-    output::Draws; group::Symbol=:posterior, coords=(;), attrs=Dict{String,Any}(), kwargs...
+    output::Draws;
+    group::Symbol=:posterior,
+    coords=(;),
+    attrs::AbstractDict=Dict{String,Any}(),
+    kwargs...,
 )
     group === :posterior ||
         throw(ArgumentError("pass other groups as keywords, e.g. `posterior_predictive=…`"))
@@ -100,10 +109,11 @@ end
 
 function _checked(name, value)
     value isa Union{Real,AbstractArray{<:Real}} && return value
+    # TODO: Support blocks, partly observed arrays, submodel arrays, and LKJCholesky.
     return throw(
         ArgumentError(
             "`$name` holds a `$(typeof(value))`; ArviZ conversion needs a real number or " *
-            "a real array with every element assigned",
+            "a fully assigned real array (for sliced observations, pass `factorize=true`)",
         ),
     )
 end
