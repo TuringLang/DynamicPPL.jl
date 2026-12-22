@@ -28,6 +28,10 @@ Base.getproperty(marker::FromArgument, ::Symbol) = marker
 VarNamedTuples._haskey_optic(::FromArgument, ::AbstractPPL.Index) = true
 VarNamedTuples._haskey_optic(::FromArgument, ::AbstractPPL.Property) = true
 
+abstract type ConditionOrFix end
+struct Condition <: ConditionOrFix end
+struct Fix <: ConditionOrFix end
+
 # A role's field in `values` and `spans`, and its field in `removals`.
 _role(::Type{Condition}) = (:conditioned, :deconditioned)
 _role(::Type{Fix}) = (:fixed, :unfixed)
@@ -48,6 +52,7 @@ function _with_role(model::Model, ::Type{CF}, values, spans, removed) where {CF}
 end
 
 arguments(model::Model) = merge(model.args, model.defaults)
+_isargument(model::Model, vn::VarName) = AbstractPPL.getsym(vn) in keys(arguments(model))
 
 # `vn` relative to the model's prefix, below which every binding and removal lies.
 function _unprefixed(model::Model, vn::VarName)
@@ -350,7 +355,7 @@ function _bind_fields(model::Model, value::Union{NamedTuple,VarNamedTuple}, vn)
     if vn !== nothing &&
         (own_prefix === nothing || vn != own_prefix && subsumes(own_prefix, vn))
         name = own_prefix === nothing ? vn : AbstractPPL.unprefix(vn, own_prefix)
-        return inargnames(name, model) ? value : _as_fields(value)
+        return _isargument(model, name) ? value : _as_fields(value)
     end
     data = value isa VarNamedTuple ? value.data : value
     names = keys(data)
@@ -883,7 +888,7 @@ end
 # Whether the argument at the root of `vn` holds its bindings when the body runs, as
 # `prepare_model_argument` writes them.
 function _holds_bindings(model::Model, vn::VarName)
-    inargnames(vn, model) || return false
+    _isargument(model, vn) || return false
     sym = AbstractPPL.getsym(vn)
     _isabsent(arguments(model)[sym]) || return true
     (; conditioned, fixed) = model.bindings.values
@@ -937,7 +942,7 @@ end
 function getfixed(model::Model, vn::VarName, dist, value)
     (; fixed) = model.bindings.values
     # The bound value is written into the body's value of the argument.
-    inargnames(vn, model) && _check_shape(model, vn, value)
+    _isargument(model, vn) && _check_shape(model, vn, value)
     return _check_fixed_tilde_size(_bound_value(model, fixed, vn, dist), dist, vn)
 end
 function _check_fixed_tilde_size(value::Union{Real,AbstractArray}, dist::Distribution, vn)

@@ -75,13 +75,6 @@ end
 # A model's context must not hold a `CondFixContext`: evaluation would ignore its values.
 _check_context(::AbstractContext) = nothing
 _check_context(context::AbstractParentContext) = _check_context(childcontext(context))
-function _check_context(::CondFixContext)
-    throw(
-        ArgumentError(
-            "a model's context cannot hold a `CondFixContext`; use `condition` or `fix` on the model instead",
-        ),
-    )
-end
 
 """
     Model{Threaded}(f, args::NamedTuple, defaults::NamedTuple, context=DefaultContext(); args_on_lhs)

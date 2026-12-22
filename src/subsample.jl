@@ -652,7 +652,7 @@ function _conditioned_independent_observation(model::Model)
     )
     name = only(keys(values))
     observation = prefix(model.context, name)
-    inargnames(name, model) && throw(
+    _isargument(model, name) && throw(
         ArgumentError(
             "the independent observation `$observation` must be supplied through `condition`, not as a model argument",
         ),
