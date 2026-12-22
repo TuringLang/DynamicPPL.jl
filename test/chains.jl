@@ -4,12 +4,15 @@ using Dates: now
 @info "Testing $(@__FILE__)..."
 __now__ = now()
 
-using AbstractMCMC: SamplingOutput
+using AbstractMCMC: AbstractMCMC, SamplingOutput
 using DynamicPPL
 using Distributions
 using LinearAlgebra
 using Random: Xoshiro
 using Test
+
+struct Tag end
+const Tagged = SamplingOutput{<:Any,<:Any,<:Any,<:Any,<:Any,Tag}
 
 @testset "ParamsWithStats from VarInfo" begin
     @model function f(z)
@@ -211,7 +214,7 @@ end
     @test isempty(offending)
 end
 
-@testset "SamplingOutput evaluation and conversion" begin
+@testset "SamplingOutput evaluation" begin
     @model function m(y=ones(2))
         x ~ MvNormal(zeros(2), I)
         y ~ MvNormal(x, I)
@@ -220,25 +223,32 @@ end
     params = [VarNamedTuple(; x=[i / 10, j / 10]) for i in 1:2, j in 1:2]
     fs = (pointwise_logdensities, pointwise_loglikelihoods, pointwise_prior_logdensities)
     for draws in (params, map(p -> ParamsWithStats(p, (;)), params))
-        chain = SamplingOutput(draws; iterations=3:2:5, sampler_states=[:a, :b])
+        chain = SamplingOutput(draws; iterations=3:2:5, sampler_states=[:a, :b], tag=Tag)
         @test returned(m(), chain) == map(p -> p[@varname(x)] + ones(2), params)
-        for T in (SamplingOutput, typeof(chain), DynamicPPL.AbstractChains)
-            @test convert(T, chain) === chain
-        end
-        widened = convert(SamplingOutput{Any}, chain)
-        @test (widened.iterations, widened.sampler_states) ==
-            (chain.iterations, chain.sampler_states)
         for f in (logjoint, logprior, loglikelihood)
             @test f(m(), chain) ≈ map(p -> f(m(), p), params)
         end
         for f in fs, factorize in (false, true)
             result = f(m(), chain; factorize)
             @test (size(result), result.iterations) == (size(chain), chain.iterations)
+            @test result isa Tagged
             @test result.samples ==
                 map(p -> f(m(), InitFromParams(p, nothing); factorize), params)
             @test_throws ErrorException f(m(), SamplingOutput(fill(VarNamedTuple(), 1, 1)))
         end
     end
+end
+@testset "Conversion to flat draws" begin
+    T = AbstractMCMC.ParamsWithStats{<:NamedTuple{(:values, :names)}}
+    flat = convert(T, ParamsWithStats(VarNamedTuple(; x=[1.0, 2.0]), (; ess=[0.5])))
+    @test flat.params == (values=[1.0, 2.0], names=[Symbol("x[1]"), Symbol("x[2]")])
+    @test flat.stats == (values=[0.5], names=[Symbol("ess[1]")])
+    flat = convert(T, ParamsWithStats(VarNamedTuple(; x=1.0), (; lp=-1.0, status=:ok)))
+    @test flat.stats == (values=[-1.0], names=[:lp])
+    @test convert(T, VarNamedTuple(; a=missing)).params.values isa AbstractVector{<:Real}
+    @test_throws ArgumentError("flat draw leaf `s[1]` must be real, got String") convert(
+        T, VarNamedTuple(; s=["a"])
+    )
 end
 @testset "Prediction filtering preserves structured values" begin
     dist = product_distribution((; a=Normal(), b=Bernoulli(), c=MvNormal(zeros(2), 1)))
@@ -250,8 +260,9 @@ end
         VarNamedTuple(), rand(Xoshiro(2), dist), @varname(y[1]), zeros(2)
     )
     for params in (VarNamedTuple(), partial)
-        chain = SamplingOutput(fill(params, 1, 1))
+        chain = SamplingOutput(fill(params, 1, 1); tag=Tag)
         full = predict(Xoshiro(1), m(), chain; include_all=true)
+        @test full isa Tagged
         filtered = predict(Xoshiro(1), m(), chain)[1, 1].params
         @test haskey(filtered, @varname(y[1])) == !haskey(params, @varname(y[1]))
         restored = densify!!(merge(params, filtered))

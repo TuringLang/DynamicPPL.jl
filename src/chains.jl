@@ -268,33 +268,34 @@ end
 _sampling_output_params(draw::ParamsWithStats) = draw.params
 _sampling_output_params(draw::VarNamedTuple) = draw
 
-"""
-    convert(::Type{T}, output::AbstractMCMC.SamplingOutput)
-
-Convert structured `SamplingOutput` draws to an `AbstractMCMC.AbstractChains` type using
-`AbstractMCMC.from_samples`. Unsupported metadata is intentionally omitted.
-Chain packages can overload this method, or support metadata by extending
-`from_samples` to accept `iterations`, `sampling_stats`, and `sampler_states` and forward
-those fields from their overload.
-
-```julia
-AbstractMCMC.from_samples(::Type{T}, draws; iterations, sampling_stats, sampler_states) where {T} =
-    Chain(draws; iterations, sampling_stats, sampler_states) # package-specific constructor
-Base.convert(::Type{T}, o::AbstractMCMC.SamplingOutput) where {T<:AbstractMCMC.AbstractChains} =
-    AbstractMCMC.from_samples(T, o.samples; iterations=o.iterations,
-                              sampling_stats=o.sampling_stats, sampler_states=o.sampler_states)
-```
-"""
 function Base.convert(
-    ::Type{T}, output::AbstractMCMC.SamplingOutput{<:Union{ParamsWithStats,VarNamedTuple}}
-) where {T<:AbstractChains}
-    output isa T && return output
-    metadata = (; output.iterations, output.sampling_stats, output.sampler_states)
-    signature = Tuple{Type{T},typeof(output.samples)}
-    supported = filter(keys(metadata)) do key
-        hasmethod(AbstractMCMC.from_samples, signature, (key,))
+    ::Type{AbstractMCMC.ParamsWithStats{<:NamedTuple{(:values, :names)}}},
+    draw::Union{ParamsWithStats,VarNamedTuple},
+)
+    params = Iterators.flatten(
+        AbstractPPL.varname_and_value_leaves(vn, value) for
+        (vn, value) in pairs(_sampling_output_params(draw))
+    )
+    stats = draw isa ParamsWithStats ? draw.stats : (;)
+    if !all(stat -> stat isa Union{Real,Missing}, stats)
+        stats = flat_leaves(
+            leaf for leaf in AbstractPPL.varname_and_value_leaves(stats) if
+            last(leaf) isa Union{Real,Missing}
+        )
     end
-    return AbstractMCMC.from_samples(T, output.samples; NamedTuple{supported}(metadata)...)
+    return AbstractMCMC.ParamsWithStats(flat_leaves(params), stats)
+end
+
+function flat_leaves(leaves)
+    # A flat draw holds `missing` by omitting the name.
+    leaves = [leaf for leaf in leaves if !ismissing(last(leaf))]
+    for (vn, value) in leaves
+        value isa Real ||
+            throw(ArgumentError("flat draw leaf `$vn` must be real, got $(typeof(value))"))
+    end
+    # `Union{}[]` keeps an empty draw an `AbstractVector{<:Real}`, which `Any[]` is not.
+    values = isempty(leaves) ? Union{}[] : map(last, leaves)
+    return (; values, names=Symbol[Symbol(vn) for (vn, _) in leaves])
 end
 
 """
@@ -323,8 +324,8 @@ for f in (:pointwise_logdensities, :pointwise_loglikelihoods, :pointwise_prior_l
             $($f)(model::Model, chain::AbstractMCMC.SamplingOutput; factorize=false)
 
         Evaluate `$($f)` at each draw and return a `SamplingOutput` of `VarNamedTuple`s.
-        Preserve iteration indices; omit sampling statistics and sampler states.
-        All model parameters must be supplied in each draw.
+        Keep the input's iteration indices and tag; omit sampling statistics and sampler
+        states. All model parameters must be supplied in each draw.
 
         $(_FACTORIZE_KWARG_DOC)
         """
@@ -336,7 +337,7 @@ for f in (:pointwise_logdensities, :pointwise_loglikelihoods, :pointwise_prior_l
             densities = map(chain.samples) do draw
                 $f(model, InitFromParams(_sampling_output_params(draw), nothing); factorize)
             end
-            return AbstractMCMC.SamplingOutput(densities; iterations=chain.iterations)
+            return AbstractMCMC.SamplingOutput(densities, chain)
         end
     end
 end
@@ -346,8 +347,8 @@ end
 
 Sample predictions using each draw's parameters, drawing absent variables from their priors.
 
-Return a `SamplingOutput` with the input's iteration indices and freshly evaluated log
-probabilities. Set `include_all=true` to retain parameters supplied by each input draw.
+Return a `SamplingOutput` with the input's iteration indices and tag, and freshly evaluated
+log probabilities. Set `include_all=true` to retain parameters supplied by each input draw.
 Sampling times and sampler states are not carried over to the predictions.
 """
 function predict(
@@ -394,7 +395,7 @@ function predict(
             ParamsWithStats(densify!!(predicted_params), prediction.stats)
         end
     end
-    return AbstractMCMC.SamplingOutput(predictions; iterations=chain.iterations)
+    return AbstractMCMC.SamplingOutput(predictions, chain)
 end
 function predict(
     model::Model,
