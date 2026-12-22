@@ -1,6 +1,6 @@
 module DPPLSubmodelTests
 
-using AbstractPPL: @of, of
+using AbstractPPL: AbstractPPL, @of, of
 using DynamicPPL
 using Distributions
 using Test
@@ -10,6 +10,12 @@ mutable struct P
     a::Float64
     b::Float64
 end
+
+struct TestParentContext{C<:DynamicPPL.AbstractContext} <: DynamicPPL.AbstractParentContext
+    child::C
+end
+DynamicPPL.childcontext(context::TestParentContext) = context.child
+DynamicPPL.setchildcontext(::TestParentContext, child) = TestParentContext(child)
 
 function get_logp_and_rawval_accs(model::Model)
     accs = VarInfo()
@@ -61,6 +67,37 @@ end
 end
 
 @testset "submodels.jl" begin
+    @testset "evaluation: $(model.f)" for model in DynamicPPL.TestUtils.ALL_MODELS
+        prefix_vn = @varname(my_prefix)
+        context = DynamicPPL.PrefixContext(prefix_vn, DefaultContext())
+        new_model = contextualize(model, context)
+        # Initialize a new varinfo with the prefixed model
+        _, varinfo = DynamicPPL.init!!(
+            new_model, DynamicPPL.VarInfo(VectorValueAccumulator())
+        )
+        # Extract the resulting varnames
+        vns_actual = Set(keys(varinfo))
+
+        # Extract the ground truth varnames
+        vns_expected = Set([
+            AbstractPPL.prefix(vn, prefix_vn) for vn in DynamicPPL.TestUtils.varnames(model)
+        ])
+
+        # Check that all variables are prefixed correctly.
+        @test vns_actual == vns_expected
+    end
+
+    @testset "parent context between prefixes" begin
+        @model parent_context_model() = (a ~ Normal(); b ~ Normal(a); 0.0 ~ Normal(b))
+        ctx = DynamicPPL.PrefixContext(
+            @varname(p), TestParentContext(DynamicPPL.PrefixContext(@varname(q)))
+        )
+        model = contextualize(parent_context_model(), ctx)
+        _, vi = init!!(model, VarInfo(VectorValueAccumulator()))
+        @test Set(keys(vi)) == Set([@varname(p.q.a), @varname(p.q.b)])
+        @test DynamicPPL.prefix(ctx, @varname(x)) == @varname(p.q.x)
+    end
+
     @testset "$op with AbstractPPL API" for op in [condition, fix]
         x_val = 1.0
         x_logp = op == condition ? logpdf(Normal(), x_val) : 0.0

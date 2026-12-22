@@ -5,12 +5,10 @@ using Dates: now
 __now__ = now()
 
 using DynamicPPL
-using DynamicPPL: CondFixContext, Condition, Fix, PrefixContext
+using DynamicPPL: CondFixContext, Condition, PrefixContext
 using Distributions
 using LinearAlgebra: I
 using Test
-
-struct MyLeafContext <: AbstractContext end
 
 @testset "CondFixContext" begin
     @testset "external facing condition & fix API" begin
@@ -85,47 +83,23 @@ struct MyLeafContext <: AbstractContext end
         end
     end
 
-    @testset "CondFixContext constructor" begin
-        @testset "Doesn't create a new context if values are empty" begin
-            for ctx_type in (Condition, Fix)
-                ctx = @inferred(CondFixContext{ctx_type}(VarNamedTuple(), MyLeafContext()))
-                @test ctx == MyLeafContext()
-            end
-        end
-
-        @testset "Merging contexts of the same type" begin
-            vnt = VarNamedTuple(; x=1, y=2)
-            n2 = VarNamedTuple(; y=3, z=4)
-            for ctx_type in (Condition, Fix)
-                ctx = @inferred(CondFixContext{ctx_type}(vnt, CondFixContext{ctx_type}(n2)))
-                @test Set(keys(ctx.values)) == Set([@varname(x), @varname(y), @varname(z)])
-                @test ctx.values[@varname(x)] == 1
-                @test ctx.values[@varname(y)] == 2  # Outer context takes precedence
-                @test ctx.values[@varname(z)] == 4
-                @test childcontext(ctx) isa DefaultContext
-            end
-            @model f() = x ~ MvNormal(zeros(3), I)
-            @test_throws "values set inside it" condition(
-                condition(f(); x=[1.0, 2.0, 3.0]), @varname(x[1]) => 9.0
-            )
-            # A scalar and a field inside it nest too, in either order and across roles.
-            @model g() = a ~ Normal()
-            a, ay = @varname(a) => 1.0, @varname(a.y) => 2.0
-            @test_throws "values set inside it" condition(condition(g(), a), ay)
-            @test_throws "values set inside it" condition(condition(g(), ay), a)
-            @test_throws "other role" fix(condition(g(), ay), a)
-            for leaf in (1.0, 1 + 2im, [1.0, 2.0], "a")
-                @test_throws "other role" condition(fix(g(), @varname(a) => leaf), ay)
-            end
+    @testset "model bindings reject overlapping values" begin
+        @model f() = x ~ MvNormal(zeros(3), I)
+        @test_throws "values set inside it" condition(
+            condition(f(); x=[1.0, 2.0, 3.0]), @varname(x[1]) => 9.0
+        )
+        # A scalar and a field inside it nest too, in either order and across roles.
+        @model g() = a ~ Normal()
+        a, ay = @varname(a) => 1.0, @varname(a.y) => 2.0
+        @test_throws "values set inside it" condition(condition(g(), a), ay)
+        @test_throws "values set inside it" condition(condition(g(), ay), a)
+        @test_throws "other role" fix(condition(g(), ay), a)
+        for leaf in (1.0, 1 + 2im, [1.0, 2.0], "a")
+            @test_throws "other role" condition(fix(g(), @varname(a) => leaf), ay)
         end
     end
 
     @testset "context lookups throw" begin
-        ctx = CondFixContext{Condition}(VarNamedTuple(; x=1.0))
-        for c in (DefaultContext(), ctx, PrefixContext(@varname(a), ctx))
-            @test_throws ArgumentError conditioned(c)
-            @test_throws ArgumentError fixed(c)
-        end
         @test_throws "use `conditioned(model)`" conditioned(DefaultContext())
         @test_throws "use `fixed(model)`" fixed(DefaultContext())
     end

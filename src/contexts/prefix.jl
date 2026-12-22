@@ -67,26 +67,6 @@ optic_skip_length(c::AbstractPPL.Index) = 1 + optic_skip_length(c.child)
 optic_skip_length(c::AbstractPPL.Property) = 1 + optic_skip_length(c.child)
 
 """
-    prefix_and_strip_contexts(ctx::PrefixContext, vn::VarName)
-
-Same as `prefix`, but additionally returns a new context stack that has all the
-`PrefixContext`s removed.
-"""
-function prefix_and_strip_contexts(ctx::PrefixContext, vn::VarName)
-    child_context = childcontext(ctx)
-    # vn_prefixed contains the prefixes from all lower levels
-    vn_prefixed, child_context_without_prefixes = prefix_and_strip_contexts(
-        child_context, vn
-    )
-    return AbstractPPL.prefix(vn_prefixed, ctx.vn_prefix), child_context_without_prefixes
-end
-prefix_and_strip_contexts(ctx::AbstractContext, vn::VarName) = (vn, ctx)
-function prefix_and_strip_contexts(ctx::AbstractParentContext, vn::VarName)
-    vn, new_ctx = prefix_and_strip_contexts(childcontext(ctx), vn)
-    return vn, setchildcontext(ctx, new_ctx)
-end
-
-"""
     DynamicPPL.extract_prefixes(ctx::AbstractContext)
 
 Recursively process the context stack `ctx` to remove all levels of `PrefixContext`, and
@@ -171,9 +151,7 @@ function tilde_observe!!(
     template::Any,
     vi::AbstractVarInfo,
 )
-    # In the observe case, unlike assume, `vn` may be `nothing` if the LHS is a literal
-    # value. For the need for prefix_and_strip_contexts rather than just prefix, see the
-    # comment in `tilde_assume!!`.
+    # A literal LHS has no `vn`; otherwise extract all prefixes as in `tilde_assume!!`.
     new_vn, new_context, new_template = if vn !== nothing
         new_context, aggregated_prefix_vn = extract_prefixes(context)
         n = optic_skip_length(AbstractPPL.getoptic(aggregated_prefix_vn)) + 1
