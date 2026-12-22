@@ -53,7 +53,7 @@ DynamicPPLReverseDiffExt = ["ReverseDiff"]
 
 [compat]
 ADTypes = "1"
-AbstractMCMC = "5.17"
+AbstractMCMC = "5.20"
 AbstractPPL = "0.15.3"
 Accessors = "0.1"
 BangBang = "0.4.1"
@@ -73,7 +73,7 @@ KernelAbstractions = "0.9.33, 0.10"
 LinearAlgebra = "1.6"
 LogDensityProblems = "2"
 LogExpFunctions = "0.3.26, 1"
-MCMCChains = "6, 7"
+MCMCChains = "6, 7, 8"
 MacroTools = "0.5.6"
 Mooncake = "0.4.147, 0.5, 0.6"
 OrderedCollections = "1, 2.0"
