@@ -12,6 +12,7 @@ using BridgeStan
 using Distributions
 using DocumenterMermaid
 using MCMCChains
+using InferenceObjects
 using AbstractMCMC: AbstractMCMC
 using Random
 
@@ -36,6 +37,7 @@ makedocs(;
         DynamicPPL,
         Base.get_extension(DynamicPPL, :DynamicPPLBridgeStanExt),
         Base.get_extension(DynamicPPL, :DynamicPPLMCMCChainsExt),
+        Base.get_extension(DynamicPPL, :DynamicPPLInferenceObjectsExt),
     ],
     pages=[
         "Home" => "index.md",
