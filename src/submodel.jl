@@ -314,7 +314,7 @@ function _shaped(
         ix = Tuple(i)
         node.mask[i] && !checkbounds(Bool, arg, ix...) || continue
         name = AbstractPPL.append_optic(vn, AbstractPPL.Index(ix, (;)))
-        _throw_beyond(arg, name, vn, absolute; removal)
+        _throw_beyond(arg, name, absolute; removal)
     end
     # A removal with one index per dimension already matches the argument's positions.
     removal && ndims(node) == ndims(arg) && return node
@@ -339,8 +339,7 @@ function _shaped(
         node.mask[i] || continue
         name = AbstractPPL.append_optic(vn, AbstractPPL.Index(Tuple(i), (;)))
         VarNamedTuples._tuple_index(AbstractPPL.getoptic(name), arg, absolute(name))
-        checkbounds(Bool, keys(arg), i[1]) ||
-            _throw_beyond(arg, name, vn, absolute; removal)
+        checkbounds(Bool, keys(arg), i[1]) || _throw_beyond(arg, name, absolute; removal)
     end
     T = eltype(node.data)
     slots = ntuple(Val(length(arg))) do i

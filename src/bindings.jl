@@ -585,7 +585,7 @@ function _check_within(value, optic::AbstractPPL.Index, at::VarName, absolute, r
     _beyond(value, entry) || return nothing
     positions = value isa Tuple ? keys(value) : value
     head = AbstractPPL.concretize_top_level(optic, positions)
-    return _throw_beyond(value, AbstractPPL.append_optic(at, head), at, absolute; removal)
+    return _throw_beyond(value, AbstractPPL.append_optic(at, head), absolute; removal)
 end
 function _check_within(
     value, optic::AbstractPPL.Property{S}, at::VarName, absolute, _
@@ -1092,8 +1092,7 @@ function _check_extent(
     bound = !passed && extent === node
     reshaped && _throw_reshaped(extent, value, model, sym, bound)
     name = VarName{sym}(AbstractPPL.concretize_top_level(AbstractPPL.getoptic(vn), extent))
-    absolute = k -> prefix(model.context, k)
-    return _throw_beyond(extent, name, VarName{sym}(), absolute; bound, appended)
+    return _throw_beyond(extent, name, k -> prefix(model.context, k); bound, appended)
 end
 function _beyond(arg::AbstractArray, vn::VarName)
     optic = AbstractPPL.getoptic(vn)
@@ -1122,18 +1121,17 @@ _beyond(::NamedTuple, ::VarName) = false
     end
     throw(ArgumentError(msg))
 end
-# `name` lies outside `arg`, the value at `at`; `absolute` maps an address to the name users
-# see, with any submodel prefix.
+# `name` lies outside `arg`, the value at its root; `absolute` maps an address to the name
+# users see, with any submodel prefix.
 @noinline function _throw_beyond(
     arg::Union{AbstractArray,Tuple},
     name::VarName,
-    at::VarName,
     absolute;
     removal=false,
     bound=false,
     appended=false,
 )
-    sym = AbstractPPL.getsym(at)
+    sym = AbstractPPL.getsym(name)
     extent = if arg isa AbstractArray && !(arg isa AbstractVector)
         "size $(size(arg))"
     else
