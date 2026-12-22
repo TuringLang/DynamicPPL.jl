@@ -1,6 +1,7 @@
 # 0.42.15
 
 DynamicPPL draws now convert to AbstractMCMC 5.19's flat `ParamsWithStats` form, so MCMCChains 8.2's `Chains(output)` accepts a DynamicPPL `SamplingOutput`.
+`Chains(output)` lacks the VarName map required by DynamicPPL functions such as `predict`; use `convert(Chains, output)` to pass the result back to DynamicPPL.
 MCMCChains 8 is now supported.
 See [#1568](https://github.com/TuringLang/DynamicPPL.jl/pull/1568).
 
@@ -10,7 +11,7 @@ See [#1568](https://github.com/TuringLang/DynamicPPL.jl/pull/1568).
 `predict` and the `pointwise_*` functions keep the tag of an input `SamplingOutput`, so `summarystats(predict(model, chain))` works when `chain` is an MCMCChains `Chains2`.
 See [#1568](https://github.com/TuringLang/DynamicPPL.jl/pull/1568).
 
-`convert(T, output)` from a DynamicPPL `SamplingOutput` to a chain type `T` other than `MCMCChains.Chains` has been removed; use `AbstractMCMC.from_samples(T, output.samples)`.
+`convert(T, output)` from a DynamicPPL `SamplingOutput` to a chain type `T` other than `MCMCChains.Chains` has been removed, including widening with `convert(SamplingOutput{Any}, output)`; use `AbstractMCMC.from_samples(T, output.samples)`.
 See [#1568](https://github.com/TuringLang/DynamicPPL.jl/pull/1568).
 
 # 0.42.14

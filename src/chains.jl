@@ -278,7 +278,10 @@ function Base.convert(
     )
     stats = draw isa ParamsWithStats ? draw.stats : (;)
     if !all(stat -> stat isa Union{Real,Missing}, stats)
-        stats = flat_leaves(AbstractPPL.varname_and_value_leaves(stats))
+        stats = flat_leaves(
+            leaf for leaf in AbstractPPL.varname_and_value_leaves(stats) if
+            last(leaf) isa Union{Real,Missing}
+        )
     end
     return AbstractMCMC.ParamsWithStats(flat_leaves(params), stats)
 end
@@ -286,10 +289,12 @@ end
 function flat_leaves(leaves)
     # A flat draw holds `missing` by omitting the name.
     leaves = [leaf for leaf in leaves if !ismissing(last(leaf))]
+    for (vn, value) in leaves
+        value isa Real ||
+            throw(ArgumentError("flat draw leaf `$vn` must be real, got $(typeof(value))"))
+    end
     # `Union{}[]` keeps an empty draw an `AbstractVector{<:Real}`, which `Any[]` is not.
     values = isempty(leaves) ? Union{}[] : map(last, leaves)
-    eltype(values) <: Real ||
-        throw(ArgumentError("flat draws hold only real values, got $(eltype(values))"))
     return (; values, names=Symbol[Symbol(vn) for (vn, _) in leaves])
 end
 

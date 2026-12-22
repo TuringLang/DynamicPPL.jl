@@ -79,8 +79,7 @@ function AbstractMCMC.from_samples(
             leaves = [
                 Symbol(l) => v for (l, v) in AbstractPPL.varname_and_value_leaves(vn, stat)
             ]
-            # Deliberate limitation: an array statistic sharing a leaf name with a parameter
-            # stays one `missing` column; splitting duplicates it, refusing fails good runs.
+            # Only array-statistic clashes are guarded; scalar clashes remain unchecked.
             if any(leaf -> first(leaf) in taken, leaves)
                 split[key] = stat
             else
