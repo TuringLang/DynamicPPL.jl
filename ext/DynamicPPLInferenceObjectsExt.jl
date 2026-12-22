@@ -41,11 +41,15 @@ Throw an `ArgumentError` if a value or statistic is not a real number or real ar
 the variables differ between draws, or if renaming makes two statistics collide. Throw a
 `DimensionMismatch` if a variable or statistic changes shape between draws.
 
+With `group=:prior`, the draws go to the `prior` and `sample_stats_prior` groups instead.
 Keywords whose value is another `SamplingOutput` with the same iterations and chains, such
 as `log_likelihood=pointwise_loglikelihoods(model, output; factorize=true)` or
 `posterior_predictive=predict(model, output)`, are converted the same way, using only
-their parameters. Pass `attrs` as a `Dict` or another `AbstractDict`. Remaining keywords
-are forwarded to `InferenceObjects.from_namedtuple`.
+their parameters. A `prior` keyword holding a `SamplingOutput` is a separate run of any
+length: it is converted with `group=:prior`, together with the `prior_predictive` and
+`sample_stats_prior` keywords and every keyword that is not a group, such as `coords`,
+`dims` and `library`. Pass `attrs` as a `Dict` or another `AbstractDict`. Remaining
+keywords are forwarded to `InferenceObjects.from_namedtuple`.
 """
 function InferenceObjects.convert_to_inference_data(
     output::Draws;
@@ -54,13 +58,43 @@ function InferenceObjects.convert_to_inference_data(
     attrs::AbstractDict=Dict{String,Any}(),
     kwargs...,
 )
-    group === :posterior ||
-        throw(ArgumentError("pass other groups as keywords, e.g. `posterior_predictive=…`"))
+    if group === :posterior && get(kwargs, :prior, nothing) isa Draws
+        # `from_namedtuple`'s groups other than the prior run's; other keywords reach both.
+        other_groups = (
+            :posterior_predictive,
+            :sample_stats,
+            :predictions,
+            :log_likelihood,
+            :observed_data,
+            :constant_data,
+            :predictions_constant_data,
+        )
+        posterior_kwargs = Base.structdiff(
+            values(kwargs), NamedTuple{(:prior, :prior_predictive, :sample_stats_prior)}
+        )
+        prior_kwargs = Base.structdiff(
+            values(kwargs), NamedTuple{(:prior, other_groups...)}
+        )
+        return merge(
+            InferenceObjects.convert_to_inference_data(
+                output; coords, attrs, posterior_kwargs...
+            ),
+            InferenceObjects.convert_to_inference_data(
+                kwargs[:prior]; group=:prior, coords, attrs, prior_kwargs...
+            ),
+        )
+    end
+    group in (:posterior, :prior) || throw(
+        ArgumentError(
+            "`group` must be `:posterior` or `:prior`; pass other groups as keywords, " *
+            "e.g. `posterior_predictive=…`",
+        ),
+    )
     groups = map(values(kwargs)) do value
         value isa Draws || return value
         value.iterations == output.iterations && size(value) == size(output) || throw(
             ArgumentError(
-                "a `SamplingOutput` group must match the posterior's draws and chains",
+                "a `SamplingOutput` group must match the $(group)'s draws and chains",
             ),
         )
         return _stack(map(_params, value.samples))
@@ -75,9 +109,16 @@ function InferenceObjects.convert_to_inference_data(
             attrs,
         )
     end
+    params = _stack(map(_params, output.samples))
+    stats = _stack(map(_stats, output.samples); pad=true)
+    own_groups = if group === :prior
+        (; prior=params, sample_stats_prior=stats)
+    else
+        (; sample_stats=stats)
+    end
     return InferenceObjects.from_namedtuple(
-        _stack(map(_params, output.samples));
-        sample_stats=_stack(map(_stats, output.samples); pad=true),
+        group === :prior ? nothing : params;
+        own_groups...,
         coords=(; draw=output.iterations, pairs(coords)...),
         attrs,
         groups...,
