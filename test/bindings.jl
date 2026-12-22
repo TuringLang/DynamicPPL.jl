@@ -488,6 +488,11 @@ end
     @test_throws "must keep its shape" fix(grown(missing), @varname(y) => [1.0, 2.0])()
     @test_throws "beyond the value bound" condition(second(missing), @varname(y) => [1.0])()
     @test_throws "must keep its shape" decondition(grown([0.0, 0.0]), @varname(y))()
+    # Removing each observed entry leaves the argument as removing it whole does.
+    emptied = decondition(by_entry([1.0, 2.0]), @varname(y[1]), @varname(y[2]))
+    @test fix(emptied, @varname(y) => [1.0, 2.0, 3.0])() == [1.0, 2.0, 3.0]
+    nested = decondition(holder(by_entry([1.0, 2.0])), @varname(a.y[1]), @varname(a.y[2]))
+    @test fix(nested, @varname(a.y) => [1.0, 2.0, 3.0])() == [1.0, 2.0, 3.0]
     @test_throws "must keep its shape" condition(shrunk([0.0, 0.0]), @varname(y[2]) => 1.0)()
     @test_throws "must keep its shape" condition(
         widened(MissingField(0.0, 0.0)), @varname(r) => MissingField(1.0, 2.0)

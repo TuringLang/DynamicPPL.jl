@@ -1041,7 +1041,8 @@ function _check_shape(model::Model, vn::VarName, value)
     (; conditioned, fixed) = model.bindings.values
     c, f = _argument_node(conditioned, vn), _argument_node(fixed, vn)
     value = _as_record(value)
-    _check_extent(_as_record(c), model, vn, value)
+    # A whole fixed value replaces the argument, so markers emptied beside it give no shape.
+    _iswhole(f) || _check_extent(_as_record(c), model, vn, value)
     _check_extent(_as_record(f), model, vn, value)
     # Otherwise the passed argument gives the extent, as for a record bound by field or an
     # argument removed whole; a whole binding replaces the argument.
