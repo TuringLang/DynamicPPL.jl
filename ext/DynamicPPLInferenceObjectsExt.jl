@@ -29,7 +29,8 @@ go to `sample_stats`, renamed to ArviZ conventions (`logjoint` → `lp`,
 `numerical_error` → `diverging`, …). `output.iterations` labels the `draw` dimension.
 If every chain has sampling statistics, each group's `attrs` record per-chain vectors
 `start_time` and `stop_time` (Unix seconds); sampler states are omitted.
-Real scalar statistics absent from some draws become `NaN` there.
+Statistics absent from some draws are padded there with `false` if boolean and `NaN`
+otherwise, elementwise for arrays.
 
 Values must be real scalars or dense real arrays after expanding nested submodel fields, so
 arrays of submodels, `LKJCholesky` values and unfactorised log-likelihoods of sliced
@@ -37,8 +38,8 @@ observations (`Y[:, i] ~ MvNormal(...)`; pass `factorize=true`) are unsupported.
 
 Throw an `ArgumentError` if a value or statistic is not a real number or real array
 (`missing` included), if an array is only partly assigned (`x[1] ~ …` without `x[2]`), if
-the variables or array statistics differ between draws, or if renaming makes two
-statistics collide. Throw a `DimensionMismatch` if a variable changes shape between draws.
+the variables differ between draws, or if renaming makes two statistics collide. Throw a
+`DimensionMismatch` if a variable or statistic changes shape between draws.
 
 Keywords whose value is another `SamplingOutput` with the same iterations and chains, such
 as `log_likelihood=pointwise_loglikelihoods(model, output; factorize=true)` or
@@ -136,14 +137,10 @@ function _stack(draws::AbstractMatrix{<:NamedTuple}; pad=false)
         map(names) do name
             vals = map(draw -> draw[name], draws)
             if any(ismissing, vals)
-                all(v -> v isa Union{Missing,Real}, vals) || throw(
-                    ArgumentError(
-                        "statistic `$name` is absent from some draws; only real " *
-                        "scalars can be padded",
-                    ),
-                )
-                # InferenceObjects overflows the stack on `missing`, so pad with `NaN`.
-                return replace(vals, missing => NaN)
+                # InferenceObjects overflows on `missing`; `false` keeps ArviZ masks `Bool`.
+                present = vals[findfirst(!ismissing, vals)]
+                gap = map(v -> v isa Bool ? false : oftype(float(v), NaN), present)
+                vals = replace(vals, missing => gap)
             end
             allequal(map(size, vals)) ||
                 throw(DimensionMismatch("`$name` changes shape between draws"))
