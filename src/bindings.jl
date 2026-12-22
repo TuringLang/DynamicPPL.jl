@@ -895,11 +895,9 @@ end
 # `prepare_model_argument` writes them.
 function _holds_bindings(model::Model, vn::VarName)
     _isargument(model, vn) || return false
-    sym = AbstractPPL.getsym(vn)
-    _isabsent(arguments(model)[sym]) || return true
+    _isabsent(arguments(model)[AbstractPPL.getsym(vn)]) || return true
     (; conditioned, fixed) = model.bindings.values
-    return _iswhole(_node_at(conditioned, VarName{sym}())) ||
-           _iswhole(_node_at(fixed, VarName{sym}()))
+    return _iswhole(_argument_node(conditioned, vn)) || _iswhole(_argument_node(fixed, vn))
 end
 
 # Only a plain bound value replaces the argument. Any node, even one for which `haskey`
