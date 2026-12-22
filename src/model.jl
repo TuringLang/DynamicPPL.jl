@@ -72,7 +72,8 @@ struct Model{
     end
 end
 
-# A model's context must not hold a `CondFixContext`: evaluation would ignore its values.
+# A model must reject `CondFixContext`: evaluation ignores its values.
+# The throwing `_check_context` method lives in `src/deprecated.jl`.
 _check_context(::AbstractContext) = nothing
 _check_context(context::AbstractParentContext) = _check_context(childcontext(context))
 

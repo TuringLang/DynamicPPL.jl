@@ -28,9 +28,8 @@ Base.getproperty(marker::FromArgument, ::Symbol) = marker
 VarNamedTuples._haskey_optic(::FromArgument, ::AbstractPPL.Index) = true
 VarNamedTuples._haskey_optic(::FromArgument, ::AbstractPPL.Property) = true
 
-abstract type ConditionOrFix end
-struct Condition <: ConditionOrFix end
-struct Fix <: ConditionOrFix end
+struct Condition end
+struct Fix end
 
 # A role's field in `values` and `spans`, and its field in `removals`.
 _role(::Type{Condition}) = (:conditioned, :deconditioned)
@@ -52,7 +51,14 @@ function _with_role(model::Model, ::Type{CF}, values, spans, removed) where {CF}
 end
 
 arguments(model::Model) = merge(model.args, model.defaults)
-_isargument(model::Model, vn::VarName) = AbstractPPL.getsym(vn) in keys(arguments(model))
+function _isargument(
+    ::Model{F,argnames,defaultnames}, ::VarName{sym}
+) where {F,argnames,defaultnames,sym}
+    return sym in argnames || sym in defaultnames
+end
+
+# An argument that holds no observation: `missing`, or an empty positional or keyword splat.
+_isabsent(x) = x === missing || x === () || x === (;)
 
 # `vn` relative to the model's prefix, below which every binding and removal lies.
 function _unprefixed(model::Model, vn::VarName)
@@ -89,7 +95,7 @@ function _argument_node(values::VarNamedTuple, vn::VarName)
     return get(values.data, AbstractPPL.getsym(vn), nothing)
 end
 
-function _bind(::Type{CF}, model::Model, values...) where {CF<:ConditionOrFix}
+function _bind(::Type{CF}, model::Model, values...) where {CF}
     new = _make_condfix_values(model, values...; role=CF)
     new.values isa VarNamedTuple{()} && return model
     _check_binding(CF, model, new.values)
@@ -217,11 +223,11 @@ end
     )
 end
 
-function _unbind(::Type{CF}, model::Model) where {CF<:ConditionOrFix}
+function _unbind(::Type{CF}, model::Model) where {CF}
     return _with_role(model, CF, VarNamedTuple(), VarNamedTuple(), AllAddresses())
 end
 # Removed names enter as bindings do, so they resolve against the same storage.
-function _unbind(::Type{CF}, model::Model, names...) where {CF<:ConditionOrFix}
+function _unbind(::Type{CF}, model::Model, names...) where {CF}
     given = _make_condfix_values(model, map(_removal, names)...; role=nothing).values
     removed = _unblock(_unprefix_values(given, last(extract_prefixes(model.context))))
     map(arg -> _check_argument_size(model, removed, arg), Val.(args_on_lhs(model)))
