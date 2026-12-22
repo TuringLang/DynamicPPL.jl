@@ -1,3 +1,8 @@
+# 0.42.16
+
+`Chains(output)` on a DynamicPPL `SamplingOutput` now has a concrete element type such as `Float64` when a model mixes integer and float parameters, rather than `Real`, which made MCMCChains drop the `ess_tail` column.
+See [#1574](https://github.com/TuringLang/DynamicPPL.jl/issues/1574).
+
 # 0.42.15
 
 DynamicPPL draws now convert to AbstractMCMC 5.19's flat `ParamsWithStats` form, so MCMCChains 8.2's `Chains(output)` accepts a DynamicPPL `SamplingOutput`.

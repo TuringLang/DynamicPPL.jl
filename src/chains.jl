@@ -293,8 +293,9 @@ function flat_leaves(leaves)
         value isa Real ||
             throw(ArgumentError("flat draw leaf `$vn` must be real, got $(typeof(value))"))
     end
-    # `Union{}[]` keeps an empty draw an `AbstractVector{<:Real}`, which `Any[]` is not.
-    values = isempty(leaves) ? Union{}[] : map(last, leaves)
+    # `Union{}` is the identity of `promote_type`, so an empty draw is `Union{}[]`.
+    T = mapreduce(typeof ∘ last, promote_type, leaves; init=Union{})
+    values = T[last(leaf) for leaf in leaves]
     return (; values, names=Symbol[Symbol(vn) for (vn, _) in leaves])
 end
 
