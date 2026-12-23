@@ -34,6 +34,7 @@ end
         shadowed = AbstractMCMC.from_samples(MCMCChains.Chains, fill(shadow, 1, 1))
         @test names(shadowed) == [Symbol("v[1]"), Symbol("v[2]"), :v]
         @test range(chain) == output.iterations
+        @test range(convert(Chains, AbstractMCMC.SamplingOutput(samples))) === 1:1
         @test chain.info.samplerstate === :saved
     end
 
