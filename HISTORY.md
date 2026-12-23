@@ -1,3 +1,8 @@
+# 0.42.18
+
+`MCMCChains.Chains(output)` now matches `convert(MCMCChains.Chains, output)` for DynamicPPL draws, so `predict` and `returned` accept it.
+See [#XXXX](https://github.com/TuringLang/DynamicPPL.jl/pull/XXXX).
+
 # 0.42.17
 
 A DynamicPPL `SamplingOutput` can now be indexed by a `VarName`, as in `output[@varname(x[1])]`, or by a `Symbol`, as in `output[:logjoint]` for a statistic or `output[:x]` for a variable, returning an iterations × chains matrix, or throwing a `KeyError` if any draw lacks it.
