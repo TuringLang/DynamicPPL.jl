@@ -29,7 +29,8 @@ go to `sample_stats`, renamed to ArviZ conventions (`logjoint` → `lp`,
 `numerical_error` → `diverging`, …). `output.iterations` labels the `draw` dimension.
 If every chain has sampling statistics, each group's `attrs` record per-chain vectors
 `start_time` and `stop_time` (Unix seconds); sampler states are omitted.
-Real scalar statistics absent from some draws become `NaN` there.
+Statistics absent from some draws are padded there with `false` if boolean and `NaN`
+otherwise, elementwise for arrays.
 
 Values must be real scalars or dense real arrays after expanding nested submodel fields, so
 arrays of submodels, `LKJCholesky` values and unfactorised log-likelihoods of sliced
@@ -37,14 +38,18 @@ observations (`Y[:, i] ~ MvNormal(...)`; pass `factorize=true`) are unsupported.
 
 Throw an `ArgumentError` if a value or statistic is not a real number or real array
 (`missing` included), if an array is only partly assigned (`x[1] ~ …` without `x[2]`), if
-the variables or array statistics differ between draws, or if renaming makes two
-statistics collide. Throw a `DimensionMismatch` if a variable changes shape between draws.
+the variables differ between draws, or if renaming makes two statistics collide. Throw a
+`DimensionMismatch` if a variable or statistic changes shape between draws.
 
+With `group=:prior`, the draws go to the `prior` and `sample_stats_prior` groups instead.
 Keywords whose value is another `SamplingOutput` with the same iterations and chains, such
 as `log_likelihood=pointwise_loglikelihoods(model, output; factorize=true)` or
 `posterior_predictive=predict(model, output)`, are converted the same way, using only
-their parameters. Pass `attrs` as a `Dict` or another `AbstractDict`. Remaining keywords
-are forwarded to `InferenceObjects.from_namedtuple`.
+their parameters. A `prior` keyword holding a `SamplingOutput` is a separate run of any
+length: it is converted with `group=:prior`, together with the `prior_predictive` and
+`sample_stats_prior` keywords and every keyword that is not a group, such as `coords`,
+`dims` and `library`. Pass `attrs` as a `Dict` or another `AbstractDict`. Remaining
+keywords are forwarded to `InferenceObjects.from_namedtuple`.
 """
 function InferenceObjects.convert_to_inference_data(
     output::Draws;
@@ -53,13 +58,43 @@ function InferenceObjects.convert_to_inference_data(
     attrs::AbstractDict=Dict{String,Any}(),
     kwargs...,
 )
-    group === :posterior ||
-        throw(ArgumentError("pass other groups as keywords, e.g. `posterior_predictive=…`"))
+    if group === :posterior && get(kwargs, :prior, nothing) isa Draws
+        # `from_namedtuple`'s groups other than the prior run's; other keywords reach both.
+        other_groups = (
+            :posterior_predictive,
+            :sample_stats,
+            :predictions,
+            :log_likelihood,
+            :observed_data,
+            :constant_data,
+            :predictions_constant_data,
+        )
+        posterior_kwargs = Base.structdiff(
+            values(kwargs), NamedTuple{(:prior, :prior_predictive, :sample_stats_prior)}
+        )
+        prior_kwargs = Base.structdiff(
+            values(kwargs), NamedTuple{(:prior, other_groups...)}
+        )
+        return merge(
+            InferenceObjects.convert_to_inference_data(
+                output; coords, attrs, posterior_kwargs...
+            ),
+            InferenceObjects.convert_to_inference_data(
+                kwargs[:prior]; group=:prior, coords, attrs, prior_kwargs...
+            ),
+        )
+    end
+    group in (:posterior, :prior) || throw(
+        ArgumentError(
+            "`group` must be `:posterior` or `:prior`; pass other groups as keywords, " *
+            "e.g. `posterior_predictive=…`",
+        ),
+    )
     groups = map(values(kwargs)) do value
         value isa Draws || return value
         value.iterations == output.iterations && size(value) == size(output) || throw(
             ArgumentError(
-                "a `SamplingOutput` group must match the posterior's draws and chains",
+                "a `SamplingOutput` group must match the $(group)'s draws and chains",
             ),
         )
         return _stack(map(_params, value.samples))
@@ -74,9 +109,16 @@ function InferenceObjects.convert_to_inference_data(
             attrs,
         )
     end
+    params = _stack(map(_params, output.samples))
+    stats = _stack(map(_stats, output.samples); pad=true)
+    own_groups = if group === :prior
+        (; prior=params, sample_stats_prior=stats)
+    else
+        (; sample_stats=stats)
+    end
     return InferenceObjects.from_namedtuple(
-        _stack(map(_params, output.samples));
-        sample_stats=_stack(map(_stats, output.samples); pad=true),
+        group === :prior ? nothing : params;
+        own_groups...,
         coords=(; draw=output.iterations, pairs(coords)...),
         attrs,
         groups...,
@@ -136,14 +178,10 @@ function _stack(draws::AbstractMatrix{<:NamedTuple}; pad=false)
         map(names) do name
             vals = map(draw -> draw[name], draws)
             if any(ismissing, vals)
-                all(v -> v isa Union{Missing,Real}, vals) || throw(
-                    ArgumentError(
-                        "statistic `$name` is absent from some draws; only real " *
-                        "scalars can be padded",
-                    ),
-                )
-                # InferenceObjects overflows the stack on `missing`, so pad with `NaN`.
-                return replace(vals, missing => NaN)
+                # InferenceObjects overflows on `missing`; `false` keeps ArviZ masks `Bool`.
+                present = vals[findfirst(!ismissing, vals)]
+                gap = map(v -> v isa Bool ? false : oftype(float(v), NaN), present)
+                vals = replace(vals, missing => gap)
             end
             allequal(map(size, vals)) ||
                 throw(DimensionMismatch("`$name` changes shape between draws"))

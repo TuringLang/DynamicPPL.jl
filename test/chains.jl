@@ -246,6 +246,7 @@ end
     flat = convert(T, ParamsWithStats(VarNamedTuple(; x=1.0), (; lp=-1.0, status=:ok)))
     @test flat.stats == (values=[-1.0], names=[:lp])
     @test convert(T, VarNamedTuple(; a=missing)).params.values isa AbstractVector{<:Real}
+    @test convert(T, VarNamedTuple(; k=1, m=0.5)).params.values isa Vector{Float64}
     @test_throws ArgumentError("flat draw leaf `s[1]` must be real, got String") convert(
         T, VarNamedTuple(; s=["a"])
     )

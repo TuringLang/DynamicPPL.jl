@@ -40,11 +40,18 @@ using AbstractMCMC: AbstractMCMC, SamplingOutput, SamplingStats
         @test propertynames(bare) == (:posterior,)
         padded = convert_to_inference_data(
             SamplingOutput([
-                ParamsWithStats(draws[i, 1].params, i == 1 ? (;) : (; n_steps=i)) for
-                i in 1:3, _ in 1:1
+                ParamsWithStats(
+                    draws[i, 1].params,
+                    i == 1 ? (;) : (; n_steps=i, numerical_error=false, v=[i]),
+                ) for i in 1:3, _ in 1:1
             ]),
         )
         @test isequal(padded.sample_stats[:n_steps], [NaN; 2.0; 3.0;;])
+        @test eltype(padded.sample_stats[:diverging]) === Bool
+        @test isequal(padded.sample_stats[:v], [NaN; 2.0; 3.0;;;])
+        prior = SamplingOutput(draws[1:2, :])
+        idata = convert_to_inference_data(output; prior, prior_predictive=prior)
+        @test size(idata.prior[:W]) == size(idata.prior_predictive[:W]) == (2, 2, 2, 3)
     end
 
     @testset "indexed observations" begin
@@ -77,14 +84,10 @@ using AbstractMCMC: AbstractMCMC, SamplingOutput, SamplingStats
         @test_throws ArgumentError convert_draws(
             [VarNamedTuple(; x=1.0); VarNamedTuple(; x=1.0, y=2.0);;]
         )
-        x = VarNamedTuple(; x=1.0)
-        @test_throws ArgumentError convert_draws(
-            [ParamsWithStats(x, (;)); ParamsWithStats(x, (; v=[1.0]));;]
-        )
         @test_throws DimensionMismatch convert_draws(
             [VarNamedTuple(; x=[1.0]); VarNamedTuple(; x=[1.0, 2.0]);;]
         )
-        @test_throws ArgumentError convert_to_inference_data(output; group=:prior)
+        @test_throws ArgumentError convert_to_inference_data(output; group=:predictions)
         one_chain = SamplingOutput(draws[:, 1:1]; iterations=output.iterations)
         @test_throws ArgumentError convert_to_inference_data(
             output; log_likelihood=one_chain
