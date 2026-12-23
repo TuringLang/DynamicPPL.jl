@@ -268,6 +268,35 @@ end
 _sampling_output_params(draw::ParamsWithStats) = draw.params
 _sampling_output_params(draw::VarNamedTuple) = draw
 
+"""
+    getindex(output::AbstractMCMC.SamplingOutput, vn::VarName)
+    getindex(output::AbstractMCMC.SamplingOutput, s::Symbol)
+
+Return an iterations × chains matrix for `vn` or `s`, with `missing` for draws that lack it.
+A `VarName` may name part of a stored variable, such as `@varname(x[1])`.
+A `Symbol` names a statistic or a top-level variable, throwing an `ArgumentError` if it
+names both anywhere in the output.
+"""
+function Base.getindex(
+    output::AbstractMCMC.SamplingOutput{<:Union{ParamsWithStats,VarNamedTuple}}, vn::VarName
+)
+    return map(output.samples) do draw
+        params = _sampling_output_params(draw)
+        return haskey(params, vn) ? params[vn] : missing
+    end
+end
+
+function Base.getindex(
+    output::AbstractMCMC.SamplingOutput{<:Union{ParamsWithStats,VarNamedTuple}}, s::Symbol
+)
+    stats(draw) = draw isa ParamsWithStats ? draw.stats : (;)
+    any(draw -> haskey(stats(draw), s), output.samples) || return output[VarName{s}()]
+    if any(draw -> haskey(_sampling_output_params(draw).data, s), output.samples)
+        throw(ArgumentError("`$s` is both a statistic and a variable; use `@varname($s)`"))
+    end
+    return map(draw -> get(stats(draw), s, missing), output.samples)
+end
+
 function Base.convert(
     ::Type{AbstractMCMC.ParamsWithStats{<:NamedTuple{(:values, :names)}}},
     draw::Union{ParamsWithStats,VarNamedTuple},

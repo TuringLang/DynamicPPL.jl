@@ -214,6 +214,19 @@ end
     @test isempty(offending)
 end
 
+@testset "SamplingOutput indexing" begin
+    a = ParamsWithStats(VarNamedTuple(; x=[1, 2]), (; logjoint=-1))
+    b = ParamsWithStats(VarNamedTuple(), (;))
+    output = SamplingOutput([a b; b a])
+    @test isequal(output[:x], reshape(Any[[1, 2], missing, missing, [1, 2]], 2, 2))
+    @test isequal(output[@varname(x[2])], [2 missing; missing 2])
+    @test isequal(output[:logjoint], [-1 missing; missing -1])
+    @test isequal(output[:, 1:1][:logjoint], [-1; missing;;])
+    @test_throws ArgumentError SamplingOutput(
+        [a ParamsWithStats(VarNamedTuple(; logjoint=0), (;))]
+    )[:logjoint]
+end
+
 @testset "SamplingOutput evaluation" begin
     @model function m(y=ones(2))
         x ~ MvNormal(zeros(2), I)

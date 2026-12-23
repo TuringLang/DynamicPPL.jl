@@ -1,3 +1,10 @@
+# 0.42.17
+
+A DynamicPPL `SamplingOutput` can now be indexed by a `VarName`, as in `output[@varname(x[1])]`, or by a `Symbol`, as in `output[:logjoint]` for a statistic or `output[:x]` for a variable, returning an iterations × chains matrix with `missing` for draws that lack it.
+
+`convert(Chains, output)` keeps integer iterations as a range, so `step` works on the chain.
+See [#1580](https://github.com/TuringLang/DynamicPPL.jl/issues/1580).
+
 # 0.42.16
 
 `Chains(output)` on a DynamicPPL `SamplingOutput` now has a concrete element type such as `Float64` when a model mixes integer and float parameters, rather than `Real`, which made MCMCChains drop the `ess_tail` column.
