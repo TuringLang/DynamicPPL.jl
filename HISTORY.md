@@ -1,6 +1,7 @@
 # 0.42.17
 
 A DynamicPPL `SamplingOutput` can now be indexed by a `VarName`, as in `output[@varname(x[1])]`, or by a `Symbol`, as in `output[:logjoint]` for a statistic or `output[:x]` for a variable, returning an iterations × chains matrix with `missing` for draws that lack it.
+See [#1582](https://github.com/TuringLang/DynamicPPL.jl/pull/1582).
 
 `convert(Chains, output)` keeps integer iterations as a range, so `step` works on the chain.
 See [#1580](https://github.com/TuringLang/DynamicPPL.jl/issues/1580).
