@@ -136,6 +136,44 @@ Partial `link!!(vi, vns, model)` / `invlink!!(vi, vns, model)` are removed: use 
 
 `update_transform_strategy` is removed: construct `LinkSome`, `UnlinkSome`, or `WithTransforms` explicitly and pass the strategy to `init!!`. See [#1500](https://github.com/TuringLang/DynamicPPL.jl/pull/1500).
 
+# 0.42.17
+
+A DynamicPPL `SamplingOutput` can now be indexed by a `VarName`, as in `output[@varname(x[1])]`, or by a `Symbol`, as in `output[:logjoint]` for a statistic or `output[:x]` for a variable, returning an iterations × chains matrix, or throwing a `KeyError` if any draw lacks it.
+See [#1582](https://github.com/TuringLang/DynamicPPL.jl/pull/1582).
+
+`convert(Chains, output)` keeps integer iterations as a range, so `step` works on the chain.
+See [#1580](https://github.com/TuringLang/DynamicPPL.jl/issues/1580).
+
+# 0.42.16
+
+`Chains(output)` on a DynamicPPL `SamplingOutput` now has a concrete element type such as `Float64` when a model mixes integer and float parameters, rather than `Real`, which made MCMCChains drop the `ess_tail` column.
+See [#1574](https://github.com/TuringLang/DynamicPPL.jl/issues/1574).
+
+Converting a DynamicPPL `SamplingOutput` to `InferenceData` keeps `diverging` boolean when the first draw has no sampler statistics, as with `HMC`, and pads array-valued statistics such as a slice sampler's `num_proposals` with `NaN` rather than throwing.
+See [#1575](https://github.com/TuringLang/DynamicPPL.jl/issues/1575).
+
+`convert_to_inference_data(output; prior)` now accepts a prior `SamplingOutput` with a different number of draws or chains from the posterior, and `convert_to_inference_data(prior; group=:prior)` converts a prior run on its own.
+See [#1576](https://github.com/TuringLang/DynamicPPL.jl/issues/1576).
+
+# 0.42.15
+
+DynamicPPL draws now convert to AbstractMCMC 5.19's flat `ParamsWithStats` form, so MCMCChains 8.2's `Chains(output)` accepts a DynamicPPL `SamplingOutput`.
+`Chains(output)` lacks the VarName map required by DynamicPPL functions such as `predict`; use `convert(Chains, output)` to pass the result back to DynamicPPL.
+MCMCChains 8 is now supported.
+See [#1568](https://github.com/TuringLang/DynamicPPL.jl/pull/1568).
+
+`AbstractMCMC.from_samples(MCMCChains.Chains, draws)` now splits an array-valued statistic into one column per element, as `convert(MCMCChains.Chains, output)` already did, rather than storing `missing`.
+See [#1568](https://github.com/TuringLang/DynamicPPL.jl/pull/1568).
+
+`predict` and the `pointwise_*` functions keep the tag of an input `SamplingOutput`, so `summarystats(predict(model, chain))` works when `chain` is an MCMCChains `Chains2`.
+See [#1568](https://github.com/TuringLang/DynamicPPL.jl/pull/1568).
+
+`convert(T, output)` from a DynamicPPL `SamplingOutput` to a chain type `T` other than `MCMCChains.Chains` has been removed, including widening with `convert(SamplingOutput{Any}, output)`; use `AbstractMCMC.from_samples(T, output.samples)`.
+See [#1568](https://github.com/TuringLang/DynamicPPL.jl/pull/1568).
+
+With InferenceObjects loaded, `convert(InferenceData, output)` and `convert_to_inference_data(output)` convert a DynamicPPL `SamplingOutput` to an ArviZ `InferenceData`.
+See [#1569](https://github.com/TuringLang/DynamicPPL.jl/pull/1569).
+
 # 0.42.14
 
 Added `SamplingOutput` support for `pointwise_logdensities`, `pointwise_loglikelihoods`, and `pointwise_prior_logdensities`, plus conversion to `MCMCChains.Chains`. See [#1506](https://github.com/TuringLang/DynamicPPL.jl/pull/1506).

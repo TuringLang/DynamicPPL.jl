@@ -265,6 +265,37 @@ _sampling_output_params(draw::ParamsWithStats) = draw.params
 _sampling_output_params(draw::VarNamedTuple) = draw
 
 """
+    getindex(output::AbstractMCMC.SamplingOutput, vn::VarName)
+    getindex(output::AbstractMCMC.SamplingOutput, s::Symbol)
+
+Return an iterations × chains matrix for `vn` or `s`, throwing a `KeyError` if any draw
+lacks it. A `VarName` may name part of a stored variable, such as `@varname(x[1])`. A
+`Symbol` names a statistic or a top-level variable, throwing an `ArgumentError` if it names
+both anywhere in the output.
+"""
+function Base.getindex(
+    output::AbstractMCMC.SamplingOutput{<:Union{ParamsWithStats,VarNamedTuple}}, vn::VarName
+)
+    return map(output.samples) do draw
+        params = _sampling_output_params(draw)
+        return haskey(params, vn) ? params[vn] : throw(KeyError(vn))
+    end
+end
+
+function Base.getindex(
+    output::AbstractMCMC.SamplingOutput{<:Union{ParamsWithStats,VarNamedTuple}}, s::Symbol
+)
+    stats(draw) = draw isa ParamsWithStats ? draw.stats : (;)
+    any(draw -> haskey(stats(draw), s), output.samples) || return output[VarName{s}()]
+    # `.data` alone can hold an emptied template; `keys` lists only stored variables.
+    isvar(p) = haskey(p.data, s) && any(vn -> AbstractPPL.getsym(vn) === s, keys(p))
+    if any(isvar ∘ _sampling_output_params, output.samples)
+        throw(ArgumentError("`$s` is both a statistic and a variable; use `@varname($s)`"))
+    end
+    return map(draw -> get(() -> throw(KeyError(s)), stats(draw), s), output.samples)
+end
+
+"""
     chunk_ranges(n::Int, nchunks::Int)
 
 Split `1:n` into at most `nchunks` contiguous ranges of as equal length as possible.
@@ -317,33 +348,35 @@ function map_chain_samples(f::F, rng, samples; multithreaded) where {F}
     return reshape(reduce(vcat, fetch.(tasks)), size(samples))
 end
 
-"""
-    convert(::Type{T}, output::AbstractMCMC.SamplingOutput)
-
-Convert structured `SamplingOutput` draws to an `AbstractMCMC.AbstractChains` type using
-`AbstractMCMC.from_samples`. Unsupported metadata is intentionally omitted.
-Chain packages can overload this method, or support metadata by extending
-`from_samples` to accept `iterations`, `sampling_stats`, and `sampler_states` and forward
-those fields from their overload.
-
-```julia
-AbstractMCMC.from_samples(::Type{T}, draws; iterations, sampling_stats, sampler_states) where {T} =
-    Chain(draws; iterations, sampling_stats, sampler_states) # package-specific constructor
-Base.convert(::Type{T}, o::AbstractMCMC.SamplingOutput) where {T<:AbstractMCMC.AbstractChains} =
-    AbstractMCMC.from_samples(T, o.samples; iterations=o.iterations,
-                              sampling_stats=o.sampling_stats, sampler_states=o.sampler_states)
-```
-"""
 function Base.convert(
-    ::Type{T}, output::AbstractMCMC.SamplingOutput{<:Union{ParamsWithStats,VarNamedTuple}}
-) where {T<:AbstractChains}
-    output isa T && return output
-    metadata = (; output.iterations, output.sampling_stats, output.sampler_states)
-    signature = Tuple{Type{T},typeof(output.samples)}
-    supported = filter(keys(metadata)) do key
-        hasmethod(AbstractMCMC.from_samples, signature, (key,))
+    ::Type{AbstractMCMC.ParamsWithStats{<:NamedTuple{(:values, :names)}}},
+    draw::Union{ParamsWithStats,VarNamedTuple},
+)
+    params = Iterators.flatten(
+        AbstractPPL.varname_and_value_leaves(vn, value) for
+        (vn, value) in pairs(_sampling_output_params(draw))
+    )
+    stats = draw isa ParamsWithStats ? draw.stats : (;)
+    if !all(stat -> stat isa Union{Real,Missing}, stats)
+        stats = flat_leaves(
+            leaf for leaf in AbstractPPL.varname_and_value_leaves(stats) if
+            last(leaf) isa Union{Real,Missing}
+        )
     end
-    return AbstractMCMC.from_samples(T, output.samples; NamedTuple{supported}(metadata)...)
+    return AbstractMCMC.ParamsWithStats(flat_leaves(params), stats)
+end
+
+function flat_leaves(leaves)
+    # A flat draw holds `missing` by omitting the name.
+    leaves = [leaf for leaf in leaves if !ismissing(last(leaf))]
+    for (vn, value) in leaves
+        value isa Real ||
+            throw(ArgumentError("flat draw leaf `$vn` must be real, got $(typeof(value))"))
+    end
+    # `Union{}` is the identity of `promote_type`, so an empty draw is `Union{}[]`.
+    T = mapreduce(typeof ∘ last, promote_type, leaves; init=Union{})
+    values = T[last(leaf) for leaf in leaves]
+    return (; values, names=Symbol[Symbol(vn) for (vn, _) in leaves])
 end
 
 """
@@ -372,8 +405,8 @@ for f in (:pointwise_logdensities, :pointwise_loglikelihoods, :pointwise_prior_l
             $($f)(model::Model, chain::AbstractMCMC.SamplingOutput; factorize=false)
 
         Evaluate `$($f)` at each draw and return a `SamplingOutput` of `VarNamedTuple`s.
-        Preserve iteration indices; omit sampling statistics and sampler states.
-        All model parameters must be supplied in each draw.
+        Keep the input's iteration indices and tag; omit sampling statistics and sampler
+        states. All model parameters must be supplied in each draw.
 
         $(_FACTORIZE_KWARG_DOC)
         """
@@ -385,7 +418,7 @@ for f in (:pointwise_logdensities, :pointwise_loglikelihoods, :pointwise_prior_l
             densities = map(chain.samples) do draw
                 $f(model, InitFromParams(_sampling_output_params(draw), nothing); factorize)
             end
-            return AbstractMCMC.SamplingOutput(densities; iterations=chain.iterations)
+            return AbstractMCMC.SamplingOutput(densities, chain)
         end
     end
 end
@@ -470,8 +503,8 @@ end
 
 Sample predictions using each draw's parameters, drawing absent variables from their priors.
 
-Return a `SamplingOutput` with the input's iteration indices and freshly evaluated log
-probabilities. Set `include_all=true` to retain parameters supplied by each input draw.
+Return a `SamplingOutput` with the input's iteration indices and tag, and freshly evaluated
+log probabilities. Set `include_all=true` to retain parameters supplied by each input draw.
 Sampling times and sampler states are not carried over to the predictions.
 Set `multithreaded=true` to evaluate draws in parallel using a separate RNG seeded for each draw.
 Those predictions differ from the single-threaded ones for that same `rng`, which draws
@@ -486,7 +519,7 @@ function predict(
 )
     evaluate(rng, draw) = predict(rng, model, _sampling_output_params(draw); include_all)
     predictions = map_chain_samples(evaluate, rng, chain.samples; multithreaded)
-    return AbstractMCMC.SamplingOutput(predictions; iterations=chain.iterations)
+    return AbstractMCMC.SamplingOutput(predictions, chain)
 end
 function predict(
     model::Model,

@@ -584,6 +584,7 @@ ParamsWithStats
 ParamsWithStats(::AbstractInitStrategy, ::Model)
 ParamsWithStats(::AbstractVarInfo)
 ParamsWithStats(::AbstractVector, ::LogDensityFunction)
+Base.getindex(::AbstractMCMC.SamplingOutput{<:Union{DynamicPPL.ParamsWithStats,DynamicPPL.VarNamedTuple}}, ::VarName)
 ```
 
 Once you have a **matrix** of these, you can convert them into a chains object using:
@@ -602,3 +603,9 @@ AbstractMCMC.to_samples(::Type{DynamicPPL.ParamsWithStats}, ::MCMCChains.Chains,
 
 (Note that the model argument is mandatory as it provides templating information for the variables in the chains.)
 With these, you can (for example) extract the parameter dictionaries and use `InitFromParams` to re-evaluate a model at each point in the chain.
+
+With InferenceObjects loaded, an `AbstractMCMC.SamplingOutput` of these draws also converts to an ArviZ `InferenceData`:
+
+```@docs
+InferenceObjects.convert_to_inference_data(::AbstractMCMC.SamplingOutput{<:Union{DynamicPPL.ParamsWithStats,DynamicPPL.VarNamedTuple}})
+```

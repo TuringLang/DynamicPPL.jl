@@ -1,6 +1,6 @@
 module DynamicPPL
 
-using AbstractMCMC: AbstractSampler, AbstractChains
+using AbstractMCMC: AbstractSampler
 using AbstractPPL
 using Bijectors
 using Compat

@@ -20,10 +20,8 @@ function get_varnames(c::MCMCChains.Chains)
     return keys(c.info.varname_to_symbol)
 end
 
-function get_stat_with_fallback(stats::NamedTuple, key::Symbol)
-    # MCMCChains can't handle any contents that are not Real or Missing. That means
-    # that if we have other types of statistics (e.g., arrays), we need to just silently
-    # drop them.
+function get_stat_with_fallback(stats, key::Symbol)
+    # MCMCChains holds only `Real` or `missing`; any other leaf is stored as `missing`.
     stat = get(stats, key, missing)
     return if stat isa Union{Real,Missing}
         stat
@@ -72,17 +70,36 @@ function AbstractMCMC.from_samples(
     ]
     param_symbols = map(Symbol, vn_leaves)
     # Handle statistics
+    taken = Set(param_symbols)
+    stats = map(params_and_stats) do ps
+        all(stat -> stat isa Union{Real,Missing}, ps.stats) && return ps.stats
+        split = DynamicPPL.OrderedCollections.OrderedDict{Symbol,Any}()
+        for (key, stat) in pairs(ps.stats)
+            vn = DynamicPPL.VarName{key}()
+            leaves = [
+                Symbol(l) => v for (l, v) in AbstractPPL.varname_and_value_leaves(vn, stat)
+            ]
+            # Only array-statistic clashes are guarded; scalar clashes remain unchecked.
+            if any(leaf -> first(leaf) in taken, leaves)
+                split[key] = stat
+            else
+                for (name, value) in leaves
+                    split[name] = value
+                end
+            end
+        end
+        split
+    end
     stat_keys = DynamicPPL.OrderedCollections.OrderedSet{Symbol}()
-    for ps in params_and_stats
-        for k in keys(ps.stats)
+    for s in stats
+        for k in keys(s)
             push!(stat_keys, k)
         end
     end
     stat_keys = collect(stat_keys)
     stat_vals = [
-        get_stat_with_fallback(params_and_stats[i, j].stats, key) for
-        i in eachindex(axes(params_and_stats, 1)), key in stat_keys,
-        j in eachindex(axes(params_and_stats, 2))
+        get_stat_with_fallback(stats[i, j], key) for i in eachindex(axes(stats, 1)),
+        key in stat_keys, j in eachindex(axes(stats, 2))
     ]
     # Construct name map and info
     name_map = (internals=stat_keys,)
@@ -208,20 +225,13 @@ function AbstractMCMC.bundle_samples(
     return sort_chain ? sort(chain) : chain
 end
 
-mcmcchains_sample(draw::VarNamedTuple) = ParamsWithStats(draw, (;))
-function mcmcchains_sample(draw::ParamsWithStats)
-    leaves = AbstractPPL.varname_and_value_leaves(draw.stats)
-    return ParamsWithStats(draw.params, (; (Symbol(vn) => v for (vn, v) in leaves)...))
-end
-
-# Prefer convert to direct bundling: array-valued statistics become scalar columns
-# instead of missing; iteration indices, timing, and saved states are retained.
+# Prefer convert to direct bundling: iteration indices, timing and saved states are kept.
 function Base.convert(
     ::Type{MCMCChains.Chains},
     output::AbstractMCMC.SamplingOutput{<:Union{ParamsWithStats,VarNamedTuple}},
 )
-    c = AbstractMCMC.from_samples(MCMCChains.Chains, map(mcmcchains_sample, output.samples))
-    c = MCMCChains.setrange(c, Int.(output.iterations))
+    c = AbstractMCMC.from_samples(MCMCChains.Chains, output.samples)
+    c = MCMCChains.setrange(c, convert(AbstractVector{Int}, output.iterations))
     info = c.info
     for (key, f) in ((:start_time, :start), (:stop_time, :stop), (:samplerstate, nothing))
         values = if f === nothing
