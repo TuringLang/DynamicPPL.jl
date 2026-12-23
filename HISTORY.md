@@ -9,8 +9,7 @@ See [#1575](https://github.com/TuringLang/DynamicPPL.jl/issues/1575).
 `convert_to_inference_data(output; prior)` now accepts a prior `SamplingOutput` with a different number of draws or chains from the posterior, and `convert_to_inference_data(prior; group=:prior)` converts a prior run on its own.
 See [#1576](https://github.com/TuringLang/DynamicPPL.jl/issues/1576).
 
-`convert(Chains, output)` on a DynamicPPL `SamplingOutput` now keeps the iterations as a range, as `Chains(output)` does.
-A `Vector` made `step(chain)` throw and printed every iteration in the chain's header.
+`convert(Chains, output)` now keeps the iterations as a range, so `step(chain)` works.
 See [#1580](https://github.com/TuringLang/DynamicPPL.jl/issues/1580).
 
 # 0.42.15
