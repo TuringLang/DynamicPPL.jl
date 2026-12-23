@@ -231,7 +231,7 @@ function Base.convert(
     output::AbstractMCMC.SamplingOutput{<:Union{ParamsWithStats,VarNamedTuple}},
 )
     c = AbstractMCMC.from_samples(MCMCChains.Chains, output.samples)
-    c = MCMCChains.setrange(c, Int.(output.iterations))
+    c = MCMCChains.setrange(c, convert(AbstractVector{Int}, output.iterations))
     info = c.info
     for (key, f) in ((:start_time, :start), (:stop_time, :stop), (:samplerstate, nothing))
         values = if f === nothing
