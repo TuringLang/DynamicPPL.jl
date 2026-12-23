@@ -65,7 +65,7 @@ function _unprefixed(model::Model, vn::VarName)
     own_prefix = last(extract_prefixes(model.context))
     own_prefix === nothing && return vn
     vn != own_prefix && subsumes(own_prefix, vn) ||
-        throw(ArgumentError("`$vn`: address is not below model prefix $own_prefix"))
+        _throw_binding(vn, ": address is not below model prefix ", own_prefix)
     return AbstractPPL.unprefix(vn, own_prefix)
 end
 
@@ -161,13 +161,10 @@ function _rebinds(spans, k)
     return haskey(spans, k) &&
            !(_node_at(spans, k) isa Union{AbstractArray,VarNamedTuples._PartialNode})
 end
-@noinline function _throw_overlap(vn)
-    throw(
-        ArgumentError(
-            "`$vn` lies inside, around or across an address already bound; bind each address once, or remove the earlier binding first",
-        ),
-    )
-end
+@noinline _throw_overlap(vn) = _throw_binding(
+    vn,
+    " lies inside, around or across an address already bound; bind each address once, or remove the earlier binding first",
+)
 
 function _check_binding(::Type{CF}, model::Model, new::VarNamedTuple) where {CF}
     other = CF === Fix ? model.bindings.values.conditioned : model.bindings.values.fixed
@@ -497,13 +494,9 @@ _indexes_record(::VarNamedTuple, ::AbstractPPL.Index) = true
 function _indexes_record(node::VarNamedTuple, optic::AbstractPPL.Property{S}) where {S}
     return haskey(node.data, S) && _indexes_record(node.data[S], optic.child)
 end
-@noinline function _throw_repeated(vn)
-    throw(
-        ArgumentError(
-            "`$vn` repeats or overlaps an address in the same call; give each position once"
-        ),
-    )
-end
+@noinline _throw_repeated(vn) = _throw_binding(
+    vn, " repeats or overlaps an address in the same call; give each position once"
+)
 
 _check_binding_indices(template, ::AbstractPPL.Iden, vn) = nothing
 function _check_binding_indices(template, optic::AbstractPPL.Property{S}, vn) where {S}
@@ -515,10 +508,9 @@ function _check_binding_indices(template, optic::AbstractPPL.Index, vn)
     if template isa NoTemplate
         sizes = VarNamedTuples.get_maximum_size_from_indices(optic.ix...; optic.kw...)
         positions = CartesianIndices(map(Base.OneTo, sizes))
-        checkbounds(Bool, positions, optic.ix...) || throw(
-            ArgumentError(
-                "`$vn` lies outside one-based storage; pass an `@of`/`of` template for other axes",
-            ),
+        checkbounds(Bool, positions, optic.ix...) || _throw_binding(
+            vn,
+            " lies outside one-based storage; pass an `@of`/`of` template for other axes",
         )
     end
     optic.child isa AbstractPPL.Iden && return nothing
@@ -533,10 +525,9 @@ end
 @noinline function _throw_dynamic_index(vn::VarName)
     # Show `end` as written, not as `DynamicIndex(end)`; the group matches nested parentheses.
     shown = replace(string(vn), r"DynamicIndex\(((?:[^()]|\((?1)\))*)\)" => s"\1")
-    throw(
-        ArgumentError(
-            "`$shown`: `begin`, `end` and `:` need the shape of the value they index; pass a template with `@of`, or name the positions instead",
-        ),
+    return _throw_binding(
+        shown,
+        ": `begin`, `end` and `:` need the shape of the value they index; pass a template with `@of`, or name the positions instead",
     )
 end
 
@@ -585,7 +576,7 @@ function _check_within(value, optic::AbstractPPL.Index, at::VarName, absolute, r
     _beyond(value, entry) || return nothing
     positions = value isa Tuple ? keys(value) : value
     head = AbstractPPL.concretize_top_level(optic, positions)
-    return _throw_beyond(value, AbstractPPL.append_optic(at, head), at, absolute; removal)
+    return _throw_beyond(value, AbstractPPL.append_optic(at, head), absolute; removal)
 end
 function _check_within(
     value, optic::AbstractPPL.Property{S}, at::VarName, absolute, _
@@ -672,13 +663,10 @@ end
         ),
     )
 end
-@noinline function _throw_missing_container(vn::VarName, x)
-    throw(
-        ArgumentError(
-            "`$vn`, a `$(nameof(typeof(x)))`, holds `missing`; only an `Array`, a `Tuple`, a `NamedTuple` or a struct that is not an array, a dictionary or a set may hold `missing` entries. Pass an `Array`, e.g. `collect($vn)`, or pass the missing entries as their own arguments.",
-        ),
-    )
-end
+@noinline _throw_missing_container(vn::VarName, x) = _throw_binding(
+    vn,
+    ", a `$(nameof(typeof(x)))`, holds `missing`; only an `Array`, a `Tuple`, a `NamedTuple` or a struct that is not an array, a dictionary or a set may hold `missing` entries. Pass an `Array`, e.g. `collect($vn)`, or pass the missing entries as their own arguments.",
+)
 _fill_markers(x::AbstractArray) = fill!(similar(x, FromArgument, axes(x)), FromArgument())
 
 # Visits arguments last first, which decides the error thrown when several are invalid.
@@ -895,11 +883,9 @@ end
 # `prepare_model_argument` writes them.
 function _holds_bindings(model::Model, vn::VarName)
     _isargument(model, vn) || return false
-    sym = AbstractPPL.getsym(vn)
-    _isabsent(arguments(model)[sym]) || return true
+    _isabsent(arguments(model)[AbstractPPL.getsym(vn)]) || return true
     (; conditioned, fixed) = model.bindings.values
-    return _iswhole(_node_at(conditioned, VarName{sym}())) ||
-           _iswhole(_node_at(fixed, VarName{sym}()))
+    return _iswhole(_argument_node(conditioned, vn)) || _iswhole(_argument_node(fixed, vn))
 end
 
 # Only a plain bound value replaces the argument. Any node, even one for which `haskey`
@@ -1022,13 +1008,10 @@ function _covers_fields(node::VarNamedTuple, arg)
         haskey(node.data, k) && _covers_fields(node.data[k], getproperty(arg, k))
     end
 end
-@noinline function _throw_partly_bound(model::Model, vn::VarName)
-    throw(
-        ArgumentError(
-            "`$(prefix(model.context, vn))` is partly bound: one tilde-statement cannot mix bound and latent positions",
-        ),
-    )
-end
+@noinline _throw_partly_bound(model::Model, vn::VarName) = _throw_binding(
+    prefix(model.context, vn),
+    " is partly bound: one tilde-statement cannot mix bound and latent positions",
+)
 @noinline function _check_argument(model::Model, vn::VarName, value)
     _check_shape(model, vn, value)
     (; conditioned, fixed) = model.bindings.values
@@ -1092,8 +1075,7 @@ function _check_extent(
     bound = !passed && extent === node
     reshaped && _throw_reshaped(extent, value, model, sym, bound)
     name = VarName{sym}(AbstractPPL.concretize_top_level(AbstractPPL.getoptic(vn), extent))
-    absolute = k -> prefix(model.context, k)
-    return _throw_beyond(extent, name, VarName{sym}(), absolute; bound, appended)
+    return _throw_beyond(extent, name, k -> prefix(model.context, k); bound, appended)
 end
 function _beyond(arg::AbstractArray, vn::VarName)
     optic = AbstractPPL.getoptic(vn)
@@ -1122,18 +1104,17 @@ _beyond(::NamedTuple, ::VarName) = false
     end
     throw(ArgumentError(msg))
 end
-# `name` lies outside `arg`, the value at `at`; `absolute` maps an address to the name users
-# see, with any submodel prefix.
+# `name` lies outside `arg`, the value at its root; `absolute` maps an address to the name
+# users see, with any submodel prefix.
 @noinline function _throw_beyond(
     arg::Union{AbstractArray,Tuple},
     name::VarName,
-    at::VarName,
     absolute;
     removal=false,
     bound=false,
     appended=false,
 )
-    sym = AbstractPPL.getsym(at)
+    sym = AbstractPPL.getsym(name)
     extent = if arg isa AbstractArray && !(arg isa AbstractVector)
         "size $(size(arg))"
     else
@@ -1154,8 +1135,8 @@ end
     else
         "argument `$sym` passed to the model"
     end
-    throw(
-        ArgumentError("`$(absolute(name))` lies beyond the $what, which has $extent; $tail")
+    return _throw_binding(
+        absolute(name), " lies beyond the $what, which has $extent; $tail"
     )
 end
 
@@ -1200,9 +1181,8 @@ end
     else
         _check_extent(node, model, vn, whole)
     end
-    throw(
-        ArgumentError(
-            "`$(prefix(model.context, vn))` is observed, since the value passed to the model or bound by `condition` holds data there, but the body holds `missing` at its tilde-statement",
-        ),
+    return _throw_binding(
+        prefix(model.context, vn),
+        " is observed, since the value passed to the model or bound by `condition` holds data there, but the body holds `missing` at its tilde-statement",
     )
 end
