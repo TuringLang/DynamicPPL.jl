@@ -581,6 +581,7 @@ ParamsWithStats
 ParamsWithStats(::AbstractInitStrategy, ::Model)
 ParamsWithStats(::AbstractVarInfo)
 ParamsWithStats(::AbstractVector, ::LogDensityFunction)
+Base.getindex(::AbstractMCMC.SamplingOutput{<:Union{DynamicPPL.ParamsWithStats,DynamicPPL.VarNamedTuple}}, ::VarName)
 ```
 
 Once you have a **matrix** of these, you can convert them into a chains object using:

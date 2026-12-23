@@ -214,6 +214,23 @@ end
     @test isempty(offending)
 end
 
+@testset "SamplingOutput indexing" begin
+    a = ParamsWithStats(VarNamedTuple(; x=[1, 2]), (; logjoint=-1))
+    b = ParamsWithStats(VarNamedTuple(), (;))
+    output = SamplingOutput([a a])
+    @test output[@varname(x)] == output[:x] == fill([1, 2], 1, 2)
+    @test output[@varname(x[2])] == [2 2]
+    @test output[:logjoint] == [-1 -1]
+    @test_throws KeyError SamplingOutput([a b])[@varname(x)]
+    @test_throws KeyError SamplingOutput([a b])[:logjoint]
+    @test_throws ArgumentError SamplingOutput([a ParamsWithStats(a.params, (; x=0))])[:x]
+    # `empty!!` leaves `logjoint` in `.data` but stores no variable under it.
+    vnt = empty!!(
+        DynamicPPL.templated_setindex!!(VarNamedTuple(), 0, @varname(logjoint[1]), [0])
+    )
+    @test SamplingOutput([ParamsWithStats(vnt, (; logjoint=-1));;])[:logjoint] == [-1;;]
+end
+
 @testset "SamplingOutput evaluation" begin
     @model function m(y=ones(2))
         x ~ MvNormal(zeros(2), I)
