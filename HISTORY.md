@@ -1,3 +1,8 @@
+# 0.42.20
+
+`convert(MCMCChains.Chains, output)` now goes through AbstractMCMC's deprecation in favour of `AbstractMCMC.from_samples`; DynamicPPL's own `convert` method is removed.
+See [#1589](https://github.com/TuringLang/DynamicPPL.jl/pull/1589).
+
 # 0.42.19
 
 `AbstractMCMC.from_samples(MCMCChains.Chains, output)` and `AbstractMCMC.from_samples(InferenceData, output)` convert DynamicPPL draws as `convert` does.

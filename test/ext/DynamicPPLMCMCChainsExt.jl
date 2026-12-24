@@ -30,6 +30,11 @@ end
         chain = MCMCChains.Chains(output)
         @test haskey(chain.info, :varname_to_symbol)
         @test isequal(AbstractMCMC.from_samples(MCMCChains.Chains, output).info, chain.info)
+        converted = convert(MCMCChains.Chains, output)
+        @test isequal(
+            (converted.value, converted.info, range(converted)),
+            (chain.value, chain.info, range(chain)),
+        )
         @test output[1, 1].stats.ess == [2, 3]
         @test only(chain[Symbol("ess[2]")]) == 3
         shadow = ParamsWithStats(VarNamedTuple(; v=[3.0, 4.0]), (; v=[1.0, 2.0]))
