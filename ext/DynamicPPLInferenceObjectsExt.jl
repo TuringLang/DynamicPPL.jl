@@ -125,6 +125,10 @@ function InferenceObjects.convert_to_inference_data(
     )
 end
 
+function AbstractMCMC.from_samples(::Type{InferenceObjects.InferenceData}, output::Draws)
+    return InferenceObjects.convert_to_inference_data(output)
+end
+
 _params(draw) = NamedTuple(_variables(densify!!(_sampling_output_params(draw))))
 
 function _stats(draw::ParamsWithStats)
