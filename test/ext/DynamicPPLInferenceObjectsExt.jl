@@ -27,6 +27,7 @@ using AbstractMCMC: AbstractMCMC, SamplingOutput, SamplingStats
         idata = convert_to_inference_data(output; log_likelihood=ll)
         post = idata.posterior
         @test convert(InferenceData, output).posterior == post
+        @test AbstractMCMC.from_samples(InferenceData, output).posterior == post
         @test Tuple(keys(post)) == (:s, :W, :var"q.a", :d)
         @test size(post[:W]) == (3, 2, 2, 3)
         @test post[:W][2, 1, :, :] == draws[2, 1].params[@varname(W)]
