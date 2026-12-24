@@ -244,7 +244,14 @@ function MCMCChains.Chains(
     return MCMCChains.setinfo(c, info)
 end
 
-# MCMCChains < 8.2 defines no `convert(Chains, ::SamplingOutput)`.
+# MCMCChains < 8.4 defines no `from_samples`, and < 8.2 no `convert`, for `SamplingOutput`.
+function AbstractMCMC.from_samples(
+    ::Type{MCMCChains.Chains},
+    output::AbstractMCMC.SamplingOutput{<:Union{ParamsWithStats,VarNamedTuple}},
+)
+    return MCMCChains.Chains(output)
+end
+
 function Base.convert(
     ::Type{MCMCChains.Chains},
     output::AbstractMCMC.SamplingOutput{<:Union{ParamsWithStats,VarNamedTuple}},
