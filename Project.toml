@@ -55,7 +55,7 @@ DynamicPPLReverseDiffExt = ["ReverseDiff"]
 
 [compat]
 ADTypes = "1"
-AbstractMCMC = "5.20"
+AbstractMCMC = "5.22"
 AbstractPPL = "0.15.3"
 Accessors = "0.1"
 BangBang = "0.4.1"
