@@ -345,6 +345,10 @@ const GDEMO_DEFAULT = DynamicPPL.TestUtils.demo_assume_observe_literal()
             @test logjoint(model, x) ≈ DynamicPPL.TestUtils.logjoint_true(model, x...)
             @test logjoint(model, x) !=
                 DynamicPPL.TestUtils.logjoint_true_with_logabsdet_jacobian(model, x...)
+            # Every latent can be conditioned on, which moves its prior term into the
+            # likelihood.
+            @test loglikelihood(condition(model, x), (;)) ≈
+                DynamicPPL.TestUtils.logjoint_true(model, x...)
             # Ensure `varnames` is implemented.
             vi = last(DynamicPPL.init!!(model, VarInfo(VectorValueAccumulator())))
             @test all(collect(keys(vi)) .== DynamicPPL.TestUtils.varnames(model))
