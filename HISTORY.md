@@ -136,6 +136,11 @@ Partial `link!!(vi, vns, model)` / `invlink!!(vi, vns, model)` are removed: use 
 
 `update_transform_strategy` is removed: construct `LinkSome`, `UnlinkSome`, or `WithTransforms` explicitly and pass the strategy to `init!!`. See [#1500](https://github.com/TuringLang/DynamicPPL.jl/pull/1500).
 
+# 0.42.20
+
+`convert(MCMCChains.Chains, output)` now goes through AbstractMCMC's deprecation in favour of `AbstractMCMC.from_samples`; DynamicPPL's own `convert` method is removed.
+See [#1589](https://github.com/TuringLang/DynamicPPL.jl/pull/1589).
+
 # 0.42.19
 
 `AbstractMCMC.from_samples(MCMCChains.Chains, output)` and `AbstractMCMC.from_samples(InferenceData, output)` convert DynamicPPL draws as `convert` does.
