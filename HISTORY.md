@@ -1,3 +1,8 @@
+# 0.42.19
+
+`AbstractMCMC.from_samples(MCMCChains.Chains, output)` and `AbstractMCMC.from_samples(InferenceData, output)` convert DynamicPPL draws as `convert` does.
+See [#XXXX](https://github.com/TuringLang/DynamicPPL.jl/pull/XXXX).
+
 # 0.42.18
 
 `MCMCChains.Chains(output)` now matches `convert(MCMCChains.Chains, output)` for DynamicPPL draws, so `predict` and `returned` accept it.
