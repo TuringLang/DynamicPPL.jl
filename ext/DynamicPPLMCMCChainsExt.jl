@@ -225,10 +225,8 @@ function AbstractMCMC.bundle_samples(
     return sort_chain ? sort(chain) : chain
 end
 
-# Prefer convert to direct bundling: iteration indices, timing and saved states are kept.
-function Base.convert(
-    ::Type{MCMCChains.Chains},
-    output::AbstractMCMC.SamplingOutput{<:Union{ParamsWithStats,VarNamedTuple}},
+function MCMCChains.Chains(
+    output::AbstractMCMC.SamplingOutput{<:Union{ParamsWithStats,VarNamedTuple}}
 )
     c = AbstractMCMC.from_samples(MCMCChains.Chains, output.samples)
     c = MCMCChains.setrange(c, convert(AbstractVector{Int}, output.iterations))
@@ -244,6 +242,14 @@ function Base.convert(
         info = merge(info, NamedTuple{(key,)}((value,)))
     end
     return MCMCChains.setinfo(c, info)
+end
+
+# MCMCChains < 8.2 defines no `convert(Chains, ::SamplingOutput)`.
+function Base.convert(
+    ::Type{MCMCChains.Chains},
+    output::AbstractMCMC.SamplingOutput{<:Union{ParamsWithStats,VarNamedTuple}},
+)
+    return MCMCChains.Chains(output)
 end
 
 """
