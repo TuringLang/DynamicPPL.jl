@@ -448,8 +448,8 @@ function varnames(model::Model{typeof(demo_assume_submodel_observe_index_literal
     return [@varname(s[1]), @varname(s[2]), @varname(m)]
 end
 
-@model function _likelihood_multivariate_observe(s, m, x)
-    return x ~ MvNormal(m, Diagonal(s))
+@model function _likelihood_multivariate_observe(variances, means, x)
+    return x ~ MvNormal(means, Diagonal(variances))
 end
 
 @model function demo_dot_assume_observe_submodel(
