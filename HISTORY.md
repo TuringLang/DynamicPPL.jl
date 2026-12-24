@@ -1,7 +1,7 @@
 # 0.42.18
 
 `MCMCChains.Chains(output)` now matches `convert(MCMCChains.Chains, output)` for DynamicPPL draws, so `predict` and `returned` accept it.
-See [#XXXX](https://github.com/TuringLang/DynamicPPL.jl/pull/XXXX).
+See [#1585](https://github.com/TuringLang/DynamicPPL.jl/pull/1585).
 
 # 0.42.17
 
