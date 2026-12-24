@@ -29,14 +29,21 @@ end
         )
         chain = MCMCChains.Chains(output)
         @test haskey(chain.info, :varname_to_symbol)
-        @test isequal(AbstractMCMC.from_samples(MCMCChains.Chains, output).info, chain.info)
+        from_samples = AbstractMCMC.from_samples(MCMCChains.Chains, output)
+        @test isequal(from_samples.info, chain.info)
+        converted = @test_deprecated r"from_samples" convert(MCMCChains.Chains, output)
+        @test isequal(converted.value, from_samples.value)
+        @test isequal(converted.info, from_samples.info)
+        @test range(converted) == range(from_samples)
         @test output[1, 1].stats.ess == [2, 3]
         @test only(chain[Symbol("ess[2]")]) == 3
         shadow = ParamsWithStats(VarNamedTuple(; v=[3.0, 4.0]), (; v=[1.0, 2.0]))
         shadowed = AbstractMCMC.from_samples(MCMCChains.Chains, fill(shadow, 1, 1))
         @test names(shadowed) == [Symbol("v[1]"), Symbol("v[2]"), :v]
         @test range(chain) == output.iterations
-        @test range(convert(Chains, AbstractMCMC.SamplingOutput(samples))) === 1:1
+        @test range(
+            AbstractMCMC.from_samples(Chains, AbstractMCMC.SamplingOutput(samples))
+        ) === 1:1
         @test chain.info.samplerstate === :saved
     end
 
