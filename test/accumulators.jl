@@ -29,6 +29,7 @@ TEST_ACCUMULATORS = (
     LogPriorAccumulator(1.0),
     LogLikelihoodAccumulator(1.0),
     LogJacobianAccumulator(1.0),
+    LogJointInternalAccumulator(1.0),
     RawValueAccumulator(false),
     DynamicPPL.DebugRawValueAccumulator(),
     DynamicPPL.FixedTransformAccumulator(),
@@ -115,8 +116,12 @@ TEST_ACCUMULATORS = (
                 LogLikelihoodAccumulator{Float32}, LogLikelihoodAccumulator(1.0)
             ) == LogLikelihoodAccumulator{Float32}(1.0f0)
 
-            for Acc in
-                (LogPriorAccumulator, LogLikelihoodAccumulator, LogJacobianAccumulator)
+            for Acc in (
+                LogPriorAccumulator,
+                LogLikelihoodAccumulator,
+                LogJacobianAccumulator,
+                LogJointInternalAccumulator,
+            )
                 for T in (Float32, Float64, BigFloat)
                     acc = Acc(T(1))
                     @test (@inferred promote_for_threadsafe_eval(acc, Float32)) === acc
@@ -140,6 +145,9 @@ TEST_ACCUMULATORS = (
             @test accumulate_assume!!(
                 LogLikelihoodAccumulator(1.0), val, tval, logjac, vn, dist, template
             ) == LogLikelihoodAccumulator(1.0)
+            @test accumulate_assume!!(
+                LogJointInternalAccumulator(1.0), val, tval, logjac, vn, dist, template
+            ) == LogJointInternalAccumulator(1.0 + logpdf(dist, val) - logjac)
         end
 
         @testset "accumulate_observe" begin
@@ -156,6 +164,9 @@ TEST_ACCUMULATORS = (
             @test accumulate_observe!!(
                 LogLikelihoodAccumulator(1.0), right, left, vn, template
             ) == LogLikelihoodAccumulator(1.0 + logpdf(right, left))
+            @test accumulate_observe!!(
+                LogJointInternalAccumulator(1.0), right, left, vn, template
+            ) == LogJointInternalAccumulator(1.0 + logpdf(right, left))
         end
     end
 

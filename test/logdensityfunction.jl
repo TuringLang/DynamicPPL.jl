@@ -836,4 +836,46 @@ end
     @test result isa AbstractPPL.Evaluators.VectorEvaluator
 end
 
+@testset "LogDensityFunction: LogJointInternalAccumulator" begin
+    @model function linked_with_obs_and_addlp(y)
+        σ ~ InverseGamma(2, 3)
+        μ ~ Normal(0, sqrt(σ))
+        for i in eachindex(y)
+            y[i] ~ Normal(μ, sqrt(σ))
+        end
+        @addlogprob! -0.1 * μ^2
+        @addlogprob! (; logprior=-0.2 * σ, loglikelihood=-0.3 * μ)
+    end
+    m = linked_with_obs_and_addlp([1.0, -0.5, 2.0])
+    ldf_single = LogDensityFunction(
+        m, getlogjoint_internal, LinkAll(); adtype=AutoForwardDiff()
+    )
+    @test ldf_single._accs == DynamicPPL.AccumulatorTuple((LogJointInternalAccumulator(),))
+    ldf_three = LogDensityFunction(
+        m,
+        getlogjoint_internal,
+        LinkAll(),
+        DynamicPPL.default_accumulators();
+        adtype=AutoForwardDiff(),
+    )
+    x = [0.4, -0.3]
+    lp1, g1 = @inferred LogDensityProblems.logdensity_and_gradient(ldf_single, x)
+    lp3, g3 = LogDensityProblems.logdensity_and_gradient(ldf_three, x)
+    @test lp1 ≈ lp3
+    @test g1 ≈ g3
+
+    # `acclogp!!` updates `LogJointInternalAccumulator` and still throws when missing all logp accs.
+    vi_lji = VarInfo(LogJointInternalAccumulator())
+    vi_lji = acclogp!!(vi_lji, (; logprior=1.5, loglikelihood=2.5))
+    @test getlogjoint_internal(vi_lji) == 4.0
+    vi_both = VarInfo(
+        LogPriorAccumulator(), LogLikelihoodAccumulator(), LogJointInternalAccumulator()
+    )
+    vi_both = acclogp!!(vi_both, (; logprior=1.5, loglikelihood=2.5))
+    @test getlogprior(vi_both) == 1.5
+    @test getloglikelihood(vi_both) == 2.5
+    @test getlogjoint_internal(vi_both) == 4.0
+    @test_throws Exception acclogp!!(VarInfo(RawValueAccumulator(false)), (; logprior=1.0))
+end
+
 end

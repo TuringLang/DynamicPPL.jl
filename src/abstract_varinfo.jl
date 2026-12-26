@@ -21,8 +21,13 @@ In general, we have that:
 getlogjoint_internal(vi) == getlogjoint(vi) - getlogjac(vi)
 ```
 """
-getlogjoint_internal(vi::AbstractVarInfo) =
-    getlogprior(vi) + getloglikelihood(vi) - getlogjac(vi)
+function getlogjoint_internal(vi::AbstractVarInfo)
+    return if hasacc(vi, Val(:LogJointInternal))
+        getacc(vi, Val(:LogJointInternal)).logp
+    else
+        getlogprior(vi) + getloglikelihood(vi) - getlogjac(vi)
+    end
+end
 
 """
     getlogp(vi::AbstractVarInfo)
@@ -386,6 +391,15 @@ function accloglikelihood!!(vi::AbstractVarInfo, logp; ignore_missing_accumulato
     end
 end
 
+function acclogjoint_internal!!(vi::AbstractVarInfo, logp; ignore_missing_accumulator=false)
+    acc_name = Val(:LogJointInternal)
+    return if ignore_missing_accumulator && !hasacc(vi, acc_name)
+        vi
+    else
+        map_accumulator!!(acc -> acclogp(acc, logp), vi, acc_name)
+    end
+end
+
 """
     acclogp!!(vi::AbstractVarInfo, logp::NamedTuple; ignore_missing_accumulator::Bool=false)
 
@@ -407,11 +421,26 @@ function acclogp!!(
     )
         error("logp must have fields logprior and/or loglikelihood and no other fields.")
     end
+    has_lji = hasacc(vi, Val(:LogJointInternal))
     if haskey(logp, :logprior)
-        vi = acclogprior!!(vi, logp.logprior; ignore_missing_accumulator)
+        vi = acclogprior!!(
+            vi,
+            logp.logprior;
+            ignore_missing_accumulator=ignore_missing_accumulator || has_lji,
+        )
+        if has_lji
+            vi = acclogjoint_internal!!(vi, logp.logprior)
+        end
     end
     if haskey(logp, :loglikelihood)
-        vi = accloglikelihood!!(vi, logp.loglikelihood; ignore_missing_accumulator)
+        vi = accloglikelihood!!(
+            vi,
+            logp.loglikelihood;
+            ignore_missing_accumulator=ignore_missing_accumulator || has_lji,
+        )
+        if has_lji
+            vi = acclogjoint_internal!!(vi, logp.loglikelihood)
+        end
     end
     return vi
 end
