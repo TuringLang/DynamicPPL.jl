@@ -185,3 +185,22 @@ function default_accumulators(::Type{FloatT}=LogProbType) where {FloatT}
         LogLikelihoodAccumulator{FloatT}(),
     )
 end
+
+# Pre-promote concrete `LogProbAccumulator`s to the parameter element type before model
+# evaluation so loops under forward-mode AD (e.g. `ForwardDiff.Dual`) keep a single
+# concrete `VarInfo` type across iterations instead of widening mid-loop.
+#
+# Only built-in accumulators whose constructors are known are promoted here; custom
+# multi-field `LogProbAccumulator` subtypes fall through unchanged unless they define a
+# method.
+_promote_logprob_acc(acc::AbstractAccumulator, ::Type) = acc
+function _promote_logprob_acc(
+    acc::Union{
+        LogPriorAccumulator{T},LogJacobianAccumulator{T},LogLikelihoodAccumulator{T}
+    },
+    ::Type{P},
+) where {T<:Real,P<:Real}
+    (T === NoLogProb || !isconcretetype(P)) && return acc
+    TP = promote_type(T, P)
+    return TP === T ? acc : basetypeof(acc)(convert(TP, logp(acc)))
+end
