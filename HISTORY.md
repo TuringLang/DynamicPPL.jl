@@ -1,3 +1,7 @@
+# 0.42.21
+
+Mooncake now refuses thread-safe models (`setthreadsafe(model, true)`) in both forward and reverse mode with an `ArgumentError` suggesting `AutoForwardDiff()`; forward mode crashed Julia from 0.42.10.
+
 # 0.42.20
 
 `convert(MCMCChains.Chains, output)` now goes through AbstractMCMC's deprecation in favour of `AbstractMCMC.from_samples`; DynamicPPL's own `convert` method is removed.
