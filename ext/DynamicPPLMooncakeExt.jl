@@ -38,6 +38,9 @@ function Mooncake.rrule!!(
     return output, pullback
 end
 
+# The identity token is task-local metadata independent of model parameters.
+Mooncake.@zero_derivative Mooncake.MinimalCtx Tuple{typeof(DynamicPPL._current_task_id)} ForwardMode
+
 # These are purely optimisations (although quite significant ones sometimes, especially for
 # _get_range_and_transform).
 Mooncake.@zero_derivative Mooncake.DefaultCtx Tuple{typeof(is_transformed),Vararg}
