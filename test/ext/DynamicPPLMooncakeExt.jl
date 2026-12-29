@@ -4,10 +4,19 @@ using Dates: now
 @info "Testing $(@__FILE__)..."
 __now__ = now()
 
+using ADTypes: AutoMooncake, AutoMooncakeForward
+using Distributions: Normal
+using LogDensityProblems: logdensity_and_gradient
 using Mooncake: Mooncake
 using StableRNGs: StableRNG
-using DynamicPPL: _current_task_id, is_transformed, VarInfo, VectorValueAccumulator
-using Test: @test, @testset
+using DynamicPPL:
+    @model,
+    LogDensityFunction,
+    is_transformed,
+    setthreadsafe,
+    VarInfo,
+    VectorValueAccumulator
+using Test: @test, @test_throws, @testset
 
 @testset "DynamicPPLMooncakeExt" begin
     Mooncake.TestUtils.test_rule(
@@ -19,16 +28,20 @@ using Test: @test, @testset
     )
 end
 
-@testset "Forward task identity" begin
-    function with_task_identity(x)
-        token = _current_task_id()
-        return token === _current_task_id() ? x^2 : 0.0
+@testset "Mooncake refuses thread-safe models" begin
+    @model demo() = x ~ Normal()
+    @model function threaded()
+        x = zeros(2)
+        Threads.@threads for i in 1:2
+            x[i] ~ Normal()
+        end
     end
-    cache = Mooncake.prepare_derivative_cache(with_task_identity, 3.0)
-    for (x, expected) in ((3.0, (9.0, 6.0)), (4.0, (16.0, 8.0)), (3.0, (9.0, 6.0)))
-        @test Mooncake.value_and_derivative!!(
-            cache, (with_task_identity, Mooncake.NoTangent()), (x, 1.0)
-        ) == expected
+    for adtype in (AutoMooncakeForward(), AutoMooncake())
+        ldf = LogDensityFunction(demo(); adtype)
+        @test logdensity_and_gradient(ldf, [1.0])[2] ≈ [-1.0]
+        @test_throws ArgumentError logdensity_and_gradient(
+            LogDensityFunction(setthreadsafe(threaded(), true); adtype), [1.0, 1.0]
+        )
     end
 end
 
