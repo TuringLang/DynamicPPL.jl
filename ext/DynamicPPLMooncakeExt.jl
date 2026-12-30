@@ -38,6 +38,19 @@ function Mooncake.rrule!!(
     return output, pullback
 end
 
+# Reject forward mode too, as reverse mode rejects the lock: Mooncake updates the tangent of
+# a variable shared by tasks without ordering, so on ARM a thread can read it half-written.
+Mooncake.@is_primitive Mooncake.MinimalCtx Tuple{Type{DynamicPPL.ThreadSafeVarInfo},Vararg}
+const THREADSAFE_ERROR = ArgumentError(
+    "Mooncake does not support thread-safe models; use `AutoForwardDiff()` instead."
+)
+function Mooncake.frule!!(::Mooncake.Dual{Type{DynamicPPL.ThreadSafeVarInfo}}, args...)
+    throw(THREADSAFE_ERROR)
+end
+function Mooncake.rrule!!(::Mooncake.CoDual{Type{DynamicPPL.ThreadSafeVarInfo}}, args...)
+    throw(THREADSAFE_ERROR)
+end
+
 # These are purely optimisations (although quite significant ones sometimes, especially for
 # _get_range_and_transform).
 Mooncake.@zero_derivative Mooncake.DefaultCtx Tuple{typeof(is_transformed),Vararg}
