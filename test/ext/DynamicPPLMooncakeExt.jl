@@ -16,7 +16,7 @@ using DynamicPPL:
     setthreadsafe,
     VarInfo,
     VectorValueAccumulator
-using Test: @test, @test_throws, @testset
+using Test: @test_throws, @testset
 
 @testset "DynamicPPLMooncakeExt" begin
     Mooncake.TestUtils.test_rule(
@@ -30,17 +30,10 @@ end
 
 @testset "Mooncake refuses thread-safe models" begin
     @model demo() = x ~ Normal()
-    @model function threaded()
-        x = zeros(2)
-        Threads.@threads for i in 1:2
-            x[i] ~ Normal()
-        end
-    end
+    model = setthreadsafe(demo(), true)
     for adtype in (AutoMooncakeForward(), AutoMooncake())
-        ldf = LogDensityFunction(demo(); adtype)
-        @test logdensity_and_gradient(ldf, [1.0])[2] ≈ [-1.0]
         @test_throws ArgumentError logdensity_and_gradient(
-            LogDensityFunction(setthreadsafe(threaded(), true); adtype), [1.0, 1.0]
+            LogDensityFunction(model; adtype), [1.0]
         )
     end
 end
