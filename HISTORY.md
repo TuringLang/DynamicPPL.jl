@@ -1,3 +1,8 @@
+# 0.42.22
+
+`check_model` now also warns when a latent variable overwrites a value derived from an integer model input, such as count data. Previously it only did so for floating-point inputs.
+See [#1595](https://github.com/TuringLang/DynamicPPL.jl/issues/1595).
+
 # 0.42.21
 
 Mooncake now refuses thread-safe models (`setthreadsafe(model, true)`) in both forward and reverse mode with an `ArgumentError` suggesting `AutoForwardDiff()`; forward mode crashed Julia from 0.42.10.
