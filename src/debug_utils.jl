@@ -123,7 +123,8 @@ otherwise.
 The main check evaluates `model` once, so indeterminism may produce different results across
 runs. If ForwardDiff is loaded, up to three more best-effort evaluations check for latent
 variables derived from model inputs: one each for floats, integer arrays and integer scalars,
-if the model has such inputs. `Bool` inputs are not checked. Use `rng` to control reproducibility if needed.
+if the model has such inputs. `Bool` inputs are not checked. Use `rng` to control
+reproducibility if needed.
 
 # Issues that this function checks for
 
