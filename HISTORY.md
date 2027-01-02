@@ -8,6 +8,8 @@ Added `AbstractPPL.prepare(model, x; density, transform, adtype)`, which returns
 
 `check_model` no longer throws a `MethodError` for observations that are not numbers, such as `Symbol`s, and now reports `NaN` inside tuple observations ([#1546](https://github.com/TuringLang/DynamicPPL.jl/pull/1546)).
 
+`check_model` now also warns when a latent variable overwrites a value derived from an integer model input, such as count data. Previously it only did so for floating-point inputs ([#1595](https://github.com/TuringLang/DynamicPPL.jl/issues/1595)).
+
 Added `AbstractPPL.of(vnt::VarNamedTuple)`, which describes a `VarNamedTuple`'s storage as an AbstractPPL binding template. It supports numeric `Array`s, nested fields and scalars whose type `of` preserves; other storage, such as values set by index without a template or into a tuple, throws an `ArgumentError` ([#1547](https://github.com/TuringLang/DynamicPPL.jl/pull/1547), [#1549](https://github.com/TuringLang/DynamicPPL.jl/pull/1549)).
 
 When rebuilding a `VarNamedTuple` from its skeleton, each nested array now keeps its original size. Previously, reusing the first array’s size could produce incorrectly sized arrays or throw a `BoundsError` ([#1540](https://github.com/TuringLang/DynamicPPL.jl/issues/1540)).
