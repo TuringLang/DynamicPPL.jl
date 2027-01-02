@@ -121,8 +121,10 @@ Check `model` for potential issues. Returns `true` if the model check succeeded,
 otherwise.
 
 The main check evaluates `model` once, so indeterminism may produce different results across
-runs. If ForwardDiff is loaded, a second best-effort evaluation checks for latent variables
-derived from model inputs. Use `rng` to control reproducibility if needed.
+runs. If ForwardDiff is loaded, up to three more best-effort evaluations check for latent
+variables derived from model inputs: one each for floats, integer arrays and integer scalars,
+if the model has such inputs. `Bool` inputs are not checked. Use `rng` to control
+reproducibility if needed.
 
 # Issues that this function checks for
 
@@ -207,7 +209,8 @@ function check_model(
     _, vi = DynamicPPL.init!!(rng, model, vi, init_strategy, UnlinkAll())
 
     params = get_raw_values(vi)
-    # This adds one evaluation per `check_model` call, not per ordinary model evaluation.
+    # This adds at most three evaluations per `check_model` call, not per ordinary model
+    # evaluation.
     # Turing's `sample(model, NUTS(), 1000)` checks once before sampling; MCMC steps
     # do not trigger it. `check_model=false` disables all model checks.
     provenance_ext = Base.get_extension(DynamicPPL, :DynamicPPLInputProvenanceExt)

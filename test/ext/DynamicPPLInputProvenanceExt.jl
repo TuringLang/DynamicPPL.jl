@@ -2,7 +2,7 @@ module DynamicPPLInputProvenanceExtTests
 
 using DynamicPPL
 using ForwardDiff: ForwardDiff
-using Distributions: MvNormal, Normal
+using Distributions: Categorical, MvNormal, Normal, Poisson
 using LinearAlgebra: I
 using SparseArrays: AbstractSparseMatrixCSC, nnz, sparse, sparsevec, spzeros
 using Test: @test, @test_logs, @testset
@@ -89,18 +89,83 @@ using Test: @test, @test_logs, @testset
         derived_outer(1.0)
     )
 
+    @model function integer_observation(y)
+        v = y
+        return v ~ Poisson(2)
+    end
+    for y in (3, Int8(3), big(3))
+        @test_logs (:warn, r"Variable v.*derived from a model input") check_model(
+            integer_observation(y)
+        )
+    end
+
+    # Integer inputs must still work as sizes, range bounds and indices.
+    @model function integer_data(y, group, K, N; centered=true)
+        a ~ MvNormal(zeros(K), I)
+        k ~ Categorical(fill(1 / K, K))
+        v = similar(y)
+        v[1] ~ Poisson(2)
+        if centered
+            v = copy(y)
+        end
+        for i in 2:N
+            v[i] ~ Poisson(exp(a[group[i]] + a[k]))
+        end
+    end
+    @test_logs (:warn, r"Variable v\[2\]") (:warn, r"Variable v\[3\]") check_model(
+        integer_data([1, 0, 4], [1, 2, 1], 2, 3)
+    )
+
+    # `Categorical(K)` rejects a tracked `K`, which must not hide the other inputs.
+    @model function integer_array_only(y, K)
+        k ~ Categorical(K)
+        v = log.(y)
+        return v ~ MvNormal(zeros(length(y)), I)
+    end
+    @test_logs (:warn, r"Variable v.*derived from a model input") check_model(
+        integer_array_only([1, 2], 3)
+    )
+
+    @model function typed_integer(y, n::Int)
+        v = y * n
+        return v ~ Normal()
+    end
+    @test_logs (:warn, r"Variable v.*derived from a model input") check_model(
+        typed_integer(1.0, 2)
+    )
+
+    @model function float_and_integer(y, n)
+        v = y * n
+        return v ~ Normal()
+    end
+    # Both inputs reach `v`, but it is reported once.
+    @test_logs (:warn, r"Variable v.*derived from a model input") check_model(
+        float_and_integer(1.0, 2)
+    )
+
     ext = Base.get_extension(DynamicPPL, :DynamicPPLInputProvenanceExt)
     for tangent in (0.0, 1.0, Inf)
         dual = ForwardDiff.Dual{ext.InputProvenanceTag}(1.0, tangent)
         @test !ext._has_input_provenance(dual)
     end
-    for x in (sparse([1], [1], Float32[2], 3, 3), sparsevec([2], BigFloat[3], 4))
+    for x in (
+        sparse([1], [1], Float32[2], 3, 3),
+        sparsevec([2], BigFloat[3], 4),
+        sparse([1], [1], [2], 3, 3),
+    )
         dual_x = ext._dualize_input(x)
         @test eltype(dual_x) === typeof(ext._dualize_input(one(eltype(x))))
         @test ndims(dual_x) == ndims(x)
         @test nnz(dual_x) == nnz(x)
         @test ext._has_input_provenance(dual_x)
     end
+    # `similar` must not pick up markers left in memory by an earlier array.
+    for x in (fill(1, 1000), fill(1.0, 1000)), _ in 1:20
+        dual_x = ext._dualize_input.(x)
+        @test !ext._has_input_provenance(similar(dual_x))
+        GC.gc(false)
+    end
+
     dual_zeros = ext._dualize_input(spzeros(3, 3))
     @test iszero(nnz(dual_zeros))
     @test ext._has_input_provenance(dual_zeros)
@@ -114,6 +179,35 @@ using Test: @test, @test_logs, @testset
     @test_logs (:warn, r"Variable v.*derived from a model input") check_model(
         derived_structural_zero(spzeros(1))
     )
+
+    # A dropped marker hides an overwrite, so arithmetic must keep it and agree with `Int`.
+    tracked = ext._dualize_input(6)
+    marked = ext._has_input_provenance
+    for op in (+, -, *, rem, mod, div, fld, cld, &, |, xor, gcd)
+        for (a, b) in ((tracked, 4), (4, tracked), (tracked, tracked))
+            @test op(a, b) == op(Int(a), Int(b))
+            @test marked(op(a, b))
+        end
+        @test !marked(op(one(tracked), 4))
+    end
+    for op in (-, ~, abs, x -> x << 1, x -> x >> 1, x -> x >>> 1)
+        @test op(tracked) == op(6)
+        @test marked(op(tracked))
+    end
+    for op in (+, -, *, /), y in (1.5f0, 1.5, big(1.5), zero(float(tracked)))
+        for (a, b) in ((tracked, y), (y, tracked))
+            @test marked(op(a, b))
+        end
+    end
+    for op in (<, <=, ==), other in (5, 6, 6.0, big(7.0))
+        @test op(tracked, other) == op(6, other)
+        @test op(other, tracked) == op(other, 6)
+    end
+    @test marked(binomial(tracked, 2))
+    @test 2^tracked == 64
+    @test hash(tracked) == hash(6)
+    @test string(tracked) == "6"
+    @test !marked(convert(typeof(tracked), 3.0))
 
     acc = ext.InputProvenanceAccumulator()
     vi = DynamicPPL.ThreadSafeVarInfo(VarInfo((acc,)))
