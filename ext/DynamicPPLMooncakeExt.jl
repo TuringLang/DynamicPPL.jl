@@ -44,7 +44,9 @@ Mooncake.@is_primitive Mooncake.MinimalCtx Tuple{Type{DynamicPPL.ThreadSafeVarIn
 const THREADSAFE_ERROR = ArgumentError(
     "Mooncake does not support thread-safe models; use `AutoForwardDiff()` instead."
 )
-function Mooncake.frule!!(::Mooncake.Dual{Type{DynamicPPL.ThreadSafeVarInfo}}, args...)
+# Mooncake 0.6 replaced `Dual` with `Lifted`.
+const ForwardSlot = isdefined(Mooncake, :Lifted) ? Mooncake.Lifted : Mooncake.Dual
+function Mooncake.frule!!(::ForwardSlot{Type{DynamicPPL.ThreadSafeVarInfo}}, args...)
     throw(THREADSAFE_ERROR)
 end
 function Mooncake.rrule!!(::Mooncake.CoDual{Type{DynamicPPL.ThreadSafeVarInfo}}, args...)
