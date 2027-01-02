@@ -180,6 +180,35 @@ using Test: @test, @test_logs, @testset
         derived_structural_zero(spzeros(1))
     )
 
+    # A dropped marker hides an overwrite, so arithmetic must keep it and agree with `Int`.
+    tracked = ext._dualize_input(6)
+    marked = ext._has_input_provenance
+    for op in (+, -, *, rem, mod, div, fld, cld, &, |, xor, gcd)
+        for (a, b) in ((tracked, 4), (4, tracked), (tracked, tracked))
+            @test op(a, b) == op(Int(a), Int(b))
+            @test marked(op(a, b))
+        end
+        @test !marked(op(one(tracked), 4))
+    end
+    for op in (-, ~, abs, x -> x << 1, x -> x >> 1, x -> x >>> 1)
+        @test op(tracked) == op(6)
+        @test marked(op(tracked))
+    end
+    for op in (+, -, *, /), y in (1.5f0, 1.5, big(1.5), zero(float(tracked)))
+        for (a, b) in ((tracked, y), (y, tracked))
+            @test marked(op(a, b))
+        end
+    end
+    for op in (<, <=, ==), other in (5, 6, 6.0, big(7.0))
+        @test op(tracked, other) == op(6, other)
+        @test op(other, tracked) == op(other, 6)
+    end
+    @test binomial(tracked, 2) == 15
+    @test 2^tracked == 64
+    @test hash(tracked) == hash(6)
+    @test string(tracked) == "6"
+    @test !marked(convert(typeof(tracked), 3.0))
+
     acc = ext.InputProvenanceAccumulator()
     vi = DynamicPPL.ThreadSafeVarInfo(VarInfo((acc,)))
     dual = ext._dualize_input(1.0)
