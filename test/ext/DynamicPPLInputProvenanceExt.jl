@@ -203,7 +203,7 @@ using Test: @test, @test_logs, @testset
         @test op(tracked, other) == op(6, other)
         @test op(other, tracked) == op(other, 6)
     end
-    @test binomial(tracked, 2) == 15
+    @test marked(binomial(tracked, 2))
     @test 2^tracked == 64
     @test hash(tracked) == hash(6)
     @test string(tracked) == "6"
