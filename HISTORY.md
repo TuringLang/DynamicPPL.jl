@@ -1,3 +1,7 @@
+# 0.42.22
+
+Fixed an error that stopped the Mooncake extension from loading on Mooncake 0.6, which replaced `Dual` with `Lifted`.
+
 # 0.42.21
 
 Mooncake now refuses thread-safe models (`setthreadsafe(model, true)`) in both forward and reverse mode with an `ArgumentError` suggesting `AutoForwardDiff()`; forward mode crashed Julia from 0.42.10.
